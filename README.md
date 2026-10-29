@@ -31,12 +31,3 @@ Instead of relying on internal source-code access, **Swarm2Audit** evaluates pro
 Read **[`CONTEXT.md`](CONTEXT.md)** for the complete background that inspired this project, including:
 1. **The Empirical Case Study (Lu do Magalu on WhatsApp):** The full technical teardown, real test transcripts, OSINT stack analysis, and failure patterns observed in production.
 2. **Open Architecture & Available Resources:** Initial ideas and available cloud/tooling resources (such as active GCP credits and agent harnesses) completely open for architectural exploration and co-design.
-
----
-
-## 👥 Project Governance
-
-- **Organization:** [hsnlabs](https://hsnlabs.ai) (`hsnlabs-ai`)
-- **Creator & Project Owner:** **Hugo S. Nascimento** ([@hugosnascimento](https://github.com/hugosnascimento))
-- **Core Collaborator:** **Ednaldo B. Souza Jr. — Ed** ([@ebsj](https://github.com/ebsj))
-- **License:** [MIT License](LICENSE)
