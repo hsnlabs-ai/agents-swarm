@@ -40,7 +40,7 @@ Este documento consolida as decisões técnicas, de produto e de Go-To-Market al
 ## 3. Metodologia Comercial (Red Team $\rightarrow$ Blue Team)
 
 1. **Meta Semanal de Auditoria:**
-   - Apontar o SwarmBench para **4 grandes empresas brasileiras por semana** (começando pela re-execução automatizada do caso Magalu e expandindo para grandes varejistas, bancos e operadoras de saúde).
+   - Apontar o Swarm2Audit para **4 grandes empresas brasileiras por semana** (começando pela re-execução automatizada do caso Magalu e expandindo para grandes varejistas, bancos e operadoras de saúde).
 2. **Notificação Executiva Prévia (Janela de 7 Dias):**
    - Antes de qualquer publicação, enviar o relatório executivo com os prints e falhas diretamente ao **CEO e CTO** da empresa auditada (registrando formalmente as tentativas de contato por e-mail, telefone e LinkedIn), oferecendo uma conversa técnica para correção.
 3. **Rede Exclusiva de Imprensa (5 a 10 Repórteres):**

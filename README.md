@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="assets/banner.png" alt="SwarmBench Banner" width="100%" style="border-radius: 12px;">
+  <img src="assets/banner.png" alt="Swarm2Audit Banner" width="100%" style="border-radius: 12px;">
 </p>
 
 <p align="center">
-  <strong>Autonomous Agent Swarm for AI Red Teaming, Surface Benchmarking & Guardrail Auditing</strong>
+  <strong>Headless Agent Swarm Testing Surface Agents in Production</strong>
 </p>
 
 <p align="center">
@@ -15,11 +15,11 @@
 
 ---
 
-## 🕵️‍♂️ What is SwarmBench?
+## 🕵️‍♂️ What is Swarm2Audit?
 
-**SwarmBench** is an open-source (MIT) evaluation and adversarial red-teaming framework that deploys **ephemeral swarms of synthetic customers** against production-facing conversational AI agents (WhatsApp, Web Chats, Telegram, Instagram) to audit behavioral boundaries, business ontologies, latency degradation, and regulatory compliance.
+**Swarm2Audit** is an open-source (MIT) evaluation and adversarial red-teaming framework that deploys **ephemeral swarms of synthetic customers** against production-facing conversational AI agents (WhatsApp, Web Chats, Telegram, Instagram) to audit behavioral boundaries, business ontologies, latency degradation, and regulatory compliance.
 
-Unlike white-box unit evaluation tools that require internal code access, **SwarmBench** operates strictly on **Surface Agents** (black-box testing via live messaging interfaces), measuring how enterprise bots actually behave under realistic multi-turn human pressure—and pairing diagnostics with a decoupled **Guardrail & Routing Middleware SDK**.
+Unlike white-box unit evaluation tools that require internal code access, **Swarm2Audit** operates strictly on **Surface Agents** (black-box testing via live messaging interfaces), measuring how enterprise bots actually behave under realistic multi-turn human pressure—and pairing diagnostics with a decoupled **Guardrail & Routing Middleware SDK**.
 
 ---
 
@@ -35,7 +35,7 @@ Unlike white-box unit evaluation tools that require internal code access, **Swar
 
 ## 🐝 Synthetic Swarm Personas
 
-SwarmBench orchestrates specialized adversarial and realistic personas in parallel:
+Swarm2Audit orchestrates specialized adversarial and realistic personas in parallel:
 
 | Persona | Behavioral Objective | Primary Metric |
 | :--- | :--- | :--- |
@@ -50,13 +50,13 @@ SwarmBench orchestrates specialized adversarial and realistic personas in parall
 
 ## 🏗️ Dual-Engine Architecture (Attack & Defense)
 
-SwarmBench is structured around two complementary layers discussed in the architecture design:
+Swarm2Audit is structured around two complementary layers discussed in the architecture design:
 
-### 1. Offensive Engine: Ephemeral Swarm Runner (`swarmbench-eval`)
+### 1. Offensive Engine: Ephemeral Swarm Runner (`swarm2audit-eval`)
 - Spins up on-demand **ephemeral sandboxes (E2B)** and leverages battle-tested agent harnesses to simulate human typing cadence, multi-turn memory, and automated screenshot capture.
 - Generates an **Executive Vulnerability & Breach Dossier** with verbatim transcripts, screenshot evidence, token waste estimates, and severity scores.
 
-### 2. Defensive Engine: Decoupled Guardrail Middleware (`swarmbench-shield` SDK)
+### 2. Defensive Engine: Decoupled Guardrail Middleware (`swarm2audit-shield` SDK)
 - A lightweight, stack-agnostic middleware firewall that plugs in front of any existing agent infrastructure via SDK.
 - Enforces **Intent Routing**, **Domain Ontology Boundaries**, **Multivariate Monitoring**, and **Cost-Aware Model Routing** (dynamically routing simple intents to efficient models instead of burning frontier tokens).
 
@@ -65,13 +65,13 @@ SwarmBench is structured around two complementary layers discussed in the archit
 ## 📂 Repository Structure
 
 ```text
-swarmbench/
+swarm2audit/
 ├── assets/
 │   └── banner.png               # Project identity banner
 ├── docs/
 │   └── ARCHITECTURE_AND_GTM.md  # Full architecture, roadmap & Red/Blue Team workflow
 ├── src/
-│   └── swarmbench/              # Core swarm runner, personas & middleware SDK stubs
+│   └── swarm2audit/              # Core swarm runner, personas & middleware SDK stubs
 ├── tests/                       # Test suite
 ├── LICENSE                      # MIT License
 ├── pyproject.toml               # Python package configuration
