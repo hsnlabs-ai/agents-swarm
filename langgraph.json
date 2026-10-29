@@ -1,7 +1,0 @@
-{
-  "dependencies": ["."],
-  "graphs": {
-    "swarm_audit": "./src/swarm2audit/graph.py:build_swarm_graph"
-  },
-  "env": ".env"
-}
