@@ -62,6 +62,17 @@ Swarm2Audit is structured around two complementary layers discussed in the archi
 
 ---
 
+---
+
+## 🧠 Agent Context & Case Study Foundation (`CONTEXT.md`)
+
+For AI coding agents and contributors working inside this repository, read **[`CONTEXT.md`](CONTEXT.md)** first. It contains:
+- **Full Technical Teardown & Empirical Research (Magalu WhatsApp Case Study):** The complete article, OSINT stack matrix, and 4 production failure vectors (Swift code scope drift, hostile regex false positives, Anvisa medical prescription breach, and vector search collapse).
+- **Recommended Engineering Stack:** **LangChain + LangGraph** (`StateGraph` orchestration, typed state, and agent harnesses) running on **Google Cloud Platform (GCP)** (Vertex AI / Gemini, Cloud Run ephemeral jobs, Firestore/Cloud Storage) leveraging active hsnlabs GCP credits.
+- **Governance & Ownership:** Created and maintained under **[hsnlabs](https://hsnlabs.ai)** by **Hugo S. Nascimento** ([@hugosnascimento](https://github.com/hugosnascimento), Project Owner & Creator) in collaboration with **Ednaldo B. Souza Jr. — Ed** ([@ebsj](https://github.com/ebsj), Core Collaborator).
+
+---
+
 ## 📂 Repository Structure
 
 ```text
@@ -73,6 +84,7 @@ swarm2audit/
 ├── src/
 │   └── swarm2audit/              # Core swarm runner, personas & middleware SDK stubs
 ├── tests/                       # Test suite
+├── CONTEXT.md                   # Complete Magalu research, LangGraph/GCP stack & agent instructions
 ├── LICENSE                      # MIT License
 ├── pyproject.toml               # Python package configuration
 └── README.md
