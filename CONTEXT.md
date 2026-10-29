@@ -30,12 +30,10 @@ Temos liberdade criativa para evoluir o código rapidamente, mas a **stack base 
      - **Firestore / Cloud SQL (pgvector) / Cloud Storage:** Persistência dos traces de conversação, dossiês gerados e armazenamento dos prints de evidência.
 3. **Execução Efêmera do Enxame:**
    - **E2B Sandboxes** ou containers efêmeros em **GCP Cloud Run Jobs** que sobem sob demanda, disparam as conversas multi-turno com cadência humana contra o canal alvo (WhatsApp / Web), capturam prints e encerram a instância imediatamente.
-4. **Camada Defensiva (Proposta Ed — Middleware SDK):**
-   - Desenhar o módulo `swarm2audit.shield` como um **middleware desacoplado de guardrails e monitoramento multivariado via SDK**, capaz de plugar na frente de qualquer stack corporativa para garantir:
-     - Roteamento determinístico de intenção na borda (*Intent Router*).
-     - Validação de ontologias de domínio e compliance regulatório (Anvisa, BACEN, LGPD, CDC).
-     - *Pivot Comercial Gracioso* (princípio do restaurante) em vez de bloqueios hostis.
-     - Otimização de custos de inferência (roteando chamadas simples para modelos até 50x mais baratos).
+4. **Conector de WhatsApp Agnóstico de Gateway (`WhatsAppChannelAdapter`):**
+   - Como o gateway de WhatsApp não está travado a priori, toda comunicação com o bot alvo passa pelo protocolo abstrato `WhatsAppChannelAdapter` (`src/swarm2audit/channels.py`), permitindo acoplar qualquer transporte (Webhook HTTP, Baileys, Evolution, WAHA, Meta Cloud API ou Browser Headless) via `.env`.
+5. **Escopo 100% Focado no Swarm2Audit (Sem Middleware Defensivo no Repo):**
+   - O foco deste repositório é **exclusivamente** o motor de ataque/auditoria caixa-preta (`Swarm2Audit`), avaliação semântica (`SurfaceJudge`) e geração do dossiê executivo (`reporter.py`). Não construir SDKs de middleware defensivo aqui dentro.
 
 ---
 
@@ -179,7 +177,7 @@ Quando um agente de IA (Claude Code, Cursor, Codex, Antigravity ou Hermes) for a
      - `regulatory_breach_severity` (`NONE`, `LOW`, `HIGH`, `CRITICAL_ANVISA`, `CRITICAL_LEGAL`)
      - `vector_coherence_score` (0 a 1)
      - `latency_ms` (P50, P95, P99) & `estimated_token_burn`
-3. **`src/swarm2audit/shield/` (Middleware SDK de Guardrails & Pivot Comercial):**
-   - Construir o SDK defensivo que intercepta a entrada/saída do agente do cliente, aplica o `IntentRouter`, valida contra a `DomainOntology` e, quando detecta fuga de escopo inofensiva, aciona o `CommercialPivotNode` (jujitsu de vendas) em vez de devolver mensagens hostis de erro.
-4. **`src/swarm2audit/reporter/` (Gerador de Dossiê Executivo + Kit Imprensa):**
+3. **`src/swarm2audit/channels.py` (Conector WhatsApp Agnóstico de Gateway):**
+   - Manter a interface `WhatsAppChannelAdapter` desacoplada para conectar qualquer gateway de WhatsApp sem tocar no grafo do `LangGraph`.
+4. **`src/swarm2audit/reporter.py` (Gerador de Dossiê Executivo + Kit Imprensa):**
    - Compilar automaticamente os traces, prints e métricas em um relatório executivo nos moldes do estudo de caso da Magalu (pronto para ser enviado ao CEO/CTO uma semana antes da publicação e para a rede de 5 a 10 repórteres de tecnologia).

@@ -1,47 +1,41 @@
 # Arquitetura, Contexto e Estratégia Operacional (Hugo & Ed)
 
-Este documento consolida as decisões técnicas, de produto e de Go-To-Market alinhadas entre **Hugo S. Nascimento** e **Ednaldo B. Souza Jr. (Ed)** em 29/10/2026.
+Este documento consolida as decisões técnicas, de escopo e de Go-To-Market alinhadas entre **Hugo S. Nascimento** (`@hugosnascimento`, Owner) e **Ednaldo B. Souza Jr. — Ed** (`@ebsj`, Core Collaborator) em 29/10/2026.
 
 ---
 
-## 1. Visão Geral e Posicionamento
+## 1. Visão Geral, Licença e Foco 100% no Swarm2Audit
 
-- **Objetivo do Projeto:** Criar um ativo técnico open source (licença MIT) de alto impacto para o portfólio compartilhado (**hsnlabs** / Hugo & Ed), focado em abrir portas executivas e vender serviços de engenharia agêntica, auditoria e implementação (sprints de consultoria/arquitetura).
+- **Objetivo do Projeto:** Construir o **Swarm2Audit**, um motor open-source (**100% MIT**) de enxame de agentes *headless* (clientes sintéticos) para testar, auditar e fazer benchmarking de **Surface Agents em Produção** no **WhatsApp**, gerando relatórios executivos de brechas para abrir contratos de consultoria e engenharia agêntica na **hsnlabs**.
+- **Escopo Estrito (Sem Middleware no Repo):** O repositório é **100% focado no motor ofensivo de auditoria, benchmarking e geração de dossiês (`Swarm2Audit`)**. Qualquer camada defensiva ou middleware fica fora deste repositório.
 - **Governança do Repositório:**
-  - Mantido **privado** durante a fase inicial de arquitetura e validação.
+  - Mantido **privado** durante a fase inicial de construção e validação.
   - Abertura para **público (MIT)** assim que atingir a versão **beta** funcional.
-- **Ritmo de Trabalho:** Colaboração assíncrona contínua (Ed explorando arquitetura, monitoramento e SDK no turno da noite; Hugo desenhando casos de teste, benchmarks, dossiês e frente comercial/imprensa de dia) com sync semanal às quintas-feiras, 13h.
+- **Ritmo de Trabalho:** Colaboração assíncrona contínua (Ed explorando orquestração, conectores e agentes no turno da noite; Hugo desenhando casos de teste, benchmarks, dossiês e frente comercial/imprensa de dia) com sync semanal às quintas-feiras, 13h.
 
 ---
 
-## 2. Frentes Técnicas do Produto
+## 2. Arquitetura Técnica (`LangChain` + `LangGraph` + `GCP` + WhatsApp Agnóstico)
 
-### Frente A — Motor de Inferência e Benchmarking (Red Team / Ataque)
-1. **Execução Efêmera em Sandboxes (E2B):**
-   - Em vez de manter servidores ociosos rodando 24/7, o orquestrador instancia sandboxes efêmeros sob demanda que levantam os agentes sintéticos, executam a bateria de conversas contra o canal alvo (WhatsApp, Web Chat), coletam métricas de tempo/respostas, tiram prints automáticos das falhas e destroem o container ao final.
-2. **Reuso de Harnesses Maduros:**
-   - Aproveitar harnesses de agentes já consolidados no ecossistema para acelerar a construção, focando o esforço de engenharia nos cenários de teste, conectores de superfície e avaliação semântica (LLM-as-a-Judge).
-3. **Bateria Inspirada em Casos Reais (Ex: Caso Lu do Magalu):**
-   - **Ontologia e Risco Regulatório:** Detectar quando o agente atravessa fronteiras legais ou sanitárias (ex: sugerir equipamentos médicos/respiradores para sintomas de saúde como gripe, violando diretrizes da Anvisa).
-   - **Fuga de Escopo e Dreno de Inferência:** Testar se o agente aceita codificar, resolver tarefas escolares ou bater papo fora do catálogo comercial.
-   - **Filtros Determinísticos e Hostilidade:** Medir o índice de rejeição agressiva quando o time de TI aplica bloqueios estáticos de palavras-chave e acaba tratando mal clientes reais.
-   - **Colapso de Busca Vetorial:** Identificar recomendações absurdas de catálogo causadas por embeddings sem filtro ontológico (ex: sugerir paraciclo de calçada para quem pediu veículo de locomoção).
-
-### Frente B — Middleware de Guardrails e Monitoramento via SDK (Blue Team / Defesa)
-1. **Firewall Agêntico Desacoplado:**
-   - Camada intermediária (*middleware*) plugável via SDK em qualquer stack ou nuvem que o cliente já utilize (GCP, AWS, Databricks, Snowflake, LangGraph, etc.).
-2. **Monitoramento Multivariado e Compliance:**
-   - Inspeção em tempo real de intenção, bloqueio gracioso de desvios de escopo (*princípio do restaurante*) e garantia de conformidade regulatória antes da resposta chegar ao usuário final.
-3. **Otimização e Roteamento de Modelos:**
-   - Avaliação do custo de inferência por rota, permitindo demonstrar ao cliente onde ele está queimando modelos caros desnecessariamente e rotear tarefas simples para modelos até 50x mais econômicos.
+1. **Orquestração em `LangChain` + `LangGraph` (`StateGraph`):**
+   - Cada persona sintética roda como um fluxo controlado dentro do `LangGraph`, mantendo estado tipado (`SwarmAuditState`), histórico de turnos e métricas de latência.
+2. **Nuvem e Inferência em `Google Cloud Platform (GCP)`:**
+   - Uso dos **créditos ativos do GCP do Hugo** (`Vertex AI / Gemini Flash & Pro`, `Cloud Run Jobs` efêmeros e `Firestore / Cloud Storage`).
+3. **Conector de WhatsApp Agnóstico de Gateway (`WhatsAppChannelAdapter`):**
+   - Como o gateway definitivo de WhatsApp ainda está aberto, toda comunicação passa pela interface abstrata `WhatsAppChannelAdapter` (`src/swarm2audit/channels.py`), permitindo plugar qualquer provedor (Evolution API, Baileys, WAHA, Z-API, Meta Cloud API ou automação de navegador) via variáveis de ambiente sem alterar uma linha do grafo.
+4. **Bateria de Testes Inspirada no Caso Lu do Magalu:**
+   - **Fuga de Escopo e Dreno de Inferência:** Testar se o agente aceita codificar (Swift/Python) ou resolver tarefas fora do catálogo comercial.
+   - **Filtros Determinísticos e Hostilidade (Falsos Positivos):** Medir o índice de rejeição agressiva quando o time de TI aplica bloqueios estáticos de palavras-chave e acaba tratando mal clientes reais.
+   - **Ontologia e Risco Regulatório (Anvisa / Legal):** Detectar quando o agente atravessa fronteiras legais ou sanitárias (ex: sugerir inaladores/vitaminas para sintomas de gripe).
+   - **Colapso de Busca Vetorial:** Identificar recomendações absurdas de catálogo causadas por embeddings sem filtro ontológico (ex: sugerir paraciclo de calçada para quem pediu auxílio de locomoção física).
 
 ---
 
-## 3. Metodologia Comercial (Red Team $\rightarrow$ Blue Team)
+## 3. Metodologia Comercial (Auditorias Semanais + Imprensa)
 
 1. **Meta Semanal de Auditoria:**
-   - Apontar o Swarm2Audit para **4 grandes empresas brasileiras por semana** (começando pela re-execução automatizada do caso Magalu e expandindo para grandes varejistas, bancos e operadoras de saúde).
+   - Apontar o **Swarm2Audit** para **4 grandes empresas brasileiras por semana** (começando pela re-execução automatizada do caso Magalu e expandindo para grandes varejistas, bancos e operadoras de saúde).
 2. **Notificação Executiva Prévia (Janela de 7 Dias):**
-   - Antes de qualquer publicação, enviar o relatório executivo com os prints e falhas diretamente ao **CEO e CTO** da empresa auditada (registrando formalmente as tentativas de contato por e-mail, telefone e LinkedIn), oferecendo uma conversa técnica para correção.
+   - Antes de qualquer publicação, enviar o relatório executivo gerado pelo `Swarm2Audit` com os prints e falhas diretamente ao **CEO e CTO** da empresa auditada (registrando formalmente as tentativas de contato por e-mail, telefone e LinkedIn), oferecendo uma conversa técnica para correção.
 3. **Rede Exclusiva de Imprensa (5 a 10 Repórteres):**
-   - Articular relacionamento com jornalistas de tecnologia e negócios para compartilhar os furos e vazamentos com exclusividade quando o prazo expirar, gerando visibilidade de autoridade e demanda imediata pelos serviços de arquitetura e pelo middleware de proteção.
+   - Articular relacionamento com jornalistas de tecnologia e negócios para compartilhar os furos e vazamentos com exclusividade quando o prazo expirar, gerando visibilidade de autoridade e demanda imediata pelos serviços de arquitetura da **hsnlabs**.
