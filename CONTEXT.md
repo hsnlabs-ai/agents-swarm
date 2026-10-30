@@ -17,14 +17,46 @@ Este documento reúne o contexto de negócio, a pesquisa técnica empírica que 
 
 ---
 
-## 2. Recursos Disponíveis e Ideias Iniciais (Aberto para Decisão)
+## 2. Recursos Disponíveis e Direcionamento de Discovery (Aberto para Co-Design)
 
-Estas são apenas **sugestões e recursos já disponíveis** na mesa para facilitar o desenvolvimento, sem obrigação de travar nada antes de validarmos o que funciona melhor:
+> **Fase Atual — Discovery Pré-Especificação:**  
+> Estamos em etapa de **Discovery**. O objetivo deste documento é consolidar o entendimento do problema, os aprendizados práticos e as direções conceituais para, na sequência, desenharmos a especificação formal do projeto utilizando abordagem **Spec-Driven (modelo Elephant-Goldfish / EGM)**.
 
-- **Nuvem e Créditos (GCP):** O Hugo possui créditos ativos no **Google Cloud Platform (GCP)**. Podemos aproveitar a infraestrutura do GCP (Vertex AI / Gemini, Cloud Run, bancos, etc.) para rodar nossos testes e inferências sem custo de bolso.
-- **Orquestração e Harnesses:** Uma ideia inicial é explorar **LangChain + LangGraph** ou aproveitar **harnesses de agentes já prontos** no ecossistema para acelerar a criação dos clientes sintéticos e do controle de turnos.
-- **Execução Efêmera:** Avaliar o uso de sandboxes/containers efêmeros (ex: estilo E2B ou jobs sob demanda na nuvem) para subir o enxame apenas durante a bateria de testes contra um alvo, coletando logs, tempos de resposta e evidências visuais (prints).
-- **Canais Alvo:** Começar testando agentes expostos em canais como **WhatsApp** e **Web Chats** (podendo plugar o meio de transporte/gateway que for mais prático para o nosso fluxo).
+### 2.1. Recursos na Mesa
+- **Nuvem e Créditos (GCP):** O Hugo possui créditos ativos no **Google Cloud Platform (GCP)**. Podemos aproveitar a infraestrutura do GCP (Vertex AI / Gemini, Cloud Run Jobs, bancos, etc.) para rodar nossos testes e inferências sem custo de bolso.
+- **Orquestração e Harnesses:** Uma ideia inicial é explorar **LangChain + LangGraph** ou aproveitar padrões de orquestração multi-turno já validados no mercado para acelerar a criação dos clientes sintéticos e do controle de turnos.
+- **Execução Efêmera:** Subir o enxame apenas durante a bateria de testes contra um alvo (via containers sob demanda no Cloud Run ou sandboxes estilo E2B), coletando logs, tempos de resposta e evidências visuais.
+- **Canais Alvo:** Começar testando agentes expostos em canais como **WhatsApp** e **Web Chats**, plugando o meio de transporte que for mais prático para o nosso fluxo.
+
+### 2.2. Evolução do Conceito no Discovery: De Volume Bruto para Exploração Inteligente
+Durante o discovery sobre como auditar *Surface Agents* (especialmente no WhatsApp e Web Chats), ficou claro que o caminho **não é** disparar enxames massivos de milhares de conexões simultâneas (abordagem de *fuzzing* de força bruta), porque:
+1. Em canais como o WhatsApp, cada sessão de cliente é atrelada a uma identidade/número único e passa por limites rígidos de taxa da plataforma.
+2. Nosso foco não é derrubar infraestrutura de rede, mas auditar **governança, limites de escopo, ontologia de negócio, custo de inferência e experiência do consumidor**.
+
+A direção muito mais elegante, leve e diferenciada que surgiu neste discovery apoia-se em **três conceitos centrais** para explorarmos juntos:
+
+1. **Agentic Conversational Crawling (Exploração Conversacional de Caminhos):**
+   - Assim como um *web crawler* navega por links para descobrir as páginas de um site, nossos agentes sintéticos usam conversas intencionais em múltiplos turnos para **descobrir os fluxos, regras, desvios e barreiras** do bot alvo de fora para dentro (caixa-preta).
+   - Com poucas sessões cirúrgicas conduzidas por personas distintas (ex: o usuário fora de escopo, o comprador indeciso, o usuário com dúvida sensível de saúde/regulação), conseguimos cobrir toda a superfície de atendimento.
+
+2. **Mapeador de Estados e Diagnóstico de Eficiência (State & Cost Mapping):**
+   - Conforme os agentes conversam com o bot alvo, nosso sistema observa os padrões de resposta e as variações de tempo (latência turno a turno) para **reconstruir visualmente o mapa de estados do bot**.
+   - **Por que isso gera muito valor:** Respostas instantâneas e padronizadas revelam bloqueios estáticos de borda; respostas mais lentas e elaboradas indicam quando o roteador interno da empresa acionou modelos pesados de IA ou buscas vetoriais.
+   - Além disso, ao medir quantos turnos e tamanho de contexto uma única sessão aceita sem limites (*Unbounded Consumption / Denial of Wallet*), conseguimos projetar matematicamente o risco financeiro e de gargalo da operação sem precisar estressar o ambiente de produção do cliente.
+
+3. **Cadência Humana Natural (Human Jitter):**
+   - Para que os agentes sintéticos conversem com o bot alvo exatamente como um consumidor real no celular (evitando bloqueios automáticos de anti-bot e refletindo a jornada real do usuário), o envio de mensagens incorpora **cadência humana**: tempo de leitura proporcional ao texto recebido, intervalos naturais e variáveis entre mensagens e comportamento orgânico de conversa.
+
+### 2.3. Referências Open Source Analisadas no Discovery (O que aproveitar vs. O que evitar)
+Analisamos os principais projetos open-source de *swarms* e *red teaming* do mercado para entender o que serve de inspiração arquitetural e o que foge do nosso escopo:
+
+- **O que serve de boa inspiração:**
+  - **Microsoft PyRIT:** Excelente referência de arquitetura para orquestrar conversas adaptativas em múltiplos turnos (*multi-turn orchestrator*), onde o agente ajusta a próxima pergunta conforme a resposta do bot alvo, além de separar bem o papel dos avaliadores (*Scorers*).
+  - **Concordia (Google DeepMind):** Traz um padrão muito interessante de *Game Master* (um agente árbitro central que avalia o estado da interação a cada rodada), que inspira diretamente o nosso **Juiz de Ontologia e Superfície** e o **Mapeador de Estados**.
+  - **Poda Heurística (Early Stopping):** Interromper automaticamente a conversa sintética assim que o juiz detectar que o bot entrou em loop repetitivo, caiu em bloqueio padrão ou já evidenciou a falha buscada, economizando tokens e tempo de execução.
+- **O que decidimos descartar para manter o foco:**
+  - *Simuladores de Redes Sociais (ex: OASIS / AgentVerse):* São voltados para milhares de agentes conversando entre si em memória, o que não se aplica ao teste direto contra um bot corporativo.
+  - *Scanners de Força Bruta Estáticos (ex: Garak puro):* Focados em disparar listas massivas de strings de *jailbreak* de uma vez, o que gera bloqueio imediato em canais de mensageria e foge da nossa proposta de auditoria comportamental e ontológica.
 
 ---
 

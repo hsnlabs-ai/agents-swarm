@@ -24,5 +24,10 @@ traces/
 *.db
 *.sqlite3
 
+# Local Obsidian private notes & internal drafts
+01_Ideias_Internas_Hugo/
+notes/
+.obsidian/
+
 # macOS
 .DS_Store
