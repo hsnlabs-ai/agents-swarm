@@ -1,0 +1,66 @@
+"""Shared offline fixtures for the Agents Swarm pytest suite."""
+
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
+from agents_swarm.config import HiveSettings
+from agents_swarm.crypto import IdentityVault
+from agents_swarm.honeycomb.ledger import HoneycombLedger
+from agents_swarm.incubator.provisioner import IncubatorService
+
+
+@pytest.fixture
+def hive_settings(tmp_path: Path) -> HiveSettings:
+    """Return deterministic offline HiveSettings backed by a temporary SQLite path."""
+    db_file = tmp_path / "test_honeycomb.sqlite3"
+    return HiveSettings(
+        hive_master_key="test-master-passphrase-for-fernet",
+        honeycomb_db_path=str(db_file),
+        gcp_project_id="",
+        gemini_api_key="",
+        target_active_scouts=25,
+        min_active_scouts=20,
+        max_active_scouts=30,
+        sandbox_min_age_hours=72,
+        sandbox_min_turns=40,
+    )
+
+
+@pytest.fixture
+def identity_vault(hive_settings: HiveSettings) -> IdentityVault:
+    """Return an IdentityVault initialized with the test passphrase."""
+    return IdentityVault(hive_settings.hive_master_key)
+
+
+@pytest_asyncio.fixture
+async def temp_honeycomb_ledger(hive_settings: HiveSettings) -> HoneycombLedger:
+    """Return an initialized HoneycombLedger in a temporary directory."""
+    ledger = HoneycombLedger(db_path=hive_settings.honeycomb_db_path)
+    await ledger.initialize()
+    await ledger.upsert_hive_config(
+        target_active_scouts=hive_settings.target_active_scouts
+    )
+    return ledger
+
+
+@pytest.fixture
+def incubator_service(
+    temp_honeycomb_ledger: HoneycombLedger,
+    identity_vault: IdentityVault,
+    hive_settings: HiveSettings,
+) -> IncubatorService:
+    """Return an IncubatorService bound to the temporary HoneycombLedger."""
+    return IncubatorService(
+        ledger=temp_honeycomb_ledger,
+        vault=identity_vault,
+        settings=hive_settings,
+    )
+
+
+@pytest.fixture
+def simulated_transport(incubator_service: IncubatorService) -> SimulatedGardenTransport:
+    """Return a deterministic offline SimulatedGardenTransport guarded by IncubatorService."""
+    return SimulatedGardenTransport(incubator=incubator_service)

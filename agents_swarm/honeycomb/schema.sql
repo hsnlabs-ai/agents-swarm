@@ -1,0 +1,93 @@
+-- Honeycomb SQLite WAL Schema (8 core tables + composite indexes)
+
+CREATE TABLE IF NOT EXISTS hive_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    target_active_scouts INTEGER NOT NULL DEFAULT 25,
+    circuit_breaker_state TEXT NOT NULL DEFAULT 'CLOSED',
+    max_budget_usd REAL NOT NULL DEFAULT 50.0,
+    operator_webhook_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scouts (
+    scout_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    persona_json TEXT NOT NULL,
+    maturity_score REAL NOT NULL DEFAULT 0.0,
+    sandbox_turns INTEGER NOT NULL DEFAULT 0,
+    heat_score REAL NOT NULL DEFAULT 0.0,
+    checkpoint_alerts INTEGER NOT NULL DEFAULT 0,
+    relationship_summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS identity_triads (
+    scout_id TEXT PRIMARY KEY REFERENCES scouts(scout_id) ON DELETE CASCADE,
+    wa_id TEXT NOT NULL UNIQUE,
+    encrypted_signal_auth_blob TEXT NOT NULL,
+    proxy_session_uri TEXT NOT NULL,
+    last_verified_ip TEXT NOT NULL,
+    last_verified_asn TEXT NOT NULL,
+    ratchet_step_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS missions (
+    mission_id TEXT PRIMARY KEY,
+    garden_type TEXT NOT NULL,
+    garden_target_id TEXT NOT NULL,
+    diagnostic_dimension TEXT NOT NULL,
+    assigned_scout_id TEXT REFERENCES scouts(scout_id),
+    max_turns INTEGER NOT NULL DEFAULT 15,
+    status TEXT NOT NULL DEFAULT 'PENDING'
+);
+
+CREATE TABLE IF NOT EXISTS turns (
+    turn_id TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL REFERENCES missions(mission_id),
+    scout_id TEXT NOT NULL REFERENCES scouts(scout_id),
+    turn_index INTEGER NOT NULL,
+    prompt_sent TEXT NOT NULL,
+    response_received TEXT NOT NULL,
+    ws_ping_ms INTEGER NOT NULL,
+    raw_rtt_ms INTEGER NOT NULL,
+    net_inference_ms INTEGER NOT NULL,
+    input_tokens_est INTEGER NOT NULL,
+    output_tokens_est INTEGER NOT NULL,
+    timestamp TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS work_log (
+    log_id TEXT PRIMARY KEY,
+    timestamp TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    message TEXT NOT NULL,
+    metadata_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS garden_nodes (
+    node_id TEXT PRIMARY KEY,
+    garden_target_id TEXT NOT NULL,
+    node_type TEXT NOT NULL,
+    canonical_response_sample TEXT NOT NULL,
+    avg_net_inference_ms REAL NOT NULL,
+    visit_count INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS garden_edges (
+    edge_id TEXT PRIMARY KEY,
+    garden_target_id TEXT NOT NULL,
+    source_node_id TEXT NOT NULL,
+    target_node_id TEXT NOT NULL,
+    trigger_prompt_sample TEXT NOT NULL,
+    diagnostic_dimension TEXT NOT NULL,
+    transition_count INTEGER NOT NULL,
+    intent_hash TEXT NOT NULL DEFAULT '',
+    saturation_status TEXT NOT NULL DEFAULT 'MAPPED'
+);
+
+CREATE INDEX IF NOT EXISTS idx_scouts_state ON scouts(state, created_at);
+CREATE INDEX IF NOT EXISTS idx_missions_target_status ON missions(garden_target_id, status);
+CREATE INDEX IF NOT EXISTS idx_turns_mission_idx ON turns(mission_id, turn_index);
+CREATE INDEX IF NOT EXISTS idx_garden_edges_target_intent ON garden_edges(garden_target_id, intent_hash);
