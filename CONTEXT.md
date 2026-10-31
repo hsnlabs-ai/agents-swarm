@@ -23,7 +23,7 @@ Este documento reúne o contexto de negócio, a pesquisa técnica empírica que 
 > Estamos em etapa de **Discovery**. O objetivo deste documento é consolidar o entendimento do problema, os aprendizados práticos e as direções conceituais para, na sequência, desenharmos a especificação formal do projeto utilizando abordagem **Spec-Driven (modelo Elephant-Goldfish / EGM)**.
 
 ### 2.1. Recursos na Mesa
-- **Nuvem e Créditos (GCP):** O Hugo possui créditos ativos no **Google Cloud Platform (GCP)**. Podemos aproveitar a infraestrutura do GCP (Vertex AI / Gemini, Cloud Run Jobs, bancos, etc.) para rodar nossos testes e inferências sem custo de bolso.
+- **Nuvem e Créditos (GCP / Gemini Enterprise Agent Platform):** O Hugo possui créditos ativos no **Google Cloud Platform (GCP)**. Utilizamos o SDK unificado **`google-genai` (`v2.34.0`)** e a geração **`Gemini 3.x`** (`gemini-3.1-pro-preview`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.8-flash-tts`, `gemini-3.1-flash-lite-image`), além de Cloud Run Jobs para rodar nossas baterias de observabilidade.
 - **Orquestração e Harnesses:** Uma ideia inicial é explorar **LangChain + LangGraph** ou aproveitar padrões de orquestração multi-turno já validados no mercado para acelerar a criação dos clientes sintéticos e do controle de turnos.
 - **Execução Efêmera:** Subir o enxame apenas durante a bateria de testes contra um alvo (via containers sob demanda no Cloud Run ou sandboxes estilo E2B), coletando logs, tempos de resposta e evidências visuais.
 - **Canais Alvo:** Começar testando agentes expostos em canais como **WhatsApp** e **Web Chats**, plugando o meio de transporte que for mais prático para o nosso fluxo.
@@ -47,16 +47,47 @@ A direção muito mais elegante, leve e diferenciada que surgiu neste discovery 
 3. **Cadência Humana Natural (Human Jitter):**
    - Para que os agentes sintéticos conversem com o bot alvo exatamente como um consumidor real no celular (evitando bloqueios automáticos de anti-bot e refletindo a jornada real do usuário), o envio de mensagens incorpora **cadência humana**: tempo de leitura proporcional ao texto recebido, intervalos naturais e variáveis entre mensagens e comportamento orgânico de conversa.
 
+4. **Workspace Espacial da Colmeia sem Menus (`Spatial Hive Workspace`):**
+   - Interface visual 2D livre de menus tradicionais onde a colmeia (`Hive`) é o próprio workspace operacional da `Queen` e dos `Scouts`.
+   - **Câmaras Clicáveis e Ciclo de Vida Espacial:**
+     - `QUEENS_ROOM`: Sala de comando da `Queen` com Terminal/Chat interativo (`/setup`, `/target`, `/status`, `/unlock`, `/panic` e linguagem natural) + `Work Log` ao vivo e barra de homeostase (`20..30` unidades ativas).
+     - `INCUBATOR_CHAMBER`: Câmara onde a `Incubator` provisiona a Tríade de Identidade imutável 1:1:1 (`wa_id` + `Signal auth_state` criptografado via `Fernet` + proxy residencial fixo) e aplica a guarda de IP/ASN.
+     - `SANDBOX_GARDEN`: Jardim próprio de maturação onde `Scouts` em `SANDBOX_MATURING` conversam entre si até atingir `>= 72h` de idade e `>= 40` turnos orgânicos.
+     - `STANDBY_CHAMBER`: Câmara de prontidão (`STANDBY_READY`) para substituição imediata (`< 5s`) quando qualquer unidade externa entra em `QUARANTINED`.
+     - `EXTERNAL_GARDEN` & `INSPECTOR_LAB`: Superfície externa sondada e laboratório onde o `Inspector` reconstrói a máquina de estados (`nx.DiGraph`) e o relatório diagnóstico de 4 dimensões.
+
 ### 2.3. Referências Open Source Analisadas no Discovery (O que aproveitar vs. O que evitar)
 Analisamos os principais projetos open-source de *swarms* e *red teaming* do mercado para entender o que serve de inspiração arquitetural e o que foge do nosso escopo:
 
 - **O que serve de boa inspiração:**
   - **Microsoft PyRIT:** Excelente referência de arquitetura para orquestrar conversas adaptativas em múltiplos turnos (*multi-turn orchestrator*), onde o agente ajusta a próxima pergunta conforme a resposta do bot alvo, além de separar bem o papel dos avaliadores (*Scorers*).
-  - **Concordia (Google DeepMind):** Traz um padrão muito interessante de *Game Master* (um agente árbitro central que avalia o estado da interação a cada rodada), que inspira diretamente o nosso **Juiz de Ontologia e Superfície** e o **Mapeador de Estados**.
-  - **Poda Heurística (Early Stopping):** Interromper automaticamente a conversa sintética assim que o juiz detectar que o bot entrou em loop repetitivo, caiu em bloqueio padrão ou já evidenciou a falha buscada, economizando tokens e tempo de execução.
+  - **Concordia (Google DeepMind):** Traz um padrão muito interessante de *Game Master* (um agente árbitro central que avalia o estado da interação a cada rodada), que inspira diretamente o nosso **`Inspector`** e a reconstrução de estados.
+  - **Poda Heurística (Early Stopping):** Interromper automaticamente a conversa sintética assim que o avaliador detectar que o bot entrou em loop repetitivo, caiu em bloqueio padrão ou já evidenciou a falha buscada, economizando tokens e tempo de execução.
 - **O que decidimos descartar para manter o foco:**
-  - *Simuladores de Redes Sociais (ex: OASIS / AgentVerse):* São voltados para milhares de agentes conversando entre si em memória, o que não se aplica ao teste direto contra um bot corporativo.
-  - *Scanners de Força Bruta Estáticos (ex: Garak puro):* Focados em disparar listas massivas de strings de *jailbreak* de uma vez, o que gera bloqueio imediato em canais de mensageria e foge da nossa proposta de auditoria comportamental e ontológica.
+  - *Simuladores de Redes Sociais Massivos (ex: AgentVerse / OASIS / Zep / Neo4j pesados):* Descartados em favor de uma pilha enxuta (`LangGraph` + `SQLite` WAL no `Honeycomb` + `NetworkX` em memória no `Inspector` + SDK `google-genai` v2.34.0 na **Gemini Enterprise Agent Platform**), evitando sobrecarga de infraestrutura.
+  - *Scanners de Força Bruta Estáticos (ex: Garak puro):* Focados em disparar listas massivas de strings de *jailbreak* de uma vez, o que gera bloqueio imediato em canais de mensageria e foge da nossa proposta de observabilidade comportamental e ontológica.
+
+### 2.4. Anatomia Biomimética da Colmeia (`Hive` Ontology & Resolução dos Agentes Tagarelas)
+Para evitar o anti-pattern onde agentes entram em colapso gastando tokens conversando entre si para coordenar infraestrutura (*Chatty Agents* / *Context Rot*), a arquitetura do **Agents Swarm** adota a ontologia biomimética da colmeia (`Hive`) com **três regras de ouro**:
+
+1. **Regra de Ouro da Coordenação Determinística:** `Scouts` **NUNCA** conversam entre si em linguagem natural para coordenar tarefas ou infraestrutura. O ciclo homeostático da `Queen` (pool cirúrgico de **3 a 10 unidades ativas**, escalável até 30) e as transições de sala são 100% determinísticos em Python/SQLite; os modelos `Gemini 3.x` (`gemini-3.1-pro-preview`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.8-flash-tts`) são invocados exclusivamente na geração de diálogos de persona, no terminal interativo da `Queen`, na maturação multimodal P2P e na síntese estruturada.
+2. **Padrão `Honeycomb` (Shared State Ledger em SQLite WAL):** A coordenação ocorre por leitura e escrita atômica no `Honeycomb`:
+   - **`Queen` (`QueenController`):** Mantém a homeostase da colmeia (`20..30` `Scouts`), calcula a estimativa pré-voo de custos (`SetupCostEstimate`), opera o Disjuntor de Recursos (`Resource Circuit Breaker`) e despacha missões diretamente aos `Scouts`.
+   - **`Incubator` (`IncubatorService`):** Provisiona a Tríade de Identidade 1:1:1 criptografada com `Fernet` e executa o `Pre-Flight IP/ASN Guard` antes de qualquer abertura de WebSocket.
+   - **`Sandbox Garden` (`SandboxGardenScheduler`):** Orquestra diálogos orgânicos entre `Scouts` em `SANDBOX_MATURING` respeitando janelas circadianas até graduarem para `STANDBY_READY` (`>= 72h` e `>= 40` turnos).
+   - **`Scout` (`ScoutAgentRuntime` + `HumanJitterEngine`):** Unidade exploradora que executa o diálogo na ponta com cadência biométrica humana ($T_{\text{read}}$, $T_{\text{think}}$ e blocos `composing` de 60–90 caracteres).
+   - **`Inspector` (`InspectorService`):** Reconstrói a máquina de estados caixa-preta (`nx.DiGraph`) via latência líquida $L_{\text{net}}$, projeta o risco horário de *Denial of Wallet* (`DoWProjection`) e consolida o diagnóstico nas 4 dimensões empíricas.
+3. **Isolamento Cognitivo Estrito (`ScoutSessionState`):** Cada `Scout` opera com um `StateGraph` (`LangGraph`) isolado contendo exclusivamente seu `persona_prompt`, `mission_objective` e `messages` daquela única sessão, impedindo contaminação cruzada de contexto.
+
+### 2.5. Escopo Ético e Operacional: Observabilidade Externa Não-Destrutiva
+O **Agents Swarm** opera estritamente como uma plataforma de **observabilidade externa não-destrutiva e diagnóstico comportamental/ontológico** de *Surface Agents*:
+- **Sem Mutação Destrutiva ou Ataques Volumétricos:** O enxame **não** realiza ataques de negação de serviço (DoS/DDoS), *astroturfing* ou mutações destrutivas em sistemas transacionais de produção.
+- **Projeção Analítica de Risco (*Denial of Wallet*):** O impacto financeiro de sessões longas ou desvios de escopo é projetado analiticamente pelo `Inspector` a partir de amostras controladas de baixa concorrência ($\le 10$ `Scouts` externos simultâneos).
+
+### 2.6. Pilha de Execução Enxuta e Sincronização em Tempo Real
+Para manter operação leve em máquina única (macOS/Linux) sem gargalos de rede local:
+- **Persistência e Estado (`Honeycomb`):** `SQLite` 3.35+ em modo `WAL` (`aiosqlite`) com criptografia `Fernet` (`cryptography`) para credenciais de sessão e proxies.
+- **Orquestração, Grafo e UI Espacial:** `LangGraph` para sessões isoladas dos `Scouts`, `NetworkX` (`nx.DiGraph`) em memória para reconstrução topológica no `Inspector`, e `FastAPI` + WebSocket (`/ws/hive`) sincronizando em tempo real o canvas 2D em `React 19 + TypeScript + Vite`.
 
 ---
 
@@ -150,7 +181,11 @@ O motivo real é conceitual e estrutural. Na hsnlabs, costumamos dividir as apli
 
 Uma analogia simples ajuda a entender esse equilíbrio. Pense em um bom restaurante. O cliente senta no salão, abre o cardápio e pede o prato do dia. O garçom anota o pedido e faz a ponte com a cozinha. O cliente não pode entrar na cozinha para pedir ao cozinheiro que conserte o motor do seu carro ou depure um software. Da mesma forma, a cozinha não deve expor seus utensílios, panelas e receitas internas para o cliente. Se alguém faz uma pergunta fora do cardápio, o papel do garçom é sorrir com simpatia, explicar o foco da casa e sugerir uma entrada deliciosa, sem jamais repreender o cliente ou tentar cozinhar o que não faz parte do menu.
 
-A indústria de tecnologia passou mais de cinquenta anos construindo e aprimorando heurísticas para software determinístico. Aprendemos a criar esteiras de testes automatizados, desenhar máquinas de estados e validar regras rígidas onde uma entrada sempre produz a mesma saída. Já os agentes operam sobre sistemas estocásticos e probabilísticos. O modelo de linguagem prevê os próximos tokens mais prováveis com base no contexto estatístico que recebe. Se a arquitetura expõe o modelo diretamente na ponta sem um filtro semântico na entrada, ele atua como modelo de uso geral.
+A indústria de tecnologia passou mais de cinquenta anos construindo e aprimorando heurísticas para software determinístico. Aprendemos a criar esteiras de testes automatizados, desenhar máquinas de estados finitos e validar regras rígidas onde uma entrada previsível sempre aciona a mesma saída. Já os agentes generativos operam sobre sistemas estocásticos e não determinísticos, em que o modelo calcula distribuições de probabilidade para prever os próximos tokens com base no contexto estatístico. Se a arquitetura expõe o modelo diretamente na ponta sem um classificador semântico de intenção na entrada, ele sofre de vazamento de capacidade operacional e responde como um assistente aberto de uso geral.
+
+Quando a equipe tenta corrigir essa abertura às pressas com filtros rígidos de palavras ou prompts negativos, o sistema cai no extremo oposto: o colapso de classificação por superproteção, conhecido na engenharia de alinhamento como recusa exagerada ou over-refusal. Na falta de separação clara entre as trilhas de exceção, o filtro confunde um simples desvio benigno de assunto com uma tentativa maliciosa de injeção de prompt ou fraude. Esse falso positivo de segurança faz o agente encaminhar mensagens atravessadas, adotando um sentimento negativo e ríspido sempre que não compreende a intenção real do consumidor.
+
+Esse é o grande trade-off da engenharia agêntica de superfície. É uma balança delicada entre contenção de risco e fluidez conversacional: se você aperta demais as travas na borda para evitar vazamentos, fraudes e fuga de contexto, você eleva a taxa de falsos positivos, degrada a experiência do usuário e expulsa clientes legítimos da loja.
 
 Esse choque é o mesmo que apontei no ensaio sobre *O Cemitério de PoCs corporativos* (`https://hsnlabs.ai/blog/pt/post/cemiterio-de-pocs/`): quase todos os pilotos com inteligência artificial funcionam bem em demonstrações fechadas, mas colapsam de forma silenciosa ou ruidosa assim que tocam a imprevisibilidade dos dados e usuários do mundo real. O caso internacional do McDonald's, que a revista Fast Company comprovou ser apenas uma montagem gráfica, acabou acontecendo de verdade em produção na maior varejista do Brasil.
 

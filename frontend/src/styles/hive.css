@@ -1,0 +1,1105 @@
+/* ==========================================================================
+   HYPERFRAMES DESIGN SYSTEM — COLMEIA DE ABELHAS (MINIMALIST V1)
+   Colors, typography & card physics from HyperFrames.app [data-chrome="paper"]
+   ========================================================================== */
+
+@font-face {
+  font-family: "TT Norms Pro";
+  font-weight: 400;
+  src: url("/fonts/TT_Norms_Pro_Regular.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "TT Norms Pro";
+  font-weight: 500;
+  src: url("/fonts/TT_Norms_Pro_Medium.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "TT Norms Pro";
+  font-weight: 600;
+  src: url("/fonts/TT_Norms_Pro_DemiBold.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "TT Norms Pro";
+  font-weight: 700;
+  src: url("/fonts/TT_Norms_Pro_Bold.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "ABC Solar Display";
+  font-weight: 700;
+  src: url("/fonts/ABCSolarDisplay-Bold.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "LK-Inter-Variable";
+  font-weight: 100 900;
+  src: url("/fonts/Inter-Variable.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "LK-InterDisplay-Variable";
+  font-weight: 100 900;
+  src: url("/fonts/InterDisplay-Variable.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --paper: #f2f0ed;
+  --card: oklch(98.7% 0.005 70);
+  --raised: #ffffff;
+  --field: #ffffff;
+  --bubble: oklch(94.9% 0.005 70);
+  --ink: oklch(20.5% 0.003 70);
+  --ink2: oklch(40.3% 0.003 70);
+  --ink3: oklch(50.3% 0.003 70);
+  --line: oklch(20.5% 0.003 70 / 0.08);
+  --line-strong: oklch(20.5% 0.003 70 / 0.15);
+  --hover: oklch(20.5% 0.003 70 / 0.055);
+  --accent-fill: oklch(53.6% 0.114 164); /* #007a53 HyperFrames Forest Green */
+  --accent-hover: oklch(48.6% 0.114 164);
+  --accent-ink: oklch(45% 0.096 164);
+  --on-accent: #ffffff;
+  --agent: #3ce6ac;
+  --honey: #f5b82e;
+
+  --font-sans: "TT Norms Pro", "LK-Inter-Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "LK-InterDisplay-Variable", "TT Norms Pro", -apple-system, sans-serif;
+
+  --radius-card: 20px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -6px rgba(24, 24, 23, 0.05);
+  --shadow-pop: 0 12px 36px -8px rgba(24, 24, 23, 0.14), 0 0 0 1px var(--line);
+  --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* ==========================================================================
+   1. SHELL MINIMALISTA (TOP BAR + LEFT RAIL + STAGE)
+   ========================================================================== */
+
+.hf-app-window {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: 38px 1fr;
+  background: var(--paper);
+}
+
+.hf-titlebar {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px 0 14px;
+  user-select: none;
+}
+
+.hf-titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.hf-traffic-lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hf-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  display: inline-block;
+}
+.hf-dot.close {
+  background: #ff5f57;
+}
+.hf-dot.min {
+  background: #febc2e;
+}
+.hf-dot.max {
+  background: #28c840;
+}
+
+.hf-window-context {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink3);
+}
+
+.hf-titlebar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hf-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink2);
+  background: var(--card);
+  padding: 4px 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.hf-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--agent);
+  display: inline-block;
+}
+
+.hf-body-grid {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  min-height: calc(100vh - 38px);
+}
+
+@media (max-width: 860px) {
+  .hf-body-grid {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .hf-sidebar-brand-text,
+  .hf-sidebar-label,
+  .hf-sidebar-footer {
+    display: none;
+  }
+}
+
+.hf-sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 12px 18px 14px;
+  border-right: 1px solid var(--line);
+}
+
+.hf-sidebar-top {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hf-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+}
+
+.hf-sidebar-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.hf-sidebar-brand-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.hf-sidebar-brand-sub {
+  font-size: 11px;
+  color: var(--ink3);
+}
+
+.hf-sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hf-sidebar-link {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s, color 0.14s;
+}
+
+.hf-sidebar-link:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.hf-sidebar-link.is-active {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), inset 0 0 0 1px var(--line);
+}
+
+.hf-sidebar-icon {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.hf-sidebar-footer {
+  padding-top: 12px;
+}
+
+.hf-sidebar-target-box {
+  background: var(--card);
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hf-sidebar-target-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink3);
+}
+
+.hf-sidebar-target-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+
+.hf-sidebar-target-meta {
+  font-size: 11px;
+  color: var(--ink2);
+}
+
+/* ==========================================================================
+   2. PALCO PRINCIPAL (SEM NAVEGAÇÃO NO TOPO)
+   ========================================================================== */
+
+.hf-stage {
+  padding: 8px 26px 40px 22px;
+  max-width: 1360px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.hf-screen-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 16px 2px;
+}
+
+.hf-display-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(28px, 2.8vw, 38px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  color: var(--ink);
+}
+
+.hf-screen-subtitle {
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  color: var(--ink2);
+}
+
+/* ==========================================================================
+   3. TELA 1: SALA DA RAINHA (NOVA MISSÃO + VISÃO DA RAINHA)
+   ========================================================================== */
+
+.hf-home-grid {
+  display: grid;
+  grid-template-columns: minmax(360px, 430px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 1020px) {
+  .hf-home-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hf-composer-card {
+  background: var(--raised);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+
+.hf-card-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.hf-section-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.hf-section-sub {
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+.hf-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hf-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink2);
+  padding-left: 2px;
+}
+
+.hf-clean-input {
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  padding: 0 12px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  outline: none;
+}
+.hf-clean-input:focus {
+  border-color: var(--accent-fill);
+  background: var(--raised);
+}
+
+.hf-prompt-well {
+  background: var(--card);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.hf-prompt-textarea {
+  width: 100%;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.48;
+}
+
+.hf-prompt-chips {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+}
+
+.hf-chips-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hf-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--bubble);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hf-chip:hover {
+  background: oklch(91% 0.005 70);
+}
+
+.hf-seq-strip {
+  background: var(--card);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hf-seq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hf-seq-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hf-seq-count {
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+.hf-squad-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.hf-seq-tile {
+  height: 58px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--line-strong);
+  background: oklch(96.5% 0.005 70 / 0.6);
+  color: var(--ink2);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  transition: border-color 0.14s, background-color 0.14s, color 0.14s;
+}
+.hf-seq-tile:hover,
+.hf-seq-tile.is-filled {
+  border-style: solid;
+  border-color: var(--accent-fill);
+  background: color-mix(in srgb, var(--accent-fill) 9%, var(--raised));
+  color: var(--ink);
+}
+
+.hf-cta-btn {
+  height: 46px;
+  width: 100%;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s, transform 0.1s;
+}
+.hf-cta-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.hf-resting-framey {
+  position: absolute;
+  right: -18px;
+  bottom: 12px;
+  pointer-events: none;
+  z-index: 10;
+  animation: hf-nib-breath 3s ease-in-out infinite;
+}
+
+@keyframes hf-nib-breath {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+/* ==========================================================================
+   4. COLUNA DIREITA: PALCO DA RAINHA + ATALHOS VISUAIS
+   ========================================================================== */
+
+.hf-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.hf-banner-card {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line);
+  min-height: 184px;
+  padding: 22px 26px;
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: transform 0.2s var(--ease-out-expo), box-shadow 0.2s;
+}
+.hf-banner-card:hover {
+  transform: scale(1.005);
+  box-shadow: var(--shadow-pop);
+}
+
+.hf-eyebrow-pill {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-fill) 10%, var(--raised));
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.hf-banner-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 58%;
+  z-index: 2;
+}
+
+.hf-banner-heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.hf-banner-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink2);
+}
+
+.hf-banner-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.hf-banner-step-bar {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  background: oklch(20.5% 0.003 70 / 0.18);
+  transition: width 0.35s var(--ease-out-expo), background-color 0.35s;
+}
+.hf-banner-step-bar.is-active {
+  width: 28px;
+  background: var(--ink);
+}
+
+.hf-banner-receipts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  z-index: 2;
+}
+
+.hf-receipt-pill {
+  background: var(--raised);
+  border-radius: 999px;
+  padding: 6px 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05), 0 0 0 1px var(--line);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.hf-banner-cursor-actor {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  transition: transform 0.08s linear;
+}
+
+.hf-banner-ripple {
+  position: absolute;
+  left: 27px;
+  top: 27px;
+  width: 60px;
+  height: 60px;
+  margin-left: -30px;
+  margin-top: -30px;
+  border-radius: 999px;
+  border: 2.5px solid var(--honey);
+  animation: hf-ripple-ring 0.6s ease-out infinite;
+}
+
+@keyframes hf-ripple-ring {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+.hf-banner-cursor-tag {
+  position: absolute;
+  left: 38px;
+  top: 42px;
+  background: var(--raised);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--line);
+}
+
+/* ==========================================================================
+   5. GALERIA E CARTÕES VISUAIS
+   ========================================================================== */
+
+.hf-gallery-shell {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line);
+  padding: 18px 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hf-gallery-head-simple {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hf-gallery-title-simple {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.hf-gallery-sub-simple {
+  font-size: 12.5px;
+  color: var(--ink3);
+}
+
+.hf-gallery-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hf-gallery-tab {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.hf-gallery-tab.is-active {
+  background: oklch(20.5% 0.003 70 / 0.09);
+  color: var(--ink);
+}
+
+.hf-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 780px) {
+  .hf-gallery-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hf-summary-card {
+  background: var(--raised);
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: inset 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hf-summary-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hf-summary-card-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.hf-summary-card-sub {
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+
+.hf-summary-card-body {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink2);
+  line-height: 1.48;
+}
+
+.hf-magalu-quote {
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent-fill);
+  background: var(--card);
+  border-radius: 0 10px 10px 0;
+  font-size: 12px;
+  color: var(--ink2);
+  font-style: italic;
+}
+
+.hf-project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+}
+
+.hf-project-stage {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.04);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s var(--ease-out-expo), box-shadow 0.2s;
+}
+.hf-project-card:hover .hf-project-stage {
+  transform: translateY(-2px);
+  box-shadow: inset 0 0 0 1.5px var(--line-strong), 0 10px 24px -6px rgba(0, 0, 0, 0.1);
+}
+
+.hf-project-stage.is-garden-preview {
+  background: radial-gradient(circle at 20% 50%, #fdf8eb 0%, #f1f7f3 65%, #eef4f0 100%);
+}
+
+.hf-mini-hive-badge {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #fff8e6;
+  border: 1.5px solid #f5b82e;
+  padding: 6px 12px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.hf-mini-flower {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: var(--raised);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.hf-project-stage.is-paper-canvas {
+  background: #f8f7f5;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hf-canvas-caption-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 2px;
+}
+
+.hf-canvas-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 0;
+}
+
+.hf-canvas-meta {
+  font-size: 12px;
+  color: var(--ink3);
+  margin: 0;
+}
+
+/* ==========================================================================
+   6. TELA 2: JARDIM DAS ABELHAS (SIMANT — COMPORTAMENTOS DISTINTOS)
+   ========================================================================== */
+
+.hf-garden-canvas {
+  position: relative;
+  width: 100%;
+  height: 490px;
+  border-radius: var(--radius-card);
+  background: radial-gradient(circle at 12% 50%, #fdf6e4 0%, #f3f7f4 55%, #eef3ef 100%);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+
+.hf-hive-home-node {
+  position: absolute;
+  left: 12%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff9eb;
+  border: 2px solid #f5b82e;
+  border-radius: 18px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 6px 18px rgba(245, 184, 46, 0.16);
+  z-index: 3;
+}
+
+.hf-hive-comb-icon {
+  font-size: 24px;
+}
+
+.hf-hive-home-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.hf-hive-home-sub {
+  font-size: 11px;
+  color: var(--ink2);
+}
+
+.hf-flower-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: var(--raised);
+  border-radius: 16px;
+  padding: 8px 14px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--line);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  cursor: pointer;
+  border: 0;
+  z-index: 3;
+  transition: transform 0.15s var(--ease-out-expo), box-shadow 0.15s;
+}
+.hf-flower-node:hover {
+  transform: translate(-50%, -50%) scale(1.04);
+  box-shadow: var(--shadow-pop);
+}
+.hf-flower-node.is-mapped {
+  box-shadow: 0 4px 14px rgba(0, 122, 83, 0.1), 0 0 0 1.5px var(--accent-fill);
+}
+
+.hf-scout-actor {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 6;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.hf-scout-tag {
+  position: absolute;
+  left: 34px;
+  top: 26px;
+  background: var(--raised);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1), 0 0 0 1px var(--line);
+}
+.hf-scout-actor.is-selected .hf-scout-tag {
+  box-shadow: 0 4px 12px rgba(0, 122, 83, 0.18), 0 0 0 1.5px var(--accent-fill);
+}
+
+/* Wing flutter animation for Queen & Scout Bees */
+.bee-wing-left {
+  transform-origin: 30px 30px;
+  animation: bee-flutter-l 0.22s ease-in-out infinite alternate;
+}
+.bee-wing-right {
+  transform-origin: 48px 30px;
+  animation: bee-flutter-r 0.22s ease-in-out infinite alternate;
+}
+
+@keyframes bee-flutter-l {
+  from {
+    transform: rotate(-6deg);
+  }
+  to {
+    transform: rotate(8deg);
+  }
+}
+@keyframes bee-flutter-r {
+  from {
+    transform: rotate(6deg);
+  }
+  to {
+    transform: rotate(-8deg);
+  }
+}
+
+.hf-bee-story-bar {
+  background: var(--raised);
+  border-radius: 16px;
+  padding: 14px 18px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.hf-bee-health-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-fill) 10%, var(--raised));
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+
+/* ==========================================================================
+   7. CARTÕES DO MAPA E DAS ABELHAS
+   ========================================================================== */
+
+.hf-discovery-card {
+  background: var(--raised);
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: inset 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hf-discovery-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hf-status-tag {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bubble);
+  color: var(--ink2);
+}
+.hf-status-tag.is-done {
+  background: color-mix(in srgb, var(--accent-fill) 12%, var(--raised));
+  color: var(--accent-ink);
+}
+
+.hf-discovery-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink2);
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bee-wing-left,
+  .bee-wing-right,
+  .hf-resting-framey,
+  .hf-banner-ripple {
+    animation: none !important;
+  }
+}
