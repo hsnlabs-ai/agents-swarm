@@ -6,6 +6,7 @@ import type {
   HiveWsEvent,
   QueenTerminalReply,
   ScoutRecord,
+  ScoutState,
   WorkLogEntry,
 } from "../types/hive";
 
@@ -159,6 +160,78 @@ export function useHiveSocket() {
     }
   }, [fetchSnapshot]);
 
+  const incubateScout = useCallback(
+    async (payload: {
+      name: string;
+      role: string;
+      channel: string;
+      mission_focus: string;
+    }): Promise<ScoutRecord | null> => {
+      try {
+        const res = await fetch("/api/scouts/incubate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) return null;
+        const created = (await res.json()) as ScoutRecord;
+        await fetchSnapshot();
+        return created;
+      } catch {
+        return null;
+      }
+    },
+    [fetchSnapshot]
+  );
+
+  const transitionScoutState = useCallback(
+    async (
+      scoutId: string,
+      newState: ScoutState,
+      reason = "Operator state transition via Hive Orchestration"
+    ): Promise<ScoutRecord | null> => {
+      try {
+        const res = await fetch(
+          `/api/scouts/${encodeURIComponent(scoutId)}/transition`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ new_state: newState, reason }),
+          }
+        );
+        if (!res.ok) return null;
+        const updated = (await res.json()) as ScoutRecord;
+        await fetchSnapshot();
+        return updated;
+      } catch {
+        return null;
+      }
+    },
+    [fetchSnapshot]
+  );
+
+  const toggleScoutChecklist = useCallback(
+    async (scoutId: string, itemId: string): Promise<ScoutRecord | null> => {
+      try {
+        const res = await fetch(
+          `/api/scouts/${encodeURIComponent(scoutId)}/checklist`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item_id: itemId }),
+          }
+        );
+        if (!res.ok) return null;
+        const updated = (await res.json()) as ScoutRecord;
+        await fetchSnapshot();
+        return updated;
+      } catch {
+        return null;
+      }
+    },
+    [fetchSnapshot]
+  );
+
   return {
     snapshot,
     efficiency,
@@ -166,5 +239,8 @@ export function useHiveSocket() {
     refreshSnapshot: fetchSnapshot,
     sendTerminalCommand,
     triggerPanic,
+    incubateScout,
+    transitionScoutState,
+    toggleScoutChecklist,
   };
 }

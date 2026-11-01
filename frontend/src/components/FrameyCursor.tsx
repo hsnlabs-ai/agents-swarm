@@ -483,62 +483,28 @@ const QUEEN_WAYPOINTS: QueenWaypoint[] = [
   {
     x: 64,
     y: 48,
-    statusText: "Bia validando regras de desconto no carrinho",
+    statusText: "Bia validating coupon rules in the shopping bag",
   },
   {
     x: 76,
     y: 34,
-    statusText: "Maya mapeando as etapas iniciais da conversa",
+    statusText: "Maya mapping initial product discovery stages",
   },
   {
     x: 56,
     y: 58,
-    statusText: "Luna verificando a etapa de identificação",
+    statusText: "Luna checking account identification requirements",
   },
 ];
 
 /**
- * Clean Queen Bee Live Stage
+ * Clean Queen Bee Live Stage (Mission Control)
  */
 export const ComputerUseBanner: React.FC<{
   activeScoutsCount: number;
   mappedCount: number;
   onPrimaryClick: () => void;
-}> = ({ activeScoutsCount, mappedCount, onPrimaryClick }) => {
-  const [stepIdx, setStepIdx] = useState(0);
-  const [queenPos, setQueenPos] = useState({ x: 64, y: 48, leanDeg: 0 });
-  const [pulsing, setPulsing] = useState(false);
-
-  useEffect(() => {
-    let raf = 0;
-    const start = performance.now();
-    const duration = 3600;
-    const len = QUEEN_WAYPOINTS.length;
-
-    const loop = (now: number) => {
-      const elapsed = Math.max(0, now - start);
-      const cycle = ((Math.floor(elapsed / duration) % len) + len) % len;
-      const prevCycle = (cycle + len - 1) % len;
-      const localT = (elapsed % duration) / duration;
-
-      setStepIdx(cycle);
-      const fromWp = QUEEN_WAYPOINTS[prevCycle] ?? QUEEN_WAYPOINTS[0];
-      const toWp = QUEEN_WAYPOINTS[cycle] ?? QUEEN_WAYPOINTS[0];
-
-      const glideT = Math.min(localT / 0.45, 1);
-      const pos = evaluateArc(fromWp, toWp, glideT);
-      setQueenPos(pos);
-      setPulsing(localT > 0.46 && localT < 0.78);
-
-      raf = requestAnimationFrame(loop);
-    };
-
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-
-  const currentWp = QUEEN_WAYPOINTS[stepIdx] ?? QUEEN_WAYPOINTS[0];
-
+}> = ({ onPrimaryClick }) => {
   return (
     <div
       className="hf-banner-card"
@@ -551,56 +517,52 @@ export const ComputerUseBanner: React.FC<{
           onPrimaryClick();
         }
       }}
-      aria-label="Ver abelhas trabalhando no Jardim"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "stretch",
+        gap: 14,
+        padding: 20,
+      }}
+      aria-label="Open Garden to watch scouts in the field"
     >
-      <div className="hf-banner-left">
-        <span className="hf-eyebrow-pill">Abelha Rainha · Supervisão em Tempo Real</span>
-        <h2
-          className="hf-banner-heading"
-          style={{
-            fontSize: "clamp(22px, 2.3vw, 30px)",
-            textTransform: "none",
-            letterSpacing: "-0.03em",
-          }}
-        >
-          Coordenando o enxame em campo
-        </h2>
-        <p className="hf-banner-sub">
-          A Rainha distribui cada abelha para uma etapa diferente da conversa, evitando perguntas repetidas.
-        </p>
-
-        <div className="hf-banner-steps" aria-hidden="true">
-          {QUEEN_WAYPOINTS.map((_, idx) => (
-            <span
-              key={idx}
-              className={`hf-banner-step-bar ${idx === stepIdx ? "is-active" : ""}`}
-            />
-          ))}
-        </div>
-      </div>
-
       <div
         style={{
           display: "flex",
-          flexDirection: "column",
-          alignItems: "flex-end",
-          gap: 10,
-          flex: 1,
-          minWidth: 270,
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
         }}
       >
-        <div className="hf-banner-receipts" aria-hidden="true" style={{ flexDirection: "row" }}>
-          <div className="hf-receipt-pill">
-            <span className="hf-live-dot" />
-            <strong>{activeScoutsCount} abelhas em missão</strong>
-          </div>
-          <div className="hf-receipt-pill is-secondary">
-            <strong>{mappedCount} etapas descobertas</strong>
-          </div>
+        <div>
+          <span className="hf-eyebrow-pill">Queen&apos;s Throne</span>
+          <h2
+            className="hf-banner-heading"
+            style={{
+              fontSize: 22,
+              textTransform: "none",
+              letterSpacing: "-0.02em",
+              marginTop: 6,
+            }}
+          >
+            Field Coordination
+          </h2>
         </div>
-
-        <QueenBannerPixelCanvas />
+        <span
+          style={{
+            fontSize: 12,
+            fontWeight: 600,
+            color: "var(--accent-ink)",
+            background: "rgba(0, 122, 83, 0.08)",
+            padding: "6px 12px",
+            borderRadius: 999,
+          }}
+        >
+          Open Garden →
+        </span>
       </div>
+
+      <QueenBannerPixelCanvas />
     </div>
   );
 };
