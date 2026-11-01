@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agents-swarm"
 version = "0.1.0"
-description = "Agents Swarm: Biomimetic Hive Architecture & Spatial Workspace for Surface Agent Diagnostics"
+description = "Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

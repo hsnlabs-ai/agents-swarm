@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="assets/banner.png?v=3" alt="Agents swarm banner" width="100%" style="border-radius: 12px;">
+  <img src="assets/banner.png?v=4" alt="Agents Swarm banner" width="100%" style="border-radius: 12px;">
 </p>
 
 <p align="center">
-  <strong>External observability and behavioral diagnosis for production surface agents.</strong>
+  <strong>Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis.</strong>
 </p>
 
 <p align="center">
