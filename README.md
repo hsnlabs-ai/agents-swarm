@@ -31,9 +31,41 @@ The platform probes conversational agents from the outside in without requiring 
 
 The control plane decouples internal SQLite WAL coordination from external LangGraph scout execution, eliminating LLM token waste on internal orchestration.
 
-<p align="center">
-  <img src="assets/architecture-blueprint.png?v=1" alt="Technical architecture" width="100%" style="border-radius: 10px; border: 1px solid #e2e8f0;">
-</p>
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryTextColor': '#07090e', 'primaryBorderColor': '#52B4FD', 'lineColor': '#0284c7', 'secondaryColor': '#f8fafc', 'tertiaryColor': '#f5f5f5', 'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '14px'}}}%%
+flowchart LR
+    subgraph Hive["Hive control plane"]
+        direction TB
+        Queen["Queen chamber<br/>Terminal and 3s loop"]
+        Honeycomb["Honeycomb ledger<br/>SQLite WAL and reflex bus"]
+        Incubator["Incubator<br/>Identity triad and recovery"]
+        Scouts["Scout workers<br/>LangGraph and human cadence"]
+        Inspector["Inspector<br/>State graph and 4d report"]
+
+        Queen --> Honeycomb
+        Honeycomb --> Incubator
+        Honeycomb --> Scouts
+        Honeycomb --> Inspector
+    end
+
+    subgraph Gardens["Conversational gardens"]
+        direction TB
+        Sandbox["Sandbox garden<br/>7-day peer warmup"]
+        External["External garden<br/>Production surface agent"]
+    end
+
+    Incubator -->|Residential proxy| Sandbox
+    Sandbox -->|Graduated scouts| Scouts
+    Scouts -->|Paced probing| External
+    External -->|Turn latency| Inspector
+
+    classDef primary fill:#ffffff,stroke:#52B4FD,stroke-width:1.5px,color:#07090e;
+    classDef ledger fill:#f0f9ff,stroke:#0284c7,stroke-width:2px,color:#07090e;
+    classDef surface fill:#ffffff,stroke:#94a3b8,stroke-width:1.5px,color:#07090e;
+    class Queen,Incubator,Scouts,Inspector primary;
+    class Honeycomb ledger;
+    class Sandbox,External surface;
+```
 
 ---
 
