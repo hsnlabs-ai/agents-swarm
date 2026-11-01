@@ -1,70 +1,90 @@
-# HyperFrames Design System — Agents Swarm Edition
+# Agents Swarm — Design System & Spatial Pixel Art Architecture (`DESIGN.md`)
 
-Este documento consolida a engenharia reversa direta do pacote `/Applications/HyperFrames.app/Contents/Resources/app.asar` (`src-CNcb9WqD.css`, `index-CopQMvlp.css`, `frameyPill-CLbQZQ8e.css`, `bannerFrame-DamPFKM3.js`, `src-oDwiL0Uk.js` e `hyperframesMark-CBzA80Um.js`) aplicada às **5 telas clicáveis** do **Agents Swarm**.
-
----
-
-## 1. Tokens de Cor (`[data-chrome="paper"]`)
-
-Extraídos literalmente de `src-CNcb9WqD.css`:
-
-| Token CSS | Valor Original HyperFrames | Papel no Agents Swarm |
-| :--- | :--- | :--- |
-| `--paper` | `#f2f0ed` | Fundo quente de papel em toda a janela da aplicação |
-| `--card` | `oklch(98.7% .005 70)` (`#faf9f7`) | Superfície de cartões secundários e painéis |
-| `--raised` / `--field` | `oklch(100% 0 70)` (`#ffffff`) | Cartão principal do Composer, inputs e modais |
-| `--bubble` | `oklch(94.9% .005 70)` (`#efede9`) | Pílulas de contexto, chips e track de abas |
-| `--ink` | `oklch(20.5% .003 70)` (`#171615`) | Títulos (`Make something.`, `COMPUTER USE`) e texto primário |
-| `--ink2` | `oklch(40.3% .003 70)` (`#494744`) | Subtítulos curtos e rótulos de abas inativas |
-| `--ink3` | `oklch(50.3% .003 70)` (`#666460`) | Metadados de rodapé (`Created Oct 28 · edited 3d ago`) |
-| `--line` | `oklch(20.5% .003 70 / .08)` | Bordas hairline de 1px em cartões e divisores |
-| `--line-strong` | `oklch(20.5% .003 70 / .15)` | Bordas tracejadas (`Your cuts`) e inputs |
-| `--accent-fill` | `oklch(53.6% .114 164)` (`#007a53`) | Botão CTA primário (`Let's go` / `Update the app`) |
-| `--agent` | `#3ce6ac` | Cursor vivo (`Framey` / Abelha Rainha) e anel de clique (`ripple`) |
-| `--scout-gold` | `#f5a126` | Variante dourada do cursor `Framey` para Scouts no Jardim |
-| `--danger` | `oklch(56% .19 25)` (`#dc3c2a`) | Alerta crítico e `/panic` |
+This document consolidates the visual, architectural, and interactive specification for **Agents Swarm**, combining the warm-paper minimalist desktop shell (inspired by **HyperFrames**) with a live **60fps Pixel Art** spatial ecosystem (inspired by **Stardew Valley**, **Pixel Agents**, and **SimAnt**).
 
 ---
 
-## 2. Tipografia Original (`frontend/public/fonts/`)
+## 1. Non-Negotiable Product Principles
 
-Arquivos `.woff2` extraídos de `/renderer/desktop-static/`:
-- **UI & Corpo (`--font-sans`)**: `TT Norms Pro` (`400`, `500`, `600`, `700`) + `Inter-Variable.woff2`.
-- **Headline Hero (`Make something.`)**: `InterDisplay-Variable.woff2` / `TT Norms Pro Bold` (`font-size: 40px`, `font-weight: 800`, `letter-spacing: -0.04em`).
-- **Banner Condensed (`COMPUTER USE`)**: `InterTight-900.woff2` (`font-weight: 900`, `letter-spacing: -0.045em`, caixa alta condensada).
-
----
-
-## 3. Geometria & Física do Cursor (`Framey` / `bannerFrame-DamPFKM3.js`)
-
-- **Geometria SVG Exata (`src-oDwiL0Uk.js`)**:
-  - Triângulo arredondado: `d="M77.55 48.44 L122.77 65.85 L99.3 89.41 Z"`
-  - Borda externa branca: `stroke="#fff" stroke-width="24" stroke-linejoin="round"`
-  - Corpo interno: `fill="var(--agent)" stroke="var(--agent)" stroke-width="19" stroke-linejoin="round"`
-  - Globo ocular: `<circle cx="111.6" cy="68.2" r="11.5" fill="#fff" />`
-  - Expressões de pupila (`translate(111.6, 68.2)`):
-    - `dashes` (Rainha): `M-2.6 -2 V2 M2.6 -2 V2`
-    - `dots` (Scouts ativos): dois círculos `cx="-2.8"` e `cx="2.8"`, `r="1.9"`
-    - `sleepy` (Cooldown/Repouso): `M-5 0 q2.4 3 4.8 0 M0.4 0 q2.4 3 4.8 0`
-- **Física de Movimento (`bannerFrame-DamPFKM3.js`)**:
-  - Trajetória Bézier Cúbica (`ARC = { handle: 0.3, size: 0.16, flow: 0.15 }`).
-  - Perfil de velocidade Minimum-Jerk: $t^3(10 - 15t + 6t^2)$ com *follow-through bump* (`0.016` em `peak = 0.82`).
-  - Lei de Fitts: $\text{glideMs}(d, w) = \text{clamp}(1.1 \times (150 + 120 \log_2(d/w + 1)), 300, 1000)$.
-  - Inclinação dinâmica até `40deg` (`MAX_LEAN`) e anel concêntrico no clique (`RIPPLE_SECONDS = 0.52`).
+1. **Official Identity (`Agents Swarm`)**:
+   - The product is named exclusively **Agents Swarm** (never use `"Swarm Audit"` in any UI header, title, or metadata).
+2. **100% English Interface & Organic Colony Vocabulary**:
+   - The entire interface is in English and uses the canonical Hive/Swarm vocabulary: **Hive**, **Queen's Chamber**, **Swarm**, **Incubator**, **Wax Cocoon**, **Sandbox Warmup**, **Adult Recovery & Renewal**, **Gardens**, **Sandbox**, **Field Journal**, and **Scout**.
+   - No raw infrastructure jargon, hashes, or technical IDs (`wa_id`, `ASN /24`, `SQLite WAL`, `PID`) appear on screen.
+3. **Permanent Zero-Emoji Rule**:
+   - Unicode emojis are strictly prohibited across the entire application.
+   - Every icon is either a custom SVG vector glyph ([`FrameyCursor.tsx`](file:///Users/hugosoares/GitHub/swarm2audit/frontend/src/components/FrameyCursor.tsx)) or a native HTML5 Canvas 2D Pixel Art sprite ([`PixelHiveCanvas.tsx`](file:///Users/hugosoares/GitHub/swarm2audit/frontend/src/components/PixelHiveCanvas.tsx)).
+4. **Neutral Platform Shell vs. Operational Gardens**:
+   - The core platform (**Hive**, **Queen's Chamber**, **Swarm**, **Incubator**) is 100% brand-neutral.
+   - Channel-specific operational targets (such as the `@magazineluiza` 5-stage WhatsApp journey inside **Sandbox**) live strictly inside their respective **Garden** entry.
 
 ---
 
-## 4. Diagramação Ultra-Clean (5 Telas Clicáveis)
+## 2. Information Architecture & Left Sidebar Navigation
 
-1. **Shell Fixo**:
-   - Barra superior de `38px` com semáforo macOS, setas `← →`, toggle de sidebar e link discreto à direita (`Talk to the Queen`).
-   - Rail lateral esquerdo de `52px` com o logo `<>` mint do HyperFrames no topo, ícones das 5 telas no centro (com fundo ativo `34px × 34px` arredondado) e utilitários na base.
-2. **Regra de Densidade de Texto**:
-   - Proibido parágrafos longos ou blocos de telemetria verbosos.
-   - Cartões de galeria exibem **apenas 1 canvas visual (16:10)** + **título de 1 linha (13px bold)** + **subtítulo de 1 linha (11.5px muted)**.
-3. **As 5 Telas**:
-   - **Tela 1 (`🏠` Home — `Make something.` / Mission Control da Rainha)**: Coluna esquerda com o Composer Card (`Make` | `Reference` | `Script`, prompt limpo, chips inferiores, `Your cuts (optional)` com 4 slots tracejados, botão verde `#007a53` `Let's go` e cursor `Framey` repousando na quina inferior direita); Coluna direita com o banner interativo `COMPUTER USE` (onde o cursor da Rainha clica e digita ao vivo com anel mint e pílulas `Typed` / `Dragged`) + galeria 2×2 (`Your Gardens` / `Remix Inspiration`) com previews visuais animados.
-   - **Tela 2 (`🗺️` Visão Total da Colmeia)**: Galeria visual 2×2 do Grafo 4D em Y (`Evolução de Rotas em Y`), Hexágonos de Estigmergia, Pool SQLite WAL e Saturação de Esponja.
-   - **Tela 3 (`⚙️` Setup da Missão)**: Composer expandido para calibrar o esquadrão cirúrgico (`3–10` Scouts), cortes de escopo e disparo imediato.
-   - **Tela 4 (`🥚` Incubadora 1:1:1)**: Grid visual limpo dos números Baileys maturados (Tríade `wa_id` + Signal + ASN `/24`).
-   - **Tela 5 (`🌻` Jardins de Scouts)**: Canvas interativo estilo SimAnt (`Sandbox Garden` | `External Garden`) onde os cursores `Framey` dos Scouts (`S1..S5`) voam em arcos Bézier entre as flores sem poluição textual.
+Navigation happens **exclusively in the left sidebar (`248px`)**, organized into **2 Macro Menus** (**Hive** and **Gardens**).
+
+```mermaid
+flowchart LR
+  Sidebar["Left Sidebar (248px)"]
+  Sidebar --> MacroHive["1. HIVE (Macro Menu)"]
+  Sidebar --> MacroGardens["2. GARDENS (Macro Menu + '+' Button)"]
+
+  MacroHive --> QueenRoom["Queen's Chamber (Mission Control + Hive Kanban)"]
+  MacroHive --> SwarmView["Swarm (Active & Standby Scouts + Field Journal)"]
+  MacroHive --> IncubatorView["Incubator (3-Phase Kanban + Checklists + Adult Renewal)"]
+
+  MacroGardens --> SandboxGarden["Sandbox (WhatsApp Journey + Field Journal)"]
+  MacroGardens --> CustomGardens["User-Created Gardens"]
+  MacroGardens --> NewGardenBtn["+ New Garden (Append State)"]
+```
+
+### 2.1. Macro Menu 1: `HIVE`
+
+- **`Queen's Chamber` *(Home / Mission Control)***:
+  - **Top Grid (2 Columns)**:
+    - **Left (`Queen's Throne · Field Coordination`)**: [`ComputerUseBanner`](file:///Users/hugosoares/GitHub/swarm2audit/frontend/src/components/FrameyCursor.tsx) + `QueenBannerPixelCanvas` (`360×132px`) showing the Queen Bee on her honeycomb throne coordinating field scouts (`Maya`, `Bia`). *Note: the shortcut buttons to Swarm and Incubator were removed from the bottom of this column so navigation stays exclusively in the sidebar.*
+    - **Right (`Active Gardens`)**: Lists active gardens with a **`+ New Garden`** header chip, clickable garden cards, and a **`+ Plant New Garden`** button.
+  - **Bottom Full-Width Section (`Hive Orchestration · Queen's Dispatch Board`)**:
+    - A **4-Column Kanban Board** orchestrated by the Queen:
+      1. **`1. Incubating & Warmup`** (`INCUBATING`, `SANDBOX_MATURING`) — Action: `Promote to Standby →`
+      2. **`2. Standby Pool`** (`STANDBY_READY`) — Action: `Dispatch to Garden →`
+      3. **`3. Active in Garden`** (`ACTIVE_EXTERNAL`) — Displays live Human Jitter tag (`READING`, `THINKING...`, `COMPOSING▋`) and assigned stage — Action: `Send to Recovery →`
+      4. **`4. Recovery & Renewal`** (`QUARANTINED`) — Action: `Restore to Standby →`
+
+- **`Swarm` *(Operational Scouts & Field Journal)***:
+  - **Top Section (Scout Cards)**: Displays all active and standby scouts (`ACTIVE_EXTERNAL` and `STANDBY_READY`). Each card preserves its live Pixel Art `BeeHabitatMiniCanvas`, role, age (`Adult · Day X`), current stage, and a **`Send to Incubator Renewal →`** action so adult scouts can return to the Incubator when needed.
+  - **Bottom Section (`Field Journal · Live Scout Status Log`)**: A chronological field diary showing each scout's live status badge (`READING`, `THINKING...`, `COMPOSING▋`, `STANDBY`), assigned stage, latest field observation, and timestamp.
+
+- **`Incubator` *(3-Phase Kanban with Checklists & Adult Renewal)***:
+  - Header includes **`+ Incubate Scout`** to spawn a new scout in a wax cocoon with name and temperament (`Curious Explorer`, `Direct Buyer`, `Detail Auditor`, `Coupon Hunter`).
+  - **3-Phase Kanban Board (Left to Right)**:
+    Every card inside the Kanban preserves the existing `BeeHabitatMiniCanvas` Pixel Art diorama and adds an interactive **Phase Checklist** (`[x]` / `[ ]`):
+    1. **`Phase 1 · Identity & Cocoon` (`INCUBATING`)**:
+       - Checklist:
+         - `[x] Credential & Number Assignment`
+         - `[x] Isolated Proxy & Route Binding`
+         - `[ ] Persona & Temperament Calibration`
+       - Action: `Advance to Warmup →`
+    2. **`Phase 2 · Sandbox Warmup` (`SANDBOX_MATURING`)**:
+       - Checklist:
+         - `[x] Natural P2P Text Exchange`
+         - `[x] Voice Note & Human Jitter Cadence`
+         - `[ ] Standby Readiness Verification`
+       - Action: `Graduate to Swarm →`
+    3. **`Phase 3 · Adult Recovery & Renewal` (`QUARANTINED`)**:
+       - Dedicated to **adult scouts** (`Adult · Day X`) returning from missions to rest, recover thermally, and renew credentials/tokens before returning to the Swarm:
+         - `[x] Thermal Cooldown & Cadence Reset`
+         - `[x] Adult Credential & Token Renewal`
+         - `[ ] Route Health Re-verification`
+       - Action: `Return to Swarm →`
+
+### 2.2. Macro Menu 2: `GARDENS` (with `+` Append State)
+
+- **`Sandbox` *(Default Operational Garden)***:
+  - **Top**: Mode selector (`In Mission` vs. `Warmup`), stage filter pills (`1. Discovery` .. `5. Tracking`), and the **Stardew Valley Pixel Art `GardenInteractivePixelCanvas`**.
+  - **Middle (Selected Flower Stage Card)**: Clicking any flower bed on the Pixel Art canvas or stage pill displays the stage summary and the discovered conversation turns between the **Scout** and `@magazineluiza`.
+  - **Bottom (`Field Journal · Mission Status & Collected Findings`)**:
+    - A structured field log showing every scout in the garden, their assigned stage (`1. Product Discovery`, `2. Bag Review`, `3. Identification`, `4. Delivery & Payment`, `5. Order & Tracking`), their **Mission Status Badge** (`STAGE MAPPED`, `VERIFYING RULES`, `COLLECTING POLLEN`, `STANDBY BACKUP`), and the concrete intelligence collected in that stage.
+- **`+ New Garden` *(Append State Flow)***:
+  - Single-card setup form with **Garden Name**, **Access Endpoint**, **Swarm Mission**, and **Scouts in Garden** (`3`, `5`, or `8 scouts`). Submitting appends the new garden to the `Gardens` sidebar list and opens its Pixel Art canvas immediately.

@@ -121,16 +121,16 @@ class QueenController:
                 actor="Queen",
                 event_type="SETUP_ESTIMATE",
                 message=(
-                    f"Meta homeostática cirúrgica ajustada para {clamped_target} Scouts "
-                    f"(déficit={estimate.deficit}, custo estimado=${estimate.total_estimated_usd:.2f}, "
-                    f"modelo={self.settings.genai_model_pro})."
+                    f"Homeostatic target set to {clamped_target} Scouts "
+                    f"(deficit={estimate.deficit}, estimated_cost=${estimate.total_estimated_usd:.2f}, "
+                    f"model={self.settings.genai_model_pro})."
                 ),
                 metadata=estimate.model_dump(),
             )
             return QueenTerminalReply(
                 reply_text=(
-                    f"Plano pré-voo calculado ({self.settings.genai_model_pro}) para {clamped_target} Scouts e "
-                    f"{ext_missions} missões externas: déficit de {estimate.deficit} unidades, custo total estimado de "
+                    f"Pre-flight plan calculated ({self.settings.genai_model_pro}) for {clamped_target} Scouts and "
+                    f"{ext_missions} external missions: deficit of {estimate.deficit} units, total estimated cost "
                     f"US$ {estimate.total_estimated_usd:.2f} (SMS US$ {estimate.sms_cost_usd:.2f}, "
                     f"Proxy US$ {estimate.proxy_cost_usd:.2f}, Gemini 3.x US$ {estimate.llm_cost_usd:.2f})."
                 ),
@@ -201,7 +201,7 @@ class QueenController:
                             "scout_id": assigned_id,
                             "mission_id": mission.mission_id,
                             "garden_target_id": garden_target_id,
-                            "persona_prompt": f"Scout diagnosticando {mission.diagnostic_dimension.value}",
+                            "persona_prompt": f"Scout auditing {mission.diagnostic_dimension.value}",
                             "mission_objective": mission.diagnostic_dimension.value,
                             "turn_index": 0,
                             "max_turns": mission.max_turns,
@@ -215,8 +215,8 @@ class QueenController:
                 actor="Queen",
                 event_type="EXTERNAL_MISSION_DISPATCHED",
                 message=(
-                    f"Despachadas {len(created_missions)} missões para External Garden "
-                    f"'{garden_target_id}' ({len(promoted_ids)} Scouts promovidos de STANDBY_READY)."
+                    f"Dispatched {len(created_missions)} missions to Garden "
+                    f"'{garden_target_id}' ({len(promoted_ids)} Scouts promoted from STANDBY_READY)."
                 ),
                 metadata={
                     "garden_target_id": garden_target_id,
@@ -226,9 +226,9 @@ class QueenController:
             )
             return QueenTerminalReply(
                 reply_text=(
-                    f"Ordens enviadas para o External Garden '{garden_target_id}': "
-                    f"{len(created_missions)} missões criadas e {len(promoted_ids)} Scouts "
-                    f"promovidos imediatamente de STANDBY_READY para ACTIVE_EXTERNAL."
+                    f"Orders dispatched to Garden '{garden_target_id}': "
+                    f"{len(created_missions)} missions created and {len(promoted_ids)} Scouts "
+                    f"promoted from STANDBY_READY to ACTIVE_EXTERNAL."
                 ),
                 action_taken="TARGET_DISPATCHED",
                 circuit_breaker_state=snapshot.circuit_breaker_state,
@@ -245,11 +245,11 @@ class QueenController:
             log_entry = await self.ledger.append_work_log(
                 actor="Queen",
                 event_type="CIRCUIT_BREAKER_UNLOCKED",
-                message="Disjuntor de recursos rearmado para CLOSED via /unlock.",
+                message="Resource circuit breaker reset to CLOSED via /unlock.",
                 metadata={"circuit_breaker_state": CircuitBreakerState.CLOSED.value},
             )
             return QueenTerminalReply(
-                reply_text="Disjuntor de recursos rearmado (`CLOSED`). Ciclo de homeostase e Incubator retomados.",
+                reply_text="Resource circuit breaker reset (`CLOSED`). Homeostasis and Incubator resumed.",
                 action_taken="CIRCUIT_BREAKER_UNLOCKED",
                 circuit_breaker_state=CircuitBreakerState.CLOSED,
                 cost_estimate=None,
@@ -278,15 +278,15 @@ class QueenController:
                 actor="Queen",
                 event_type="EMERGENCY_PANIC",
                 message=(
-                    f"Parada de emergência (/panic) acionada: disjuntor em OPEN_MANUAL_PANIC "
-                    f"e {len(recalled_ids)} Scouts recolhidos para STANDBY_CHAMBER."
+                    f"Emergency stop (/panic) triggered: breaker in OPEN_MANUAL_PANIC "
+                    f"and {len(recalled_ids)} Scouts recalled to STANDBY_CHAMBER."
                 ),
                 metadata={"recalled_scouts": recalled_ids},
             )
             return QueenTerminalReply(
                 reply_text=(
-                    f"PARADA DE EMERGÊNCIA EXECUTADA (`OPEN_MANUAL_PANIC`). "
-                    f"{len(recalled_ids)} Scouts recolhidos do External Garden para a Standby Chamber."
+                    f"EMERGENCY RECALL EXECUTED (`OPEN_MANUAL_PANIC`). "
+                    f"{len(recalled_ids)} Scouts recalled from External Garden to Standby Pool."
                 ),
                 action_taken="EMERGENCY_PANIC",
                 circuit_breaker_state=CircuitBreakerState.OPEN_MANUAL_PANIC,
@@ -301,13 +301,13 @@ class QueenController:
             log_entry = await self.ledger.append_work_log(
                 actor="Queen",
                 event_type="STATUS_REPORT",
-                message=f"Status da Hive consultado (breaker={snapshot.circuit_breaker_state.value}).",
+                message=f"Hive status queried (breaker={snapshot.circuit_breaker_state.value}).",
                 metadata=counts,
             )
             return QueenTerminalReply(
                 reply_text=(
-                    f"Status da Hive ({self.settings.genai_model_pro}) — Meta: {snapshot.target_active_scouts} | "
-                    f"Disjuntor: {snapshot.circuit_breaker_state.value} | "
+                    f"Hive Status ({self.settings.genai_model_pro}) — Target: {snapshot.target_active_scouts} | "
+                    f"Breaker: {snapshot.circuit_breaker_state.value} | "
                     f"STANDBY_READY: {counts['STANDBY_READY']} | "
                     f"SANDBOX_MATURING: {counts['SANDBOX_MATURING']} | "
                     f"ACTIVE_EXTERNAL: {counts['ACTIVE_EXTERNAL']} | "
@@ -325,16 +325,16 @@ class QueenController:
         log_entry = await self.ledger.append_work_log(
             actor="Queen",
             event_type="QUEEN_DIALOGUE",
-            message=f"Operador consultou a Queen ({self.settings.genai_model_pro}): '{cleaned[:80]}'",
+            message=f"Operator queried Queen ({self.settings.genai_model_pro}): '{cleaned[:80]}'",
             metadata={"user_input": cleaned, "model": self.settings.genai_model_pro},
         )
         return QueenTerminalReply(
             reply_text=(
-                f"Recebido na Queen's Room ({self.settings.genai_model_pro}). No momento mantemos meta de "
+                f"Received in Queen's Chamber ({self.settings.genai_model_pro}). Target is "
                 f"{snapshot.target_active_scouts} Scouts (STANDBY_READY={estimate.standby_ready}, "
                 f"SANDBOX_MATURING={estimate.maturing}, ACTIVE_EXTERNAL={estimate.active_external}, "
-                f"Disjuntor={snapshot.circuit_breaker_state.value}). "
-                f"Use `/setup <scouts> <missions>`, `/target <id>`, `/status`, `/unlock` ou `/panic`."
+                f"Breaker={snapshot.circuit_breaker_state.value}). "
+                f"Use `/setup <scouts> <missions>`, `/target <id>`, `/status`, `/unlock`, or `/panic`."
             ),
             action_taken="NATURAL_LANGUAGE_REPLY",
             circuit_breaker_state=snapshot.circuit_breaker_state,
@@ -352,7 +352,7 @@ class QueenController:
             await self.ledger.append_work_log(
                 actor="Queen",
                 event_type="CIRCUIT_BREAKER_TRIPPED",
-                message=f"ALERTA CRÍTICO: Disjuntor aberto ({breaker_state.value}) — {reason}",
+                message=f"CRITICAL ALERT: Circuit breaker opened ({breaker_state.value}) — {reason}",
                 metadata={"circuit_breaker_state": breaker_state.value, "reason": reason},
             )
 
@@ -404,8 +404,8 @@ class QueenController:
                         actor="Queen",
                         event_type="STANDBY_FAILOVER_PROMOTION",
                         message=(
-                            f"Substituição homeostática imediata (<5s): Scout {replacement.scout_id} "
-                            f"promovido de STANDBY_READY para assumir missão {mission.mission_id}."
+                            f"Immediate homeostatic failover (<5s): Scout {replacement.scout_id} "
+                            f"promoted from STANDBY_READY to take over mission {mission.mission_id}."
                         ),
                         metadata={
                             "mission_id": mission.mission_id,

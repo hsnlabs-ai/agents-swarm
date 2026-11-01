@@ -448,6 +448,67 @@ class HoneycombLedger:
         await self._notify("SCOUT_STATE_CHANGED", updated.model_dump())
         return updated
 
+    async def get_scout(self, scout_id: str) -> ScoutRecord:
+        """Fetch a single ScoutRecord by scout_id."""
+        async with self._read_conn() as conn:
+            async with conn.execute(
+                "SELECT * FROM scouts WHERE scout_id = ?", (scout_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            if not row:
+                raise KeyError(f"Scout not found: {scout_id}")
+            return self._row_to_scout(row)
+
+    async def update_scout_persona(
+        self,
+        scout_id: str,
+        persona_json: str,
+        maturity_score: float | None = None,
+        relationship_summary: str | None = None,
+    ) -> ScoutRecord:
+        """Atomically update a Scout's persona_json, optional maturity_score/summary, and notify subscribers."""
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                if maturity_score is not None and relationship_summary is not None:
+                    clamped_maturity = max(0.0, min(1.0, float(maturity_score)))
+                    await conn.execute(
+                        """
+                        UPDATE scouts
+                        SET persona_json = ?, maturity_score = ?, relationship_summary = ?
+                        WHERE scout_id = ?
+                        """,
+                        (persona_json, clamped_maturity, relationship_summary[:300], scout_id),
+                    )
+                elif maturity_score is not None:
+                    clamped_maturity = max(0.0, min(1.0, float(maturity_score)))
+                    await conn.execute(
+                        "UPDATE scouts SET persona_json = ?, maturity_score = ? WHERE scout_id = ?",
+                        (persona_json, clamped_maturity, scout_id),
+                    )
+                elif relationship_summary is not None:
+                    await conn.execute(
+                        "UPDATE scouts SET persona_json = ?, relationship_summary = ? WHERE scout_id = ?",
+                        (persona_json, relationship_summary[:300], scout_id),
+                    )
+                else:
+                    await conn.execute(
+                        "UPDATE scouts SET persona_json = ? WHERE scout_id = ?",
+                        (persona_json, scout_id),
+                    )
+                async with conn.execute(
+                    "SELECT * FROM scouts WHERE scout_id = ?", (scout_id,)
+                ) as cur:
+                    row = await cur.fetchone()
+                if not row:
+                    raise KeyError(f"Scout not found: {scout_id}")
+                updated = self._row_to_scout(row)
+                await conn.commit()
+            finally:
+                await conn.close()
+        await self._notify("SCOUT_STATE_CHANGED", updated.model_dump())
+        return updated
+
     async def list_scouts_by_state(
         self, states: list[ScoutState] | None = None
     ) -> list[ScoutRecord]:

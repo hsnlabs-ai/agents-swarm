@@ -57,8 +57,9 @@ class IncubatorService:
         self,
         persona: dict[str, Any] | None = None,
         created_at_override: str | None = None,
+        auto_dispatch_sandbox: bool = True,
     ) -> ScoutRecord:
-        """Provision a new Scout with an encrypted Baileys+Signal IdentityTriad and move to SANDBOX_MATURING."""
+        """Provision a new Scout with an encrypted Baileys+Signal IdentityTriad."""
         if self.remaining_sms_quota is not None:
             if self.remaining_sms_quota <= 0:
                 raise SmsBalanceExhaustedError(
@@ -83,7 +84,7 @@ class IncubatorService:
             "name": f"Scout {short_id[:4].upper()}",
             "region": "SP-BR",
             "style": "colloquial_consumer",
-            "interests": ["e-commerce", "tech", "cotidiano"],
+            "interests": ["e-commerce", "tech", "daily_life"],
         }
 
         raw_signal_bundle = json.dumps(
@@ -113,6 +114,13 @@ class IncubatorService:
         verified_ip = f"177.84.{octet_3}.{octet_4}"
         verified_asn = "AS28573"
 
+        summary_msg = str(
+            persona_payload.get(
+                "lastMessage",
+                "Freshly incubated in Wax Cocoon; awaiting credential and route binding.",
+            )
+        )[:300]
+
         initial_scout = ScoutRecord(
             scout_id=scout_id,
             state=ScoutState.INCUBATING,
@@ -122,7 +130,7 @@ class IncubatorService:
             sandbox_turns=0,
             heat_score=0.0,
             checkpoint_alerts=0,
-            relationship_summary="Recém-incubado; iniciando maturação P2P de 7 dias no Sandbox Garden.",
+            relationship_summary=summary_msg,
             created_at=created_at_override or _utc_now_iso(),
         )
         triad = IdentityTriad(
@@ -135,7 +143,16 @@ class IncubatorService:
             ratchet_step_count=0,
         )
 
-        await self.ledger.create_scout_with_triad(initial_scout, triad)
+        created_scout = await self.ledger.create_scout_with_triad(initial_scout, triad)
+        if not auto_dispatch_sandbox:
+            await self.ledger.append_work_log(
+                actor="Incubator",
+                event_type="SCOUT_INCUBATED",
+                message=f"Scout {persona_payload.get('name', scout_id)} placed in Wax Cocoon ({scout_id}).",
+                metadata={"scout_id": scout_id, "name": persona_payload.get("name", scout_id)},
+            )
+            return created_scout
+
         maturing_scout = await self.ledger.transition_scout_state(
             scout_id=scout_id,
             new_state=ScoutState.SANDBOX_MATURING,
