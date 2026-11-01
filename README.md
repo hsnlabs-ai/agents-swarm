@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Agents Swarm Banner" width="100%" style="border-radius: 12px;">
+  <img src="assets/banner.png?v=2" alt="Agents Swarm Banner" width="100%" style="border-radius: 12px;">
 </p>
 
 <p align="center">
