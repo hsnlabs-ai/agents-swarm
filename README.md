@@ -32,39 +32,43 @@ The platform probes conversational agents from the outside in without requiring 
 The control plane decouples internal SQLite WAL coordination from external LangGraph scout execution, eliminating LLM token waste on internal orchestration.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryTextColor': '#07090e', 'primaryBorderColor': '#52B4FD', 'lineColor': '#0284c7', 'secondaryColor': '#f8fafc', 'tertiaryColor': '#f5f5f5', 'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '14px'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryTextColor': '#07090e', 'primaryBorderColor': '#52B4FD', 'lineColor': '#0284c7', 'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
-    subgraph Hive["Hive control plane"]
-        direction TB
-        Queen["Queen chamber<br/>Terminal and 3s loop"]
-        Honeycomb["Honeycomb ledger<br/>SQLite WAL and reflex bus"]
-        Incubator["Incubator<br/>Identity triad and recovery"]
-        Scouts["Scout workers<br/>LangGraph and human cadence"]
-        Inspector["Inspector<br/>State graph and 4d report"]
-
-        Queen --> Honeycomb
-        Honeycomb --> Incubator
-        Honeycomb --> Scouts
-        Honeycomb --> Inspector
+    subgraph Web["frontend/ · TypeScript"]
+        React["React 19 + Vite 6<br/>Canvas 2D engine"]
     end
 
-    subgraph Gardens["Conversational gardens"]
-        direction TB
-        Sandbox["Sandbox garden<br/>7-day peer warmup"]
-        External["External garden<br/>Production surface agent"]
+    subgraph Core["agents_swarm/ · Python 3.11 + Pydantic v2"]
+        Server["server/<br/>FastAPI + Uvicorn :8090"]
+        Scouts["scouts/<br/>LangGraph + jitter engine"]
+        Inspector["inspector/<br/>NetworkX state builder"]
+        Queen["queen/ & incubator/<br/>Asyncio homeostasis loop"]
     end
 
-    Incubator -->|Residential proxy| Sandbox
-    Sandbox -->|Graduated scouts| Scouts
-    Scouts -->|Paced probing| External
-    External -->|Turn latency| Inspector
+    subgraph Data["data/ · State & crypto"]
+        DB[("honeycomb.sqlite3<br/>SQLite WAL + aiosqlite")]
+        Fernet["crypto.py<br/>Fernet signal encryption"]
+    end
 
-    classDef primary fill:#ffffff,stroke:#52B4FD,stroke-width:1.5px,color:#07090e;
-    classDef ledger fill:#f0f9ff,stroke:#0284c7,stroke-width:2px,color:#07090e;
-    classDef surface fill:#ffffff,stroke:#94a3b8,stroke-width:1.5px,color:#07090e;
-    class Queen,Incubator,Scouts,Inspector primary;
-    class Honeycomb ledger;
-    class Sandbox,External surface;
+    subgraph Cloud["External stack & network"]
+        Gemini["Google GenAI<br/>Gemini Pro / Flash / TTS"]
+        WA["bridge/<br/>httpx + residential proxy"]
+    end
+
+    React <-->|REST + WS| Server
+    Server --> Queen
+    Queen --> DB
+    Scouts <--> DB
+    Scouts --> Fernet
+    Inspector <-- DB
+    Queen --> Gemini
+    Scouts --> Gemini
+    Scouts --> WA
+
+    classDef box fill:#ffffff,stroke:#52B4FD,stroke-width:1.5px,color:#07090e;
+    classDef store fill:#f0f9ff,stroke:#0284c7,stroke-width:2px,color:#07090e;
+    class React,Server,Scouts,Inspector,Queen,Fernet,Gemini,WA box;
+    class DB store;
 ```
 
 ---
