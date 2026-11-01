@@ -34,40 +34,45 @@ The control plane decouples internal SQLite WAL coordination from external LangG
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryTextColor': '#07090e', 'primaryBorderColor': '#52B4FD', 'lineColor': '#0284c7', 'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
-    subgraph Web["frontend/ · TypeScript"]
-        React["React 19 + Vite 6<br/>Canvas 2D engine"]
+    subgraph Frontend["Frontend · TypeScript"]
+        UI["React + Vite<br/>HTML5 Canvas 2D"]
     end
 
-    subgraph Core["agents_swarm/ · Python 3.11 + Pydantic v2"]
-        Server["server/<br/>FastAPI + Uvicorn :8090"]
-        Scouts["scouts/<br/>LangGraph + jitter engine"]
-        Inspector["inspector/<br/>NetworkX state builder"]
-        Queen["queen/ & incubator/<br/>Asyncio homeostasis loop"]
+    subgraph Backend["Backend · Python"]
+        API["FastAPI + Uvicorn<br/>REST & WebSocket"]
+        Queen["Queen & incubator<br/>Asyncio control loop"]
+        Scouts["Scout workers<br/>LangGraph + human jitter"]
+        Inspector["Inspector<br/>NetworkX state graph"]
     end
 
-    subgraph Data["data/ · State & crypto"]
-        DB[("honeycomb.sqlite3<br/>SQLite WAL + aiosqlite")]
-        Fernet["crypto.py<br/>Fernet signal encryption"]
+    subgraph Storage["State & security"]
+        DB[("SQLite WAL<br/>Honeycomb ledger")]
+        Reflex["Asyncio reflex bus<br/>In-memory pub/sub"]
+        Crypto["Fernet encryption<br/>Session credentials"]
     end
 
-    subgraph Cloud["External stack & network"]
-        Gemini["Google GenAI<br/>Gemini Pro / Flash / TTS"]
-        WA["bridge/<br/>httpx + residential proxy"]
+    subgraph External["External infra"]
+        LLM["LLM providers<br/>Text & voice synthesis"]
+        Bridge["Async HTTP bridge<br/>Residential proxy"]
+        Target["Target surface<br/>WhatsApp & web agents"]
     end
 
-    React <-->|REST + WS| Server
-    Server --> Queen
+    UI <-->|REST / WS| API
+    API --> Queen
+    API --> Reflex
     Queen --> DB
     Scouts <--> DB
-    Scouts --> Fernet
+    Scouts <--> Reflex
+    Scouts --> Crypto
     Inspector <-- DB
-    Queen --> Gemini
-    Scouts --> Gemini
-    Scouts --> WA
+    Queen --> LLM
+    Scouts --> LLM
+    Scouts --> Bridge
+    Bridge --> Target
 
     classDef box fill:#ffffff,stroke:#52B4FD,stroke-width:1.5px,color:#07090e;
     classDef store fill:#f0f9ff,stroke:#0284c7,stroke-width:2px,color:#07090e;
-    class React,Server,Scouts,Inspector,Queen,Fernet,Gemini,WA box;
+    class UI,API,Queen,Scouts,Inspector,Reflex,Crypto,LLM,Bridge,Target box;
     class DB store;
 ```
 
