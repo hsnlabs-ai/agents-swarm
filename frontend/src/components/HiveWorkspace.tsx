@@ -2066,6 +2066,62 @@ export const HiveWorkspace: React.FC = () => {
                     marginTop: 2,
                   }}
                 >
+                  <button
+                    type="button"
+                    data-testid="sidebar-gardens-marketplace-btn"
+                    className={`hf-sidebar-link ${marketplaceModalOpen ? "is-active" : ""}`}
+                    onClick={() => setMarketplaceModalOpen(true)}
+                  >
+                    <span className="hf-sidebar-icon" aria-hidden="true">
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 18 18"
+                        fill="none"
+                      >
+                        <rect
+                          x="2.5"
+                          y="2.5"
+                          width="5.2"
+                          height="5.2"
+                          rx="1.2"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                        />
+                        <rect
+                          x="10.3"
+                          y="2.5"
+                          width="5.2"
+                          height="5.2"
+                          rx="1.2"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                        />
+                        <rect
+                          x="2.5"
+                          y="10.3"
+                          width="5.2"
+                          height="5.2"
+                          rx="1.2"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                        />
+                        <rect
+                          x="10.3"
+                          y="10.3"
+                          width="5.2"
+                          height="5.2"
+                          rx="1.2"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                        />
+                      </svg>
+                    </span>
+                    <span className="hf-sidebar-link-label">
+                      Gardens Marketplace
+                    </span>
+                  </button>
+
                   {gardens.map((g) => {
                     const isSelected =
                       route.macro === "gardens" && route.sub === g.id;
@@ -4521,23 +4577,6 @@ export const HiveWorkspace: React.FC = () => {
                     : "Create & Launch Garden"}
                 </button>
               </form>
-
-              <GardenMarketplaceModal
-                open={marketplaceModalOpen}
-                selectedE164={newGardenAccess}
-                activeScoutSession={gardenProbeScoutId}
-                onClose={() => setMarketplaceModalOpen(false)}
-                onSelectCompany={(entry) => {
-                  setSelectedMarketplaceCompany(entry);
-                  setNewGardenName(entry.company_name);
-                  setNewGardenAccess(entry.whatsapp_e164);
-                  setNewGardenMission(
-                    entry.suggested_mission ||
-                      `Map the ${entry.sector} customer journey on ${entry.company_name} and validate agent capabilities.`
-                  );
-                  setMarketplaceModalOpen(false);
-                }}
-              />
             </>
           )}
 
@@ -5332,6 +5371,27 @@ export const HiveWorkspace: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* UNIVERSAL GARDENS MARKETPLACE MODAL */}
+      <GardenMarketplaceModal
+        open={marketplaceModalOpen}
+        selectedE164={newGardenAccess}
+        activeScoutSession={gardenProbeScoutId}
+        onClose={() => setMarketplaceModalOpen(false)}
+        onSelectCompany={(entry) => {
+          setSelectedMarketplaceCompany(entry);
+          setNewGardenName(entry.company_name);
+          setNewGardenAccess(entry.whatsapp_e164);
+          setNewGardenMission(
+            entry.suggested_mission ||
+              `Map the ${entry.sector} customer journey on ${entry.company_name} and validate agent capabilities.`
+          );
+          setMarketplaceModalOpen(false);
+          if (route.macro !== "gardens" || route.sub !== "new") {
+            navigate({ macro: "gardens", sub: "new" });
+          }
+        }}
+      />
 
       {/* UNIVERSAL SCOUT PROFILE MODAL */}
       {profileModalBee && (
