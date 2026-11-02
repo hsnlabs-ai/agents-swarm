@@ -116,11 +116,11 @@ static NSString * const kUrlStable = @"http://127.0.0.1:5173";
 static NSString * const kUrlDev    = @"http://127.0.0.1:5174";
 static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate>
 @property (strong, nonatomic) NSWindow *window;
 @property (strong, nonatomic) WKWebView *webView;
 @property (strong, nonatomic) NSString *currentTargetUrl;
-@property (strong, nonatomic) NSTimer *retryTimer;
+@property (assign, nonatomic) BOOL checkingServices;
 @end
 
 @implementation AppDelegate
@@ -133,14 +133,57 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
     [self loadTargetUrl:self.currentTargetUrl];
 }
 
-- (BOOL)applicationShouldHandleReopen:(NSApplication *)theApplication hasVisibleWindows:(BOOL)flag {
-    if (!flag && self.window) {
-        [self.window makeKeyAndOrderFront:self];
+- (void)restoreAndFocusWindow {
+    if (!self.window) {
+        [self setupWindow];
+        [self loadTargetUrl:self.currentTargetUrl ?: kUrlStable];
     }
+    if ([NSApp isHidden]) {
+        [NSApp unhide:self];
+    }
+    if ([self.window isMiniaturized]) {
+        [self.window deminiaturize:self];
+    }
+    if (self.window.frame.size.width < 800 || self.window.frame.size.height < 500) {
+        [self.window setFrame:NSMakeRect(0, 0, 1440, 900) display:YES];
+        [self.window center];
+    }
+    if (@available(macOS 14.0, *)) {
+        [NSApp activate];
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+    }
+    [self.window makeKeyAndOrderFront:self];
+    [self.window orderFrontRegardless];
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)theApplication hasVisibleWindows:(BOOL)flag {
+    [self restoreAndFocusWindow];
     return YES;
 }
 
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    if (!self.window || (![self.window isVisible] && ![self.window isMiniaturized])) {
+        [self restoreAndFocusWindow];
+    }
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    if (sender.styleMask & NSWindowStyleMaskFullScreen) {
+        [sender toggleFullScreen:self];
+    }
+    [sender orderOut:self];
+    return NO;
+}
+
 - (void)ensureLocalServicesRunning {
+    if (self.checkingServices) {
+        return;
+    }
+    self.checkingServices = YES;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         NSURL *url = [NSURL URLWithString:kUrlStable];
         NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:1.5];
@@ -168,6 +211,9 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
                 @try { [task launch]; [task waitUntilExit]; } @catch (NSException *e) {}
             }
         }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.checkingServices = NO;
+        });
     });
 }
 
@@ -220,14 +266,25 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
     NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Janela"];
     [winMenuItem setSubmenu:winMenu];
 
+    [winMenu addItemWithTitle:@"Mostrar Janela Principal" action:@selector(showMainWindow:) keyEquivalent:@"0"];
+    [winMenu addItem:[NSMenuItem separatorItem]];
     [winMenu addItemWithTitle:@"Minimizar" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [winMenu addItemWithTitle:@"Zoom / Maximizar" action:@selector(performZoom:) keyEquivalent:@""];
     [winMenu addItemWithTitle:@"Fechar Janela" action:@selector(performClose:) keyEquivalent:@"w"];
+    [NSApp setWindowsMenu:winMenu];
+}
+
+- (void)showMainWindow:(id)sender {
+    [self restoreAndFocusWindow];
 }
 
 - (void)setupWindow {
     NSRect frame = NSMakeRect(0, 0, 1440, 900);
     NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
     self.window = [[NSWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
+    [self.window setReleasedWhenClosed:NO];
+    [self.window setDelegate:self];
+    [self.window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
     [self.window setTitle:@"Agents Swarm — Colmeia 24/7 (127.0.0.1:5173)"];
     [self.window setMinSize:NSMakeSize(1024, 680)];
     [self.window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
@@ -263,7 +320,14 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
     [[self.window contentView] addSubview:self.webView];
     [self.window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    if (@available(macOS 14.0, *)) {
+        [NSApp activate];
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+    }
 }
 
 - (NSButton *)makeBarButton:(NSString *)title frame:(NSRect)frame action:(SEL)action {
@@ -363,6 +427,15 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
+        NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"ai.hsnlabs.agents-swarm.desktop"];
+        pid_t currentPid = [[NSProcessInfo processInfo] processIdentifier];
+        for (NSRunningApplication *inst in running) {
+            if (inst.processIdentifier != currentPid) {
+                [inst unhide];
+                [inst activateWithOptions:NSApplicationActivateAllWindows];
+                return 0;
+            }
+        }
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         AppDelegate *delegate = [[AppDelegate alloc] init];
@@ -374,11 +447,18 @@ int main(int argc, const char * argv[]) {
 EOF
 
 # 3. Montar estrutura do Bundle .app
+WAS_RUNNING=0
+if pgrep -x "AgentsSwarm" >/dev/null 2>&1; then
+  WAS_RUNNING=1
+  killall "AgentsSwarm" 2>/dev/null || true
+  sleep 0.3
+fi
+
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 
-/usr/bin/clang -O2 -framework Cocoa -framework WebKit \
+/usr/bin/clang -O2 -fobjc-arc -framework Cocoa -framework WebKit \
   "$WORK_TMP/AgentsSwarmApp.m" \
   -o "$APP_BUNDLE/Contents/MacOS/AgentsSwarm"
 
@@ -408,13 +488,17 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>1.1.0</string>
   <key>CFBundleVersion</key>
-  <string>1.0.0</string>
+  <string>1.1.0</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
+  <key>LSMultipleInstancesProhibited</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSAppTransportSecurity</key>
@@ -435,6 +519,11 @@ codesign --force --deep --sign - "$APP_BUNDLE" 2>/dev/null || true
 touch "$APP_BUNDLE"
 
 echo "✅ Aplicativo criado em: $APP_BUNDLE"
+
+if [[ "$WAS_RUNNING" -eq 1 && "$APP_BUNDLE" == "/Applications/Agents Swarm.app" ]]; then
+  open -a "$APP_BUNDLE" 2>/dev/null || true
+  echo "🔄 Instância aberta do Agents Swarm atualizada e reiniciada com sucesso."
+fi
 
 # 4. Se instalado em /Applications, adicionar ao Dock do macOS caso ainda não esteja lá
 if [[ "$APP_BUNDLE" == "/Applications/Agents Swarm.app" ]]; then
