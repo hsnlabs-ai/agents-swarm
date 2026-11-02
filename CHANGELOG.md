@@ -6,6 +6,20 @@ O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.
 e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/pt-BR/)
 combinado com [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/).
 
+## [1.10.2] - 2026-11-02
+
+### Fixed (`fix`)
+- fix(macos): fix malformed CFBundleIdentifier tag in Info.plist of Agents Swarm.app
+
+---
+
+## [1.10.1] - 2026-11-02
+
+### Fixed (`fix`)
+- fix(macos): fix malformed CFBundleIdentifier tag in Info.plist of Agents Swarm.app
+
+---
+
 ## [1.10.0] - 2026-11-02
 
 ### Added (`feat`)
