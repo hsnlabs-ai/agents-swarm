@@ -142,6 +142,9 @@ uv run uvicorn agents_swarm.server.app:app --host 127.0.0.1 --port 8090
 
 # 4. Start the Vite frontend dev server on port 5173
 npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173
+
+# 5. (Optional, macOS) Build & install the native macOS Dock app (/Applications/Agents Swarm.app)
+./scripts/hive_ctl.sh install-app
 ```
 
-Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`design.md`](design.md), [`CONTEXT.md`](CONTEXT.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for the step-by-step Settings Onboarding & WAHA WhatsApp QR setup guide, visual design system, empirical case study, and architectural specification.
+Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`design.md`](design.md), [`CONTEXT.md`](CONTEXT.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for the step-by-step Settings Onboarding & WAHA WhatsApp QR setup guide, 24/7 macOS operations & native Dock app guide, visual design system, empirical case study, and architectural specification.

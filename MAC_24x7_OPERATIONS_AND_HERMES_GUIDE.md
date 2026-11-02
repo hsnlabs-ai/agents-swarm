@@ -99,6 +99,7 @@ Quando você estiver editando código aqui no Antigravity (`~/GitHub/agents-swar
 | `./scripts/hive_ctl.sh restart-bridge` | Reinicia o WhatsApp Bridge (`:3001`) e reconecta automaticamente as sessões salvas no Cofre. |
 | `./scripts/hive_ctl.sh panic` | Aciona `POST /api/hive/panic` em `:8090` para pausar imediatamente todos os disparos externos. |
 | `./scripts/hive_ctl.sh logs bridge` | Exibe as últimas linhas de log do serviço escolhido (`bridge`, `backend` ou `frontend`). |
+| `./scripts/hive_ctl.sh install-app` | Compila e instala o aplicativo nativo macOS (`/Applications/Agents Swarm.app` `v1.1.0`) com ícone na Dock. |
 
 ---
 
@@ -139,3 +140,33 @@ Sempre que o usuário pedir no Telegram informações ou ações sobre o Agents 
    * Qualquer configuração antiga `gemini-2.5-*` ou `gemini-2.0-*` no `.env`, SQLite ou `localStorage` é promovida automaticamente para `gemini-flash-latest` / `gemini-pro-latest`.
 2. **Prevenção de Conflitos de Porta**:
    * Nunca deixe instâncias órfãs do Vite (`:5174`) ou Uvicorn (`:8000`) abertas sem proxy. Utilize sempre `./scripts/promote.sh` para publicar no ambiente Stable (`:5173` / `:8090` / `:3000` & `:3001`).
+
+---
+
+## 7. Aplicativo Nativo macOS (`Agents Swarm.app` v1.1.0) & Update em 1 Clique
+
+### 7.1. Aplicativo Nativo na Dock (`/Applications/Agents Swarm.app`)
+Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami Bee** na barra de aplicativos (Dock):
+
+```bash
+./scripts/hive_ctl.sh install-app
+```
+
+* **Tecnologia Leve (~55 KB)**: O script [`scripts/install_mac_app.sh`](./scripts/install_mac_app.sh) compila localmente um binário Mach-O universal em Objective-C (`/usr/bin/clang -fobjc-arc -framework Cocoa -framework WebKit`) que carrega `http://127.0.0.1:5173` sem o peso de memória do Electron.
+* **Ciclo de Vida de Janela Nativo (`v1.1.0`)**:
+  * Clicar no botão vermelho **X** da janela oculta o app suavemente para a Dock (`windowShouldClose:` → `orderOut:`) com `setReleasedWhenClosed:NO`, sem destruir a sessão do `WKWebView`.
+  * Clicar novamente no ícone da abelha na Dock (ou usar `⌘0` em `Janela -> Mostrar Janela Principal`) executa `restoreAndFocusWindow`, desminimizando (`deminiaturize:`), desocultando (`unhide:`) e trazendo a janela imediatamente para o foco principal.
+  * Proteção de instância única (`LSMultipleInstancesProhibited` + `NSRunningApplication`): impede a abertura de processos duplicados ou janelas fantasmas.
+* **Atalhos Rápidos na Barra Superior / Teclado**:
+  * `⌘1` — **Colmeia 24/7 (`:5173`)**: Workspace principal de produção.
+  * `⌘2` — **WhatsApp QR (`:3001/qr`)**: Painel direto da frota Multi-Device para leitura de QR Code.
+  * `⌘3` — **Ambiente Dev (`:5174`)**: Ambiente de rascunho/testes.
+  * `⌘R` — **Recarregar**: Atualiza a view atual.
+  * `⌘G` — **Abrir no Chrome**: Abre a URL atual diretamente no Google Chrome.
+
+### 7.2. Atualização In-App Estilo HyperFrames (Ao Lado de `Settings`)
+No rodapé da barra lateral esquerda do Workspace (`HiveWorkspace.tsx`), ao lado do botão **Settings**:
+* O frontend consulta `GET /api/system/update/status` a cada 25 segundos, comparando os arquivos entre o repositório `Dev` (`~/GitHub/agents-swarm`) e a instância `Stable` (`~/Apps/agents-swarm-stable`).
+* Quando há mudanças prontas no `Dev`, o botão muda para **`Update (N)`** em destaque esmeralda.
+* Ao clicar em **`Update`**, o sistema dispara `POST /api/system/update/apply` (que executa [`scripts/promote.sh`](./scripts/promote.sh) em background, incluindo atualização automática do `/Applications/Agents Swarm.app` se [`scripts/install_mac_app.sh`](./scripts/install_mac_app.sh) tiver mudado) e exibe o card flutuante estilo **HyperFrames** com anel de progresso circular (`0% -> 100%`) e recarregamento automático sem perder nenhuma sessão do WhatsApp ou estado do SQLite.
+
