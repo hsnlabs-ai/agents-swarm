@@ -64,11 +64,18 @@ if [[ -f "$DEV_DIR/.env" && -f "$VAULT_DIR/.env" ]]; then
   done
 fi
 
-# Check if whatsapp_bridge/server.mjs changed compared to Stable
+# Check if whatsapp_bridge/server.mjs or install_mac_app.sh changed compared to Stable
 BRIDGE_CHANGED=0
 if [[ -f "$STABLE_DIR/whatsapp_bridge/server.mjs" ]]; then
   if ! cmp -s "$DEV_DIR/whatsapp_bridge/server.mjs" "$STABLE_DIR/whatsapp_bridge/server.mjs"; then
     BRIDGE_CHANGED=1
+  fi
+fi
+
+MAC_APP_CHANGED=0
+if [[ -f "$STABLE_DIR/scripts/install_mac_app.sh" ]]; then
+  if ! cmp -s "$DEV_DIR/scripts/install_mac_app.sh" "$STABLE_DIR/scripts/install_mac_app.sh"; then
+    MAC_APP_CHANGED=1
   fi
 fi
 
@@ -103,6 +110,11 @@ fi
 write_progress "updating" 82 "Compilando interface (vite build)..."
 echo "🔨 [5/6] Compilando Frontend Stable (vite build)..."
 (cd "$STABLE_DIR/frontend" && /usr/local/bin/npm run build --silent)
+
+if [[ "$MAC_APP_CHANGED" -eq 1 && -d "/Applications/Agents Swarm.app" ]]; then
+  echo "🍎 Atualizando binário do aplicativo nativo (/Applications/Agents Swarm.app)..."
+  "$DEV_DIR/scripts/install_mac_app.sh" || true
+fi
 
 # 5. Restart Backend (:8090) and Frontend (:5173) — keep Bridge (:3001) untouched unless needed
 write_progress "restarting" 94 "Reiniciando Agents Swarm (sem desconectar o WhatsApp)..."
