@@ -1187,6 +1187,18 @@ def create_app(
                 or existing_wa_sess
                 or sid_lower
             ).lower()
+            if wa_alias in default_stage_by_alias:
+                canon_code = default_stage_by_alias[wa_alias][2]
+                if any(
+                    legacy in str(p.get("name") or "").lower()
+                    for legacy in ("maya", "bia", "luna", "nina", "flora", "iris", "aurora", "clara")
+                ):
+                    p["name"] = canon_code
+                if any(
+                    legacy in str(p.get("displayName") or "").lower()
+                    for legacy in ("maya", "bia", "luna", "nina", "flora", "iris", "aurora", "clara")
+                ):
+                    p["displayName"] = canon_code
             is_maya_scout = wa_alias == "maya" or name_lower in {"scout-001", "maya"}
             is_production_scout = wa_alias in primary_production_aliases or name_lower in {
                 "scout-001",

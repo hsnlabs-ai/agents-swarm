@@ -204,20 +204,29 @@ body {
 .hf-sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 6px;
+  gap: 9px;
+  padding: 6px 8px;
+  min-width: 0;
 }
 
 .hf-sidebar-brand-text {
   display: flex;
-  flex-direction: column;
-  line-height: 1.2;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  line-height: 1;
 }
 
 .hf-sidebar-brand-title {
   font-size: 13.5px;
   font-weight: 700;
   color: var(--ink);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  text-box: trim-both cap alphabetic;
 }
 
 .hf-sidebar-brand-sub {
@@ -278,7 +287,10 @@ body {
    ========================================================================== */
 
 .hf-stage {
-  padding: 8px 26px 40px 22px;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 38px);
+  padding: 8px 26px 18px 22px;
   max-width: 1360px;
   width: 100%;
   margin: 0 auto;
@@ -1331,13 +1343,14 @@ body {
    ========================================================================== */
 .hf-footer {
   margin-top: auto;
-  padding: 20px 0 8px 0;
+  padding: 10px 0 0 0;
   border-top: 1px solid var(--line);
   color: var(--ink3);
   font-size: 12px;
 }
 
 .hf-footer-inner {
+  min-height: 38px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1348,6 +1361,7 @@ body {
 .hf-footer-copy {
   color: var(--ink3);
   font-weight: 500;
+  text-box: trim-both cap alphabetic;
 }
 
 .hf-footer-links {
@@ -1366,6 +1380,7 @@ body {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  text-box: trim-both cap alphabetic;
   transition: color 0.14s, background-color 0.14s;
 }
 
