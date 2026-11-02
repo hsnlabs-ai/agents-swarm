@@ -43,7 +43,7 @@ The platform probes conversational agents from the outside in across simulated e
       <img src="assets/queens_chamber.png" alt="Queen's Chamber and Hive Orchestration" width="100%">
     </td>
     <td width="50%" align="center">
-      <img src="assets/spatial_hive_map.png" alt="2D Spatial Hive Map" width="100%">
+      <img src="assets/spatial_hive_map_demo.gif" alt="2D Spatial Hive Map" width="100%">
     </td>
   </tr>
   <tr>
@@ -52,7 +52,7 @@ The platform probes conversational agents from the outside in across simulated e
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/sandbox_garden.png" alt="Sandbox Garden 5-Front Probing" width="100%">
+      <img src="assets/sandbox_garden_demo.gif" alt="Sandbox Garden 5-Front Probing" width="100%">
     </td>
     <td width="50%" align="center">
       <img src="assets/langgraph_blueprint_demo.gif" alt="LangGraph Studio Blueprint Live Inspection" width="100%">
@@ -64,7 +64,7 @@ The platform probes conversational agents from the outside in across simulated e
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/scout_profile_modal.png" alt="Universal Scout Profile Modal" width="100%">
+      <img src="assets/scout_profile_modal_demo.gif" alt="Universal Scout Profile Modal" width="100%">
     </td>
     <td width="50%" align="center">
       <img src="assets/whatsapp_qr_fleet.png" alt="WhatsApp QR Fleet Setup" width="100%">
