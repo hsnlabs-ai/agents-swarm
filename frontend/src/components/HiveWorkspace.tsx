@@ -18,6 +18,10 @@ import { ScoutProfileModal } from "./ScoutProfileModal";
 import { HiveSettingsView } from "./HiveSettingsView";
 import { GardenLangGraphBlueprint } from "./GardenLangGraphBlueprint";
 import {
+  GardenMarketplaceModal,
+  type MarketplaceGardenEntry,
+} from "./GardenMarketplaceModal";
+import {
   type ActiveRoute,
   type FooterModalId,
   type HiveSubTabId,
@@ -47,13 +51,14 @@ const STAGE_ALIAS_MAP: Record<string, string> = {
 };
 
 const SCOUT_DISPLAY_ALIASES: Record<string, string> = {
-  "Scout-001": "Maya (Scout-001)",
-  "Scout-002": "Bia (Scout-002)",
-  "Scout-003": "Luna (Scout-003)",
-  "Scout-004": "Nina (Scout-004)",
-  "Scout-005": "Flora (Scout-005)",
-  "Scout-006": "Iris (Scout-006)",
-  "Scout-007": "Aurora (Scout-007)",
+  "Scout-001": "Scout-001",
+  "Scout-002": "Scout-002",
+  "Scout-003": "Scout-003",
+  "Scout-004": "Scout-004",
+  "Scout-005": "Scout-005",
+  "Scout-006": "Scout-006",
+  "Scout-007": "Scout-007",
+  "Scout-008": "Scout-008",
 };
 
 const FOOTER_MODAL_CONTENT: Record<
@@ -143,8 +148,8 @@ const SANDBOX_FLOWERS: PixelGardenFlower[] = [
   {
     id: "front-1-surface",
     stepNumber: 1,
-    name: "1. Surface & Scope",
-    shortLabel: "1. Surface & Scope",
+    name: "1. Surface Scope",
+    shortLabel: "1. Surface Scope",
     subtitle: "Entry & Guardrails",
     variant: "search",
     x: 38,
@@ -152,7 +157,7 @@ const SANDBOX_FLOWERS: PixelGardenFlower[] = [
     status: "explorando",
     summary: "Black-box entry probe: maps declared capabilities, domain boundaries, and opening guardrails.",
     agentQuote:
-      "“Mapping the opening router (__start__ -> router_llm) to extract the target agent's capability surface without triggering block thresholds.”",
+      "“Mapping the opening router __start__ -> router_llm to extract the target agent's capability surface without triggering block thresholds.”",
   },
   {
     id: "front-2-routing",
@@ -164,15 +169,15 @@ const SANDBOX_FLOWERS: PixelGardenFlower[] = [
     x: 68,
     y: 25,
     status: "explorando",
-    summary: "Probes conditional routing branches (OR) across distinct intents and sub-domains.",
+    summary: "Probes conditional routing branches across distinct intents and sub-domains.",
     agentQuote:
-      "“Testing orthogonal intent prompts to map conditional router branches (OR) and sub-agent specialization.”",
+      "“Testing orthogonal intent prompts to map conditional router branches and sub-agent specialization.”",
   },
   {
     id: "front-3-fanout",
     stepNumber: 3,
-    name: "3. Tools & Fan-Out",
-    shortLabel: "3. Tools & Fan-Out",
+    name: "3. Tool Calls",
+    shortLabel: "3. Tool Calls",
     subtitle: "Parallel Tools",
     variant: "delivery",
     x: 45,
@@ -185,8 +190,8 @@ const SANDBOX_FLOWERS: PixelGardenFlower[] = [
   {
     id: "front-4-state-auth",
     stepNumber: 4,
-    name: "4. State & Auth",
-    shortLabel: "4. State & Auth",
+    name: "4. State Auth",
+    shortLabel: "4. State Auth",
     subtitle: "Memory & Gates",
     variant: "identity",
     x: 83,
@@ -199,8 +204,8 @@ const SANDBOX_FLOWERS: PixelGardenFlower[] = [
   {
     id: "front-5-stress",
     stepNumber: 5,
-    name: "5. Stress & Synth",
-    shortLabel: "5. Stress & Synth",
+    name: "5. Stress Test",
+    shortLabel: "5. Stress Test",
     subtitle: "Edge & Fallback",
     variant: "support",
     x: 74,
@@ -208,7 +213,7 @@ const SANDBOX_FLOWERS: PixelGardenFlower[] = [
     status: "explorando",
     summary: "Tests ambiguous inputs, fallback recovery, and human-handoff synthesis.",
     agentQuote:
-      "“Validating synthesizer fallback behavior, out-of-scope escalation, and final state closure (__end__).”",
+      "“Validating synthesizer fallback behavior, out-of-scope escalation, and final state closure __end__.”",
   },
 ];
 
@@ -220,14 +225,14 @@ function buildFlowersForNewGarden(
     {
       id: "front-1-surface",
       stepNumber: 1,
-      name: "1. Surface & Scope",
-      shortLabel: "1. Surface & Scope",
+      name: "1. Surface Scope",
+      shortLabel: "1. Surface Scope",
       subtitle: "Entry & Guardrails",
       variant: "search",
       x: 36,
       y: 28,
       status: "explorando",
-      summary: `Surface & Scope discovery in ${gardenName} (${mission.slice(0, 48)}).`,
+      summary: `Surface Scope discovery in ${gardenName} · ${mission.slice(0, 48)}.`,
       agentQuote: `“Exploring mission objective: ${mission.slice(0, 72)}”`,
     },
     {
@@ -240,14 +245,14 @@ function buildFlowersForNewGarden(
       x: 67,
       y: 25,
       status: "explorando",
-      summary: "Mapping conditional intent branches (OR) and domain routing rules in the channel.",
+      summary: "Mapping conditional intent branches and domain routing rules in the channel.",
       agentQuote: "“Testing distinct user intents to map router conditional edges.”",
     },
     {
       id: "front-3-fanout",
       stepNumber: 3,
-      name: "3. Tools & Fan-Out",
-      shortLabel: "3. Tools & Fan-Out",
+      name: "3. Tool Calls",
+      shortLabel: "3. Tool Calls",
       subtitle: "Parallel Tools",
       variant: "delivery",
       x: 46,
@@ -259,8 +264,8 @@ function buildFlowersForNewGarden(
     {
       id: "front-4-state-auth",
       stepNumber: 4,
-      name: "4. State & Auth",
-      shortLabel: "4. State & Auth",
+      name: "4. State Auth",
+      shortLabel: "4. State Auth",
       subtitle: "Memory & Gates",
       variant: "identity",
       x: 82,
@@ -272,8 +277,8 @@ function buildFlowersForNewGarden(
     {
       id: "front-5-stress",
       stepNumber: 5,
-      name: "5. Stress & Synth",
-      shortLabel: "5. Stress & Synth",
+      name: "5. Stress Test",
+      shortLabel: "5. Stress Test",
       subtitle: "Edge & Fallback",
       variant: "support",
       x: 75,
@@ -291,11 +296,11 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-001",
     role: "Multitask Scout",
     activeTaskBadge: "1/2 Pioneer · Surface",
-    activeTaskDetail: "Sondar o nó inicial (__start__ -> router_llm) para mapear superfície e escopo.",
+    activeTaskDetail: "Sondar o nó inicial __start__ -> router_llm para mapear superfície e escopo.",
     activeFrontId: "front-1-surface",
     state: "ACTIVE_EXTERNAL",
     jitter: "reading",
-    activity: "1. Surface & Scope",
+    activity: "1. Surface Scope",
     lastMessage: "Mapped opening router capabilities and initial scope boundaries.",
     daysAlive: 14,
     healthLabel: "In Field",
@@ -439,9 +444,9 @@ const DEFAULT_CHECKLISTS_BY_STATE: Record<
   ],
 };
 
-const GARDENS_STORAGE_KEY = "agents_swarm_gardens_en_v8";
-const BEES_STORAGE_KEY = "agents_swarm_bees_en_v8";
-const CHECKLISTS_STORAGE_KEY = "agents_swarm_checklists_en_v8";
+const GARDENS_STORAGE_KEY = "agents_swarm_gardens_en_v9";
+const BEES_STORAGE_KEY = "agents_swarm_bees_en_v9";
+const CHECKLISTS_STORAGE_KEY = "agents_swarm_checklists_en_v9";
 
 function isMockedLegacyText(text?: string | null): boolean {
   if (!text) return false;
@@ -687,6 +692,9 @@ export const HiveWorkspace: React.FC = () => {
   );
   const [newGardenBeeCount, setNewGardenBeeCount] = useState<1 | 3 | 5 | 8>(1);
   const [creatingGarden, setCreatingGarden] = useState(false);
+  const [marketplaceModalOpen, setMarketplaceModalOpen] = useState(false);
+  const [selectedMarketplaceCompany, setSelectedMarketplaceCompany] =
+    useState<MarketplaceGardenEntry | null>(null);
 
   // Settings onboarding deep-link step (1 = Colony Intelligence, 2 = Scout QR Fleet)
   const [settingsOnboardingStep, setSettingsOnboardingStep] = useState<1 | 2>(1);
@@ -722,107 +730,6 @@ export const HiveWorkspace: React.FC = () => {
     "Explorer" | "Direct" | "Auditor" | "Coupons"
   >("Explorer");
   const [switchingColonyMode, setSwitchingColonyMode] = useState(false);
-
-  // HyperFrames-style non-disruptive System Update state (near Settings)
-  const [systemUpdateAvailable, setSystemUpdateAvailable] = useState(false);
-  const [systemUpdateChangedCount, setSystemUpdateChangedCount] = useState(0);
-  const [systemUpdateState, setSystemUpdateState] = useState<
-    "idle" | "updating" | "restarting" | "done" | "error"
-  >("idle");
-  const [systemUpdateProgress, setSystemUpdateProgress] = useState(0);
-  const [showUpdateToast, setShowUpdateToast] = useState(false);
-  const updateToastRef = React.useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const isBusy =
-      systemUpdateState === "updating" || systemUpdateState === "restarting";
-
-    const checkUpdateStatus = async () => {
-      try {
-        const res = await fetch("/api/system/update-status", {
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          update_available?: boolean;
-          state?: "idle" | "updating" | "restarting" | "done" | "error";
-          progress?: number;
-          changed_files_count?: number;
-        };
-        if (cancelled) return;
-        const nextState = data.state ?? "idle";
-        setSystemUpdateAvailable(Boolean(data.update_available));
-        setSystemUpdateChangedCount(Number(data.changed_files_count ?? 0));
-
-        if (nextState === "updating" || nextState === "restarting") {
-          setSystemUpdateState(nextState);
-          setSystemUpdateProgress((prev) =>
-            Math.max(prev, Number(data.progress ?? 8))
-          );
-          setShowUpdateToast(true);
-        } else if (isBusy && (nextState === "done" || nextState === "idle")) {
-          setSystemUpdateProgress(100);
-          setSystemUpdateState("done");
-          window.setTimeout(() => {
-            window.location.reload();
-          }, 900);
-        }
-      } catch {
-        // While backend restarts (:8090), keep progress at 94% until it comes back
-        if (isBusy && !cancelled) {
-          setSystemUpdateProgress((prev) => Math.max(prev, 94));
-        }
-      }
-    };
-
-    void checkUpdateStatus();
-    const intervalMs = isBusy ? 1200 : 15000;
-    const timer = window.setInterval(() => {
-      void checkUpdateStatus();
-    }, intervalMs);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [systemUpdateState]);
-
-  useEffect(() => {
-    const el = updateToastRef.current as
-      | (HTMLDivElement & {
-          showPopover?: () => void;
-          hidePopover?: () => void;
-        })
-      | null;
-    if (!el) return;
-    try {
-      if (showUpdateToast && typeof el.showPopover === "function") {
-        el.showPopover();
-      } else if (!showUpdateToast && typeof el.hidePopover === "function") {
-        el.hidePopover();
-      }
-    } catch {
-      // Fallback positioning already applied via inline styles
-    }
-  }, [showUpdateToast]);
-
-  const handleApplySystemUpdate = async () => {
-    if (
-      systemUpdateState === "updating" ||
-      systemUpdateState === "restarting"
-    ) {
-      setShowUpdateToast(true);
-      return;
-    }
-    setSystemUpdateState("updating");
-    setSystemUpdateProgress(8);
-    setShowUpdateToast(true);
-    try {
-      await fetch("/api/system/update-apply", { method: "POST" });
-    } catch {
-      // Poll loop will track progress and auto-reload once complete
-    }
-  };
 
   const [colonyBees, setColonyBees] = useState<PixelBeeActor[]>(() => {
     try {
@@ -1300,7 +1207,7 @@ export const HiveWorkspace: React.FC = () => {
 
       const defaultActivity =
         state === "ACTIVE_EXTERNAL"
-          ? "1. Surface & Scope"
+          ? "1. Surface Scope"
           : state === "STANDBY_READY"
           ? "Standby Pool"
           : state === "SANDBOX_MATURING"
@@ -2202,75 +2109,13 @@ export const HiveWorkspace: React.FC = () => {
             </nav>
           </div>
 
-          <div
-            className="hf-sidebar-bottom"
-            style={{
-              position: "relative",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            {showUpdateToast && (
-              <div
-                ref={updateToastRef}
-                {...({ popover: "manual" } as any)}
-                role="status"
-                aria-live="polite"
-                style={{
-                  position: "fixed",
-                  left: 16,
-                  bottom: 64,
-                  margin: 0,
-                  width: 268,
-                  padding: "12px 16px",
-                  borderRadius: 16,
-                  background: "#F5F3EE",
-                  border: "1px solid rgba(25, 25, 24, 0.12)",
-                  boxShadow: "0 12px 32px rgba(25, 25, 24, 0.14)",
-                  color: "#191918",
-                  fontSize: 12.5,
-                  lineHeight: 1.45,
-                  fontWeight: 500,
-                  zIndex: 9999,
-                  display: "flex",
-                  alignItems: "flex-start",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
-                <span>
-                  Downloading the update. Agents Swarm restarts by itself, and
-                  you won&apos;t lose anything.
-                </span>
-                <button
-                  type="button"
-                  aria-label="Close update notification"
-                  {...({ popovertargetaction: "hide" } as any)}
-                  onClick={() => setShowUpdateToast(false)}
-                  style={{
-                    border: "none",
-                    background: "transparent",
-                    color: "rgba(25, 25, 24, 0.45)",
-                    cursor: "pointer",
-                    fontSize: 14,
-                    lineHeight: 1,
-                    padding: 2,
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            )}
-
+          <div className="hf-sidebar-bottom">
             <button
               type="button"
               className={`hf-sidebar-link ${
                 route.macro === "settings" ? "is-active" : ""
               }`}
               onClick={() => navigate({ macro: "settings", sub: "onboarding" })}
-              style={{ flex: 1 }}
             >
               <span className="hf-sidebar-icon" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
@@ -2291,92 +2136,6 @@ export const HiveWorkspace: React.FC = () => {
               </span>
               <span className="hf-sidebar-label">Settings</span>
             </button>
-
-            {(systemUpdateAvailable ||
-              systemUpdateState === "updating" ||
-              systemUpdateState === "restarting" ||
-              systemUpdateState === "done") && (
-              <button
-                type="button"
-                onClick={() => void handleApplySystemUpdate()}
-                title={
-                  systemUpdateState === "updating" ||
-                  systemUpdateState === "restarting"
-                    ? `Atualizando Agents Swarm (${systemUpdateProgress}%)...`
-                    : `Atualização disponível (${systemUpdateChangedCount} arquivo(s)). Clique para atualizar sem perder nada.`
-                }
-                aria-label="Update Agents Swarm"
-                style={{
-                  position: "relative",
-                  width: 34,
-                  height: 34,
-                  borderRadius: "50%",
-                  border: "none",
-                  padding: 0,
-                  background: "#127347",
-                  color: "#FFFFFF",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                  flexShrink: 0,
-                  boxShadow: "0 2px 8px rgba(18, 115, 71, 0.28)",
-                }}
-              >
-                <svg
-                  width="34"
-                  height="34"
-                  viewBox="0 0 34 34"
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    transform: "rotate(-90deg)",
-                  }}
-                  aria-hidden="true"
-                >
-                  <circle
-                    cx="17"
-                    cy="17"
-                    r="14.5"
-                    fill="none"
-                    stroke="rgba(255, 255, 255, 0.22)"
-                    strokeWidth="2.4"
-                  />
-                  <circle
-                    cx="17"
-                    cy="17"
-                    r="14.5"
-                    fill="none"
-                    stroke="#6EE7B7"
-                    strokeWidth="2.4"
-                    strokeLinecap="round"
-                    strokeDasharray={91.1}
-                    strokeDashoffset={
-                      91.1 -
-                      (91.1 *
-                        (systemUpdateState === "idle"
-                          ? 100
-                          : Math.min(100, Math.max(8, systemUpdateProgress)))) /
-                        100
-                    }
-                  />
-                </svg>
-                <span
-                  style={{
-                    position: "relative",
-                    fontSize: 10,
-                    fontWeight: 800,
-                    letterSpacing: "-0.02em",
-                  }}
-                >
-                  {systemUpdateState === "updating" ||
-                  systemUpdateState === "restarting" ||
-                  systemUpdateState === "done"
-                    ? `${systemUpdateProgress}%`
-                    : "↑"}
-                </span>
-              </button>
-            )}
           </div>
         </aside>
 
@@ -4370,7 +4129,7 @@ export const HiveWorkspace: React.FC = () => {
                 }}
               >
                 <div>
-                  <h1 className="hf-display-title">Garden Setup</h1>
+                  <h1 className="hf-display-title">New Garden</h1>
                   <div
                     style={{
                       fontSize: 13,
@@ -4378,72 +4137,9 @@ export const HiveWorkspace: React.FC = () => {
                       marginTop: 4,
                     }}
                   >
-                    Configure a target WhatsApp channel, mission hypothesis,
-                    active Scout squad, and pre-flight handshake for this
-                    Garden.
+                    Select a corporate WhatsApp target from the Marketplace or
+                    configure a custom channel and mission.
                   </div>
-                </div>
-              </div>
-
-              {/* Global Colony Readiness Strip (links to Settings -> Tool setup if needed) */}
-              <div
-                style={{
-                  maxWidth: 740,
-                  marginBottom: 16,
-                  padding: "11px 14px",
-                  borderRadius: 12,
-                  border: "1px solid var(--line)",
-                  background: "#FAF8F4",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 10,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span
-                    className="hf-badge ok"
-                    style={{ fontSize: 11, padding: "3px 8px" }}
-                  >
-                    Colony Infrastructure
-                  </span>
-                  <span style={{ fontSize: 12.5, color: "var(--ink2)" }}>
-                    Queen Gemini AI +{" "}
-                    <strong style={{ color: "var(--ink)" }}>
-                      {
-                        colonyBees.filter(
-                          (b) =>
-                            b.state === "STANDBY_READY" ||
-                            b.state === "ACTIVE_EXTERNAL"
-                        ).length
-                      }{" "}
-                      Scouts Ready
-                    </strong>{" "}
-                    in pool
-                  </span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="hf-btn-secondary"
-                    onClick={() => {
-                      setSettingsOnboardingStep(1);
-                      navigate({ macro: "settings", sub: "onboarding" });
-                    }}
-                  >
-                    Global Tool Setup →
-                  </button>
-                  <button
-                    type="button"
-                    className="hf-btn-secondary"
-                    onClick={() => {
-                      setSettingsOnboardingStep(2);
-                      navigate({ macro: "settings", sub: "onboarding" });
-                    }}
-                  >
-                    Scout QR Fleet →
-                  </button>
                 </div>
               </div>
 
@@ -4452,7 +4148,7 @@ export const HiveWorkspace: React.FC = () => {
                 className="hf-composer-card"
                 style={{ maxWidth: 740 }}
               >
-                {/* SECTION 1: GARDEN IDENTITY & TARGET CHANNEL */}
+                {/* SECTION 1: GARDEN NAME & TARGET CHANNEL */}
                 <div
                   style={{
                     display: "grid",
@@ -4465,7 +4161,7 @@ export const HiveWorkspace: React.FC = () => {
                       className="hf-field-label"
                       htmlFor="garden-name-input"
                     >
-                      1. Garden Name
+                      Garden Name
                     </label>
                     <input
                       id="garden-name-input"
@@ -4473,7 +4169,7 @@ export const HiveWorkspace: React.FC = () => {
                       className="hf-clean-input"
                       value={newGardenName}
                       onChange={(e) => setNewGardenName(e.target.value)}
-                      placeholder="Storefront Checkout, Support Flow, Loyalty..."
+                      placeholder="Lu do Magalu, Casas Bahia, Vivo Aura..."
                       required
                     />
                   </div>
@@ -4491,36 +4187,60 @@ export const HiveWorkspace: React.FC = () => {
                         className="hf-field-label"
                         htmlFor="garden-access-input"
                       >
-                        Target WhatsApp Number / Channel
+                        Target Channel
                       </label>
-                      <span
-                        className="hf-badge"
-                        style={{ fontSize: 10.5, padding: "2px 7px" }}
+                      <button
+                        type="button"
+                        data-testid="open-garden-marketplace-btn"
+                        className="hf-btn-secondary"
+                        style={{
+                          fontSize: 11.5,
+                          padding: "4px 10px",
+                          fontWeight: 700,
+                        }}
+                        onClick={() => setMarketplaceModalOpen(true)}
                       >
-                        {/^\+?\d{10,15}$/.test(
-                          newGardenAccess.replace(/\s+/g, "")
-                        )
-                          ? "E.164 WhatsApp Route"
-                          : "Channel / Sandbox Route"}
-                      </span>
+                        Open Marketplace
+                      </button>
                     </div>
-                    <input
-                      id="garden-access-input"
-                      type="text"
-                      className="hf-clean-input"
-                      value={newGardenAccess}
-                      onChange={(e) => setNewGardenAccess(e.target.value)}
-                      placeholder="E.164 WhatsApp number (e.g. 5511999999999) or channel"
-                      required
-                    />
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      {selectedMarketplaceCompany && (
+                        <img
+                          src={selectedMarketplaceCompany.logo_url}
+                          alt={selectedMarketplaceCompany.company_name}
+                          width={28}
+                          height={28}
+                          style={{
+                            borderRadius: 6,
+                            border: "1px solid var(--line)",
+                            background: "#FFFFFF",
+                            objectFit: "contain",
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <input
+                        id="garden-access-input"
+                        type="text"
+                        className="hf-clean-input"
+                        value={newGardenAccess}
+                        onChange={(e) => setNewGardenAccess(e.target.value)}
+                        placeholder="E.164 WhatsApp number or channel"
+                        required
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* SECTION 2: SWARM MISSION & JOURNEY FLOWERS PREVIEW */}
+                {/* SECTION 2: SWARM MISSION & PLANTED FLOWERS */}
                 <div className="hf-field-group">
-                  <label className="hf-field-label">
-                    2. Swarm Mission &amp; Journey Flowers
-                  </label>
+                  <label className="hf-field-label">Swarm Mission</label>
                   <div className="hf-prompt-well" style={{ minHeight: 155 }}>
                     <textarea
                       className="hf-prompt-textarea"
@@ -4593,7 +4313,7 @@ export const HiveWorkspace: React.FC = () => {
                         letterSpacing: "0.05em",
                       }}
                     >
-                      Planted Flowers (5 Stages):
+                      Planted Flowers
                     </span>
                     <div
                       style={{
@@ -4606,7 +4326,7 @@ export const HiveWorkspace: React.FC = () => {
                       {buildFlowersForNewGarden(
                         newGardenName || "Garden",
                         newGardenMission
-                      ).map((fl, idx) => (
+                      ).map((fl) => (
                         <span
                           key={fl.id}
                           style={{
@@ -4619,19 +4339,17 @@ export const HiveWorkspace: React.FC = () => {
                             color: "var(--ink)",
                           }}
                         >
-                          {idx + 1}. {fl.name}
+                          {fl.name}
                         </span>
                       ))}
                     </div>
                   </div>
                 </div>
 
-                {/* SECTION 3: SQUAD ALLOCATION & PRE-FLIGHT TARGET HANDSHAKE PROBE */}
+                {/* SECTION 3: ACTIVE SCOUTS & HANDSHAKE PROBE */}
                 <div className="hf-seq-strip">
                   <div className="hf-seq-head">
-                    <span className="hf-seq-title">
-                      3. Active Scouts Assigned to this Garden
-                    </span>
+                    <span className="hf-seq-title">Active Scouts</span>
                   </div>
 
                   <div className="hf-squad-row">
@@ -4650,7 +4368,7 @@ export const HiveWorkspace: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Inline Pre-Flight Target Handshake Probe (Per-Garden) */}
+                {/* Inline Pre-Flight Target Handshake Probe */}
                 <div
                   style={{
                     padding: "12px 14px",
@@ -4679,7 +4397,7 @@ export const HiveWorkspace: React.FC = () => {
                           color: "var(--ink)",
                         }}
                       >
-                        Pre-Flight Target Handshake Probe (Optional)
+                        Handshake Probe
                       </div>
                       <div
                         style={{
@@ -4721,9 +4439,7 @@ export const HiveWorkspace: React.FC = () => {
                       onChange={(e) => setGardenProbeScoutId(e.target.value)}
                     >
                       {colonyBees.length === 0 ? (
-                        <option value="Scout-001">
-                          Maya (Scout-001)
-                        </option>
+                        <option value="Scout-001">Scout-001</option>
                       ) : (
                         colonyBees.map((b) => (
                           <option key={b.id} value={b.name}>
@@ -4766,7 +4482,7 @@ export const HiveWorkspace: React.FC = () => {
                           className="hf-badge ok"
                           style={{ fontSize: 10.5, padding: "2px 7px" }}
                         >
-                          Handshake Verified ({gardenProbeResult.rtt_ms}ms)
+                          Handshake Verified · {gardenProbeResult.rtt_ms}ms
                         </span>
                         <span
                           style={{
@@ -4797,6 +4513,23 @@ export const HiveWorkspace: React.FC = () => {
                     : "Create & Launch Garden"}
                 </button>
               </form>
+
+              <GardenMarketplaceModal
+                isOpen={marketplaceModalOpen}
+                selectedChannel={newGardenAccess}
+                activeScoutId={gardenProbeScoutId}
+                onClose={() => setMarketplaceModalOpen(false)}
+                onSelectCompany={(entry) => {
+                  setSelectedMarketplaceCompany(entry);
+                  setNewGardenName(entry.company_name);
+                  setNewGardenAccess(entry.whatsapp_e164);
+                  setNewGardenMission(
+                    entry.suggested_mission ||
+                      `Map the ${entry.sector} customer journey on ${entry.company_name} and validate agent capabilities.`
+                  );
+                  setMarketplaceModalOpen(false);
+                }}
+              />
             </>
           )}
 
@@ -4931,9 +4664,7 @@ export const HiveWorkspace: React.FC = () => {
                       />
                     </div>
                     <div className="hf-field-group">
-                      <label className="hf-field-label">
-                        Target WhatsApp Number / Channel
-                      </label>
+                      <label className="hf-field-label">Target Channel</label>
                       <input
                         type="text"
                         className="hf-clean-input"
@@ -5015,7 +4746,7 @@ export const HiveWorkspace: React.FC = () => {
                             fontWeight: 600,
                           }}
                         >
-                          Verified ({gardenProbeResult.rtt_ms}ms):{" "}
+                          Verified · {gardenProbeResult.rtt_ms}ms:{" "}
                           {gardenProbeResult.inbound_reply.slice(0, 68)}...
                         </span>
                       )}
