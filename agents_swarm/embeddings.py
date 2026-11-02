@@ -346,6 +346,7 @@ class LocalEmbeddingEngine:
                 "cache_hits": self.cache_hits,
                 "cache_misses": self.cache_misses,
                 "last_latency_ms": self.last_latency_ms,
+                "neural_backend_active": self.use_neural_backend,
             }
 
 
@@ -357,8 +358,18 @@ LocalEmbeddingService = LocalEmbeddingEngine
 def get_embedding_engine(
     model_name: str = DEFAULT_LOCAL_EMBEDDING_MODEL,
     dimension: int = DEFAULT_EMBEDDING_DIM,
+    use_neural_backend: bool | None = None,
 ) -> LocalEmbeddingEngine:
     """Return a singleton thread-safe LocalEmbeddingEngine instance."""
     settings = HiveSettings()
     resolved_model = model_name or settings.local_embedding_model
-    return LocalEmbeddingEngine(model_name=resolved_model, dimension=dimension)
+    resolved_neural = (
+        settings.use_neural_hf_models
+        if use_neural_backend is None
+        else bool(use_neural_backend)
+    )
+    return LocalEmbeddingEngine(
+        model_name=resolved_model,
+        dimension=dimension,
+        use_neural_backend=resolved_neural,
+    )

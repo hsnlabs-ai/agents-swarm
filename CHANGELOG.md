@@ -6,6 +6,20 @@ O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.
 e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/pt-BR/)
 combinado com [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/).
 
+## [1.6.0] - 2026-11-02
+
+### Added (`feat`)
+- feat(hf): calibrate prod toxicity, semantic clustering, scout payloads and docs
+
+---
+
+## [1.5.0] - 2026-11-02
+
+### Added (`feat`)
+- feat(hf): calibrate prod toxicity, semantic clustering, scout payloads and docs
+
+---
+
 ## [1.4.0] - 2026-11-02
 
 ### Added (`feat`)

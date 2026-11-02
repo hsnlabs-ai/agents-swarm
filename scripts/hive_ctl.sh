@@ -108,7 +108,7 @@ PY
     ;;
 
   panic)
-    curl -fsS -X POST "http://127.0.0.1:8090/api/hive/panic"
+    curl -fsS -X POST "http://127.0.0.1:8090/api/queen/panic"
     echo ""
     echo "🚨 PANIC ACIONADO na instância Stable (:8090)!"
     ;;

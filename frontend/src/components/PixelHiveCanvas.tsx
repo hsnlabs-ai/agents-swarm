@@ -3,13 +3,6 @@ import type { ScoutState } from "../types/hive";
 
 export type HumanJitterPhase = "reading" | "thinking" | "composing" | "idle";
 
-export interface FlowerChatTurn {
-  from: "bee" | "channel";
-  author: string;
-  text: string;
-  time: string;
-}
-
 export interface PixelGardenFlower {
   id: string;
   stepNumber: number;
@@ -35,7 +28,6 @@ export interface PixelGardenFlower {
   lastBanditReward?: number;
   gateState?: string;
   triedArms?: string[];
-  chatMessages?: FlowerChatTurn[];
 }
 
 export interface PixelBeeActor {
@@ -211,7 +203,6 @@ function drawStardewMeadowBackground(
   H: number,
   hiveX: number,
   hiveY: number,
-  targetNodes: Array<{ x: number; y: number }>,
   tick: number
 ) {
   const tile = 16;
@@ -280,7 +271,6 @@ function drawStardewMeadowBackground(
   };
 
   drawDirtStamp(hiveX, hiveY + 6, 30);
-  void targetNodes;
 }
 
 /**
@@ -508,7 +498,7 @@ export function drawPixelJitterTag(
    1. PALCO PIXEL ART DO JARDIM (Fazendinha Stardew Valley + Voo Contínuo)
    ============================================================================ */
 export const GardenInteractivePixelCanvas: React.FC<{
-  mode: "missao" | "treino";
+  mode?: "missao";
   flowers: PixelGardenFlower[];
   bees: PixelBeeActor[];
   selectedBeeId: string;
@@ -516,7 +506,6 @@ export const GardenInteractivePixelCanvas: React.FC<{
   onSelectBee: (beeId: string) => void;
   onSelectFlower?: (flowerId: string) => void;
 }> = ({
-  mode,
   flowers,
   bees,
   selectedBeeId,
@@ -531,14 +520,12 @@ export const GardenInteractivePixelCanvas: React.FC<{
 
   // Guardar props em refs para NUNCA reiniciar o loop requestAnimationFrame
   const propsRef = useRef({
-    mode,
     flowers,
     bees,
     selectedBeeId,
     selectedFlowerId,
   });
   propsRef.current = {
-    mode,
     flowers,
     bees,
     selectedBeeId,
@@ -557,7 +544,6 @@ export const GardenInteractivePixelCanvas: React.FC<{
       // Relógio monotônico contínuo (nunca reseta quando as tags mudam!)
       const tick = now / 1000;
       const {
-        mode: curMode,
         flowers: curFlowers,
         bees: curBees,
         selectedBeeId: curSelectedId,
@@ -590,230 +576,145 @@ export const GardenInteractivePixelCanvas: React.FC<{
         r: number;
       }> = [];
 
-      if (curMode === "missao") {
-        const flowerCoords = curFlowers.map((fl) => ({
-          fl,
-          x: (fl.x / 100) * W,
-          y: (fl.y / 100) * H,
-        }));
+      const flowerCoords = curFlowers.map((fl) => ({
+        fl,
+        x: (fl.x / 100) * W,
+        y: (fl.y / 100) * H,
+      }));
 
-        // 1. Gramado, cercas de madeira e trilhas de terra estilo Stardew Valley
-        drawStardewMeadowBackground(
-          ctx,
-          W,
-          H,
-          hiveX,
-          hiveY,
-          flowerCoords.map((fc) => ({ x: fc.x, y: fc.y })),
-          tick
+      // 1. Gramado, cercas de madeira e trilhas de terra estilo Stardew Valley
+      drawStardewMeadowBackground(ctx, W, H, hiveX, hiveY, tick);
+
+      // 2. Desenhar Colmeia à esquerda
+      drawPixelHiveBase(ctx, hiveX, hiveY, tick);
+
+      // 3. Desenhar os 5 Canteiros de Flores em Pixel Art
+      flowerCoords.forEach(({ fl, x: fx, y: fy }, idx) => {
+        const beeOnFlower = curBees.find((b) => b.flowerId === fl.id);
+        const isFlowerSelected =
+          curSelectedFlowerId === fl.id ||
+          (beeOnFlower !== undefined && beeOnFlower.id === curSelectedId);
+        drawPixelFlowerNode(ctx, fx, fy, {
+          mapped: fl.status === "descoberto",
+          label: fl.shortLabel,
+          variant: fl.variant,
+          pulse: tick + idx * 0.9,
+          selected: isFlowerSelected,
+        });
+        hitboxes.push({
+          flowerId: fl.id,
+          beeId: beeOnFlower?.id,
+          x: fx,
+          y: fy,
+          r: 36,
+        });
+      });
+
+      // 4. Voo contínuo, calmo e orgânico de cada Abelha (sem reset!)
+      if (curBees.length === 0) {
+        ctx.save();
+        const msg =
+          "HIVE AT ZERO STATE · 0 SCOUTS IN FIELD — Click a Stage [?] or Launch Squad below";
+        ctx.font = "700 11px 'TT Norms Pro', sans-serif";
+        const bw = Math.min(
+          W - 48,
+          Math.max(ctx.measureText(msg).width + 28, 360)
         );
-
-        // 2. Desenhar Colmeia à esquerda
-        drawPixelHiveBase(ctx, hiveX, hiveY, tick);
-
-        // 3. Desenhar os 5 Canteiros de Flores em Pixel Art
-        flowerCoords.forEach(({ fl, x: fx, y: fy }, idx) => {
-          const beeOnFlower = curBees.find((b) => b.flowerId === fl.id);
-          const isFlowerSelected =
-            curSelectedFlowerId === fl.id ||
-            (beeOnFlower !== undefined && beeOnFlower.id === curSelectedId);
-          drawPixelFlowerNode(ctx, fx, fy, {
-            mapped: fl.status === "descoberto",
-            label: fl.shortLabel,
-            variant: fl.variant,
-            pulse: tick + idx * 0.9,
-            selected: isFlowerSelected,
-          });
-          hitboxes.push({
-            flowerId: fl.id,
-            beeId: beeOnFlower?.id,
-            x: fx,
-            y: fy,
-            r: 36,
-          });
-        });
-
-        // 4. Voo contínuo, calmo e orgânico de cada Abelha (sem reset!)
-        if (curBees.length === 0) {
-          ctx.save();
-          const msg = "HIVE AT ZERO STATE · 0 SCOUTS IN FIELD — Click a Stage [?] or Launch Squad below";
-          ctx.font = "700 11px 'TT Norms Pro', sans-serif";
-          const bw = Math.min(W - 48, Math.max(ctx.measureText(msg).width + 28, 360));
-          const bh = 26;
-          const bx = W / 2 - bw / 2;
-          const by = H - 56;
-          ctx.fillStyle = "rgba(255, 251, 235, 0.96)";
-          ctx.strokeStyle = "#78350f";
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.roundRect(bx, by, bw, bh, 6);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = "#b45309";
-          ctx.fillRect(bx + 10, by + 9, 8, 8);
-          ctx.fillStyle = "#1d1c1b";
-          ctx.textAlign = "left";
-          ctx.fillText(msg, bx + 24, by + 17);
-          ctx.restore();
-        }
-        curBees.forEach((bee, idx) => {
-          const fl =
-            curFlowers.find((f) => f.id === bee.flowerId) ?? curFlowers[0];
-          const fx = (fl.x / 100) * W;
-          const fy = (fl.y / 100) * H;
-
-          let bx = fx;
-          let by = fy - 18;
-          let facingLeft = false;
-
-          if (bee.state === "QUARANTINED" || bee.state === "STANDBY_READY") {
-            // Pousada calma abaixo da placa "Hive" sem sobrepor o rótulo
-            bx = hiveX + 14 + Math.sin(tick * 0.9 + idx) * 5;
-            by = hiveY + 86 + Math.cos(tick * 1.1 + idx) * 3;
-          } else {
-            // Ciclo contínuo de 20 segundos:
-            // 0.00 -> 0.35: voa suavemente da Colmeia até a Flor
-            // 0.35 -> 0.70: paira calmamente ao redor da Flor colhendo informações
-            // 0.70 -> 1.00: retorna suavemente com pólen para a Colmeia
-            const period = 20;
-            const phase = ((tick + bee.phaseOffset * 3.7) % period) / period;
-
-            const startX = hiveX + 28;
-            const startY = hiveY - 4;
-            const targetX = fx;
-            const targetY = fy - 16;
-
-            if (phase < 0.35) {
-              const p = phase / 0.35;
-              const smooth = p * p * (3 - 2 * p);
-              const arc = Math.sin(smooth * Math.PI) * 28;
-              bx = startX + (targetX - startX) * smooth;
-              by = startY + (targetY - startY) * smooth - arc;
-              facingLeft = false;
-            } else if (phase < 0.72) {
-              const hoverAngle = (tick * 1.35) + idx * 1.7;
-              bx = targetX + Math.cos(hoverAngle) * 20;
-              by = targetY - 4 + Math.sin(hoverAngle * 2) * 6;
-              facingLeft = Math.sin(hoverAngle) > 0;
-            } else {
-              const p = (phase - 0.72) / 0.28;
-              const smooth = p * p * (3 - 2 * p);
-              const arc = Math.sin(smooth * Math.PI) * -22;
-              bx = targetX + (startX - targetX) * smooth;
-              by = targetY + (startY - targetY) * smooth - arc;
-              facingLeft = true;
-            }
-          }
-
-          const wingSpeed =
-            bee.state === "QUARANTINED"
-              ? 2
-              : bee.jitter === "composing"
-                ? 12
-                : 8;
-
-          drawPixelBee(ctx, bx, by, {
-            scale: 3.0,
-            state: bee.state,
-            jitter: bee.jitter,
-            wingFrame: Math.floor(tick * wingSpeed + idx),
-            carryingPollen: bee.carryingPollen,
-            facingLeft,
-            selected: bee.id === curSelectedId,
-          });
-
-          drawPixelJitterTag(
-            ctx,
-            bx,
-            by,
-            bee.name,
-            bee.jitter,
-            bee.state,
-            tick + bee.phaseOffset
-          );
-
-          hitboxes.push({ beeId: bee.id, x: bx, y: by, r: 28 });
-        });
-      } else {
-        // MODO 2: JARDIM DE AQUECIMENTO (Conversa natural entre abelhas no gramado)
-        const circles = [
-          {
-            cx: W * 0.44,
-            cy: H * 0.36,
-            title: "Circle 1 · Text",
-          },
-          {
-            cx: W * 0.76,
-            cy: H * 0.36,
-            title: "Circle 2 · Voice",
-          },
-          {
-            cx: W * 0.60,
-            cy: H * 0.70,
-            title: "Circle 3 · Pacing",
-          },
-        ];
-
-        drawStardewMeadowBackground(
-          ctx,
-          W,
-          H,
-          hiveX,
-          hiveY,
-          circles.map((c) => ({ x: c.cx, y: c.cy })),
-          tick
-        );
-
-        drawPixelHiveBase(ctx, hiveX, hiveY, tick);
-
-        circles.forEach((c, cIdx) => {
-          ctx.save();
-          // Ondas suaves de conversa
-          const waveR = 14 + (((tick + cIdx * 0.8) * 14) % 34);
-          ctx.strokeStyle = "rgba(255, 251, 235, 0.55)";
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(c.cx, c.cy - 6, waveR, 0, Math.PI * 2);
-          ctx.stroke();
-
-          drawPixelFlowerNode(ctx, c.cx, c.cy - 6, {
-            mapped: true,
-            label: c.title,
-            variant: cIdx === 0 ? "search" : cIdx === 1 ? "bag" : "delivery",
-            pulse: tick + cIdx,
-          });
-          ctx.restore();
-        });
-
-        curBees.forEach((bee, idx) => {
-          const c = circles[idx % circles.length] ?? circles[0];
-          const side = idx % 2 === 0 ? -1 : 1;
-          const bx = c.cx + side * 42 + Math.sin(tick * 1.1 + idx) * 5;
-          const by = c.cy - 18 + Math.cos(tick * 1.4 + idx) * 5;
-
-          drawPixelBee(ctx, bx, by, {
-            scale: 3.0,
-            state: "SANDBOX_MATURING",
-            jitter: bee.jitter,
-            wingFrame: Math.floor(tick * 9 + idx),
-            carryingPollen: idx % 2 === 0,
-            facingLeft: side > 0,
-            selected: bee.id === curSelectedId,
-          });
-
-          drawPixelJitterTag(
-            ctx,
-            bx,
-            by,
-            bee.name,
-            bee.jitter,
-            "SANDBOX_MATURING",
-            tick + idx
-          );
-
-          hitboxes.push({ beeId: bee.id, x: bx, y: by, r: 28 });
-        });
+        const bh = 26;
+        const bx = W / 2 - bw / 2;
+        const by = H - 56;
+        ctx.fillStyle = "rgba(255, 251, 235, 0.96)";
+        ctx.strokeStyle = "#78350f";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#b45309";
+        ctx.fillRect(bx + 10, by + 9, 8, 8);
+        ctx.fillStyle = "#1d1c1b";
+        ctx.textAlign = "left";
+        ctx.fillText(msg, bx + 24, by + 17);
+        ctx.restore();
       }
+      curBees.forEach((bee, idx) => {
+        const fl =
+          curFlowers.find((f) => f.id === bee.flowerId) ?? curFlowers[0];
+        const fx = (fl.x / 100) * W;
+        const fy = (fl.y / 100) * H;
+
+        let bx = fx;
+        let by = fy - 18;
+        let facingLeft = false;
+
+        if (bee.state === "QUARANTINED" || bee.state === "STANDBY_READY") {
+          // Pousada calma abaixo da placa "Hive" sem sobrepor o rótulo
+          bx = hiveX + 14 + Math.sin(tick * 0.9 + idx) * 5;
+          by = hiveY + 86 + Math.cos(tick * 1.1 + idx) * 3;
+        } else {
+          // Ciclo contínuo de 20 segundos:
+          // 0.00 -> 0.35: voa suavemente da Colmeia até a Flor
+          // 0.35 -> 0.70: paira calmamente ao redor da Flor colhendo informações
+          // 0.70 -> 1.00: retorna suavemente com pólen para a Colmeia
+          const period = 20;
+          const phase = ((tick + bee.phaseOffset * 3.7) % period) / period;
+
+          const startX = hiveX + 28;
+          const startY = hiveY - 4;
+          const targetX = fx;
+          const targetY = fy - 16;
+
+          if (phase < 0.35) {
+            const p = phase / 0.35;
+            const smooth = p * p * (3 - 2 * p);
+            const arc = Math.sin(smooth * Math.PI) * 28;
+            bx = startX + (targetX - startX) * smooth;
+            by = startY + (targetY - startY) * smooth - arc;
+            facingLeft = false;
+          } else if (phase < 0.72) {
+            const hoverAngle = tick * 1.35 + idx * 1.7;
+            bx = targetX + Math.cos(hoverAngle) * 20;
+            by = targetY - 4 + Math.sin(hoverAngle * 2) * 6;
+            facingLeft = Math.sin(hoverAngle) > 0;
+          } else {
+            const p = (phase - 0.72) / 0.28;
+            const smooth = p * p * (3 - 2 * p);
+            const arc = Math.sin(smooth * Math.PI) * -22;
+            bx = targetX + (startX - targetX) * smooth;
+            by = targetY + (startY - targetY) * smooth - arc;
+            facingLeft = true;
+          }
+        }
+
+        const wingSpeed =
+          bee.state === "QUARANTINED"
+            ? 2
+            : bee.jitter === "composing"
+              ? 12
+              : 8;
+
+        drawPixelBee(ctx, bx, by, {
+          scale: 3.0,
+          state: bee.state,
+          jitter: bee.jitter,
+          wingFrame: Math.floor(tick * wingSpeed + idx),
+          carryingPollen: bee.carryingPollen,
+          facingLeft,
+          selected: bee.id === curSelectedId,
+        });
+
+        drawPixelJitterTag(
+          ctx,
+          bx,
+          by,
+          bee.name,
+          bee.jitter,
+          bee.state,
+          tick + bee.phaseOffset
+        );
+
+        hitboxes.push({ beeId: bee.id, x: bx, y: by, r: 28 });
+      });
 
       hitboxesRef.current = hitboxes;
       ctx.restore();
@@ -945,6 +846,11 @@ export const BeeHabitatMiniCanvas: React.FC<{
         const fy = Math.round(H * 0.62);
         const s = 3.2;
         const flowerColors: Record<string, string> = {
+          "front-1-surface": "#f43f5e",
+          "front-2-routing": "#f59e0b",
+          "front-3-fanout": "#a855f7",
+          "front-4-state-auth": "#38bdf8",
+          "front-5-stress": "#fb7185",
           "product-discovery": "#f43f5e",
           "bag-review": "#f59e0b",
           "identification": "#38bdf8",
@@ -1063,228 +969,8 @@ export const BeeHabitatMiniCanvas: React.FC<{
 };
 
 /* ============================================================================
-   3. MINI-CENA PIXEL ART DE ETAPA DESCOBERTA (Submenu "Jornada")
-   ============================================================================ */
-export const FlowerStepMiniCanvas: React.FC<{
-  flower: PixelGardenFlower;
-  beeName: string;
-}> = ({ flower, beeName }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const propsRef = useRef({ flower, beeName });
-  propsRef.current = { flower, beeName };
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    let raf = 0;
-
-    const render = (now: number) => {
-      const { flower: curFlower, beeName: curBeeName } = propsRef.current;
-      const tick = now / 1000 + curFlower.stepNumber;
-      const dpr = window.devicePixelRatio || 1;
-      const W = 280;
-      const H = 74;
-
-      if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
-        canvas.width = W * dpr;
-        canvas.height = H * dpr;
-      }
-
-      ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, W, H);
-
-      // Gramado Stardew
-      ctx.fillStyle = "#76b852";
-      ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "#6eat4b";
-      for (let gx = 0; gx < W; gx += 16) {
-        if (gx % 32 === 0) ctx.fillRect(gx, 0, 16, H);
-      }
-
-      // Canteiro + Flor à direita
-      const fx = W - 48;
-      const fy = 42;
-      ctx.fillStyle = "#6e4423";
-      ctx.fillRect(fx - 16, fy + 2, 32, 20);
-      ctx.fillStyle = "#15803d";
-      ctx.fillRect(fx - 2, fy - 4, 4, 14);
-      ctx.fillStyle = curFlower.status === "descoberto" ? "#f43f5e" : "#f59e0b";
-      ctx.fillRect(fx - 9, fy - 10, 18, 9);
-      ctx.fillStyle = "#fef08a";
-      ctx.fillRect(fx - 3, fy - 8, 6, 6);
-
-      // Abelha coletando pólen
-      const bx = W * 0.36 + Math.sin(tick * 1.2) * 14;
-      const by = 46 + Math.cos(tick * 1.6) * 3;
-
-      drawPixelBee(ctx, bx, by, {
-        scale: 2.3,
-        state: "ACTIVE_EXTERNAL",
-        jitter: curFlower.status === "descoberto" ? "composing" : "reading",
-        wingFrame: Math.floor(tick * 9),
-        carryingPollen: curFlower.status === "descoberto",
-      });
-
-      drawPixelJitterTag(
-        ctx,
-        bx,
-        by - 1,
-        curBeeName,
-        curFlower.status === "descoberto" ? "composing" : "reading",
-        "ACTIVE_EXTERNAL",
-        tick,
-        curFlower.status === "descoberto" ? "MAPPED" : "EXPLORING"
-      );
-
-      ctx.restore();
-      raf = requestAnimationFrame(render);
-    };
-
-    raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-
-  return (
-    <div
-      style={{
-        width: "100%",
-        height: 74,
-        borderRadius: 10,
-        overflow: "hidden",
-        border: "1.5px solid rgba(92, 52, 20, 0.22)",
-      }}
-    >
-      <canvas
-        ref={canvasRef}
-        style={{ width: "100%", height: "100%", display: "block" }}
-      />
-    </div>
-  );
-};
-
-/* ============================================================================
    4. PALCO DA COLÔNIA 2D (Version D1 — Sculpted Living Comb, Minimal Text)
    ============================================================================ */
-const DEFAULT_QUEEN_COLONY_BEES: PixelBeeActor[] = [
-  {
-    id: "bee-scout-007",
-    name: "Scout-007",
-    role: "Explorer",
-    state: "INCUBATING",
-    jitter: "idle",
-    activity: "Cocoon",
-    lastMessage: "",
-    daysAlive: 1,
-    healthLabel: "Cocoon",
-    flowerId: "stage-1",
-    carryingPollen: false,
-    phaseOffset: 0.4,
-  },
-  {
-    id: "bee-scout-006",
-    name: "Scout-006",
-    role: "Auditor",
-    state: "SANDBOX_MATURING",
-    jitter: "composing",
-    activity: "Warmup",
-    lastMessage: "",
-    daysAlive: 2,
-    healthLabel: "Warmup",
-    flowerId: "stage-2",
-    carryingPollen: false,
-    phaseOffset: 1.5,
-  },
-  {
-    id: "bee-scout-005",
-    name: "Scout-005",
-    role: "Direct",
-    state: "STANDBY_READY",
-    jitter: "idle",
-    activity: "Standby",
-    lastMessage: "",
-    daysAlive: 6,
-    healthLabel: "Standby",
-    flowerId: "stage-3",
-    carryingPollen: false,
-    phaseOffset: 2.3,
-  },
-  {
-    id: "bee-scout-004",
-    name: "Scout-004",
-    role: "Coupons",
-    state: "STANDBY_READY",
-    jitter: "idle",
-    activity: "Standby",
-    lastMessage: "",
-    daysAlive: 5,
-    healthLabel: "Standby",
-    flowerId: "stage-4",
-    carryingPollen: false,
-    phaseOffset: 3.1,
-  },
-  {
-    id: "bee-scout-001",
-    name: "Scout-001",
-    role: "Explorer",
-    state: "ACTIVE_EXTERNAL",
-    jitter: "reading",
-    activity: "Discovery",
-    lastMessage: "",
-    daysAlive: 12,
-    healthLabel: "In Field",
-    flowerId: "stage-1",
-    carryingPollen: true,
-    phaseOffset: 0.8,
-  },
-  {
-    id: "bee-scout-002",
-    name: "Scout-002",
-    role: "Coupons",
-    state: "STANDBY_READY",
-    jitter: "idle",
-    activity: "Standby Pool",
-    lastMessage: "",
-    daysAlive: 9,
-    healthLabel: "Standby",
-    flowerId: "stage-2",
-    carryingPollen: false,
-    phaseOffset: 2.0,
-  },
-  {
-    id: "bee-scout-003",
-    name: "Scout-003",
-    role: "Auditor",
-    state: "STANDBY_READY",
-    jitter: "idle",
-    activity: "Standby Pool",
-    lastMessage: "",
-    daysAlive: 11,
-    healthLabel: "Standby",
-    flowerId: "stage-3",
-    carryingPollen: false,
-    phaseOffset: 3.6,
-  },
-  {
-    id: "bee-scout-008",
-    name: "Scout-008",
-    role: "Direct",
-    state: "QUARANTINED",
-    jitter: "idle",
-    activity: "Recovery",
-    lastMessage: "",
-    daysAlive: 14,
-    healthLabel: "Recovery",
-    flowerId: "stage-5",
-    carryingPollen: false,
-    phaseOffset: 4.2,
-  },
-];
-
 function tracePointyHex(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -1920,10 +1606,7 @@ export const QueenBannerPixelCanvas: React.FC<{
       ctx.restore();
 
       // 7. Render Queen + Live Colony Bees in Their Functional Chambers
-      const activeBees =
-        propsRef.current.bees !== undefined
-          ? propsRef.current.bees
-          : DEFAULT_QUEEN_COLONY_BEES;
+      const activeBees = propsRef.current.bees ?? [];
 
       const incubatorBees = activeBees.filter(
         (b) => b.state === "INCUBATING" || b.state === "SANDBOX_MATURING"

@@ -1,17 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type {
   HiveSnapshot,
+  ScoutChecklistItem,
   ScoutLogEvent,
   ScoutProfileResponse,
   ScoutState,
 } from "../types/hive";
 import { BeeHabitatMiniCanvas, type PixelBeeActor } from "./PixelHiveCanvas";
 
-export interface ScoutChecklistItem {
-  id: string;
-  label: string;
-  done: boolean;
-}
+export type { ScoutChecklistItem };
 
 interface ScoutProfileModalProps {
   bee: PixelBeeActor;

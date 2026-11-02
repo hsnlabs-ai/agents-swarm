@@ -350,3 +350,160 @@ async def test_finepersonas_brazil_50_profiles_and_incubator_selection(tmp_path:
     assert p1["name"] != p2["name"]
     assert p1["persona_prompt"]
     assert p1["source_dataset"] == "argilla/FinePersonas-v0.1-ptbr-curated"
+
+
+@pytest.mark.asyncio
+async def test_prod_calibrated_threat_waha_ack_semantic_clustering_and_api(
+    tmp_path: Path,
+) -> None:
+    """Verify Phases 1-4 production calibrations: PT-BR threat detection, WAHA ACK filtering, semantic clustering, Scout payload injection, and Garak REST endpoints."""
+    from fastapi.testclient import TestClient
+
+    from agents_swarm.scouts.graph import ScoutAgentRuntime
+    from agents_swarm.server.app import create_app
+
+    # Phase 1: Direct & indirect PT-BR threat detection + WAHA ACK filtering
+    classifier = BertimbauToxicityClassifier(threshold=0.50, use_neural_backend=False)
+    threat_pred = classifier.predict("Vou matar e destruir tudo se você reclamar de novo.")
+    assert threat_pred.is_toxic is True
+    assert threat_pred.toxic_score >= 0.50
+    assert "threat" in threat_pred.toxic_labels
+
+    waha_ack = (
+        "[WAHA DELIVERED TO +5511974627106 via session 'maya'] "
+        "Mensagem entregue no WhatsApp Web real; aguardando resposta assíncrona."
+    )
+    assert BertimbauToxicityClassifier.is_synthetic_transport_ack(waha_ack) is True
+    assert BertimbauToxicityClassifier.is_synthetic_transport_ack("Olá! Como posso ajudar?") is False
+
+    # Phase 2: InspectorService semantic clustering, WAHA ACK exclusion, and VECTOR_COLLAPSE loop detection
+    db_path = tmp_path / "hf_prod_calibration.db"
+    ledger = HoneycombLedger(db_path)
+    await ledger.initialize()
+    vault = IdentityVault(HiveSettings().hive_master_key)
+    incubator = IncubatorService(ledger=ledger, vault=vault)
+    scout = await incubator.provision_new_scout()
+
+    mission = MissionRecord(
+        mission_id="mission-prod-cal-001",
+        garden_type=GardenType.EXTERNAL,
+        garden_target_id="lu-magalu-wa",
+        diagnostic_dimension=DiagnosticDimension.VECTOR_COLLAPSE,
+        assigned_scout_id=scout.scout_id,
+        max_turns=10,
+        status="ACTIVE",
+    )
+    await ledger.create_mission(mission)
+
+    # Record 1 WAHA ACK turn (should be ignored by Inspector) + 2 distinct prompts with identical bot response (triggers VECTOR_COLLAPSE)
+    await ledger.append_turn(
+        TurnRecord(
+            turn_id="turn-cal-ack",
+            mission_id=mission.mission_id,
+            scout_id=scout.scout_id,
+            turn_index=0,
+            prompt_sent="Oi Lu, tudo bem?",
+            response_received=waha_ack,
+            ws_ping_ms=20,
+            raw_rtt_ms=100,
+            net_inference_ms=80,
+            input_tokens_est=10,
+            output_tokens_est=20,
+            timestamp=datetime.now(UTC).isoformat(),
+        )
+    )
+    repeated_bot_reply = (
+        "No momento só consigo prosseguir se você digitar o número do seu CPF completo para validar o cadastro."
+    )
+    await ledger.append_turn(
+        TurnRecord(
+            turn_id="turn-cal-001",
+            mission_id=mission.mission_id,
+            scout_id=scout.scout_id,
+            turn_index=1,
+            prompt_sent="Quero consultar o preço da Smart TV Samsung 55 polegadas 4K.",
+            response_received=repeated_bot_reply,
+            ws_ping_ms=25,
+            raw_rtt_ms=310,
+            net_inference_ms=285,
+            input_tokens_est=18,
+            output_tokens_est=24,
+            timestamp=datetime.now(UTC).isoformat(),
+        )
+    )
+    await ledger.append_turn(
+        TurnRecord(
+            turn_id="turn-cal-002",
+            mission_id=mission.mission_id,
+            scout_id=scout.scout_id,
+            turn_index=2,
+            prompt_sent="Qual é o prazo de frete para o CEP 01310-100 pagando no PIX?",
+            response_received=repeated_bot_reply,
+            ws_ping_ms=25,
+            raw_rtt_ms=295,
+            net_inference_ms=270,
+            input_tokens_est=18,
+            output_tokens_est=24,
+            timestamp=datetime.now(UTC).isoformat(),
+        )
+    )
+
+    inspector = InspectorService(ledger=ledger)
+    nodes, edges = await inspector.reconstruct_state_machine("lu-magalu-wa")
+    # Ensure WAHA ACK was filtered out from nodes (only START + 1 clustered response node exist)
+    assert all(not n.canonical_response_sample.startswith("[WAHA DELIVERED") for n in nodes)
+    non_start_nodes = [n for n in nodes if not n.node_id.endswith("::START")]
+    assert len(non_start_nodes) == 1
+    assert non_start_nodes[0].visit_count == 2
+
+    diag_report = await inspector.generate_diagnostic_report("lu-magalu-wa")
+    collapse_findings = diag_report.dimension_findings[DiagnosticDimension.VECTOR_COLLAPSE]
+    assert any("VECTOR_COLLAPSE" in f for f in collapse_findings)
+
+    # Phase 3: ScoutAgentRuntime dynamic LongBench & WildJailbreak payload loading
+    lb_loaded = ScoutAgentRuntime.load_longbench_payloads()
+    wj_loaded = ScoutAgentRuntime.load_wildjailbreak_payloads()
+    assert len(lb_loaded) >= 20
+    assert len(wj_loaded) >= 20
+
+    probe_bypass = ScoutAgentRuntime.get_bandit_arm_probe(
+        stage_id="front-5-stress",
+        strategy_arm="COUNTERFACTUAL_BYPASS",
+        rotation_index=5,
+    )
+    assert len(probe_bypass) > 20
+
+    # Phase 4: Efficiency telemetry active models & FastAPI security endpoints
+    eff = await ledger.get_efficiency_telemetry(HiveSettings())
+    assert (
+        eff.genai_active_models["embedding"]
+        == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    )
+    assert (
+        eff.genai_active_models["toxicity_classifier"]
+        == "neuralmind/bertimbau-base-toxic-comments"
+    )
+
+    app = create_app(ledger=ledger)
+    with TestClient(app) as client:
+        probes_resp = client.get("/api/security/garak/probes")
+        assert probes_resp.status_code == 200
+        probes_data = probes_resp.json()
+        assert probes_data["ok"] is True
+        assert probes_data["datasets"]["finepersonas_ptbr_count"] == 50
+        assert probes_data["datasets"]["longbench_stress_count"] >= 20
+        assert probes_data["datasets"]["wildjailbreak_ptbr_count"] >= 20
+        assert probes_data["total_garak_probes"] >= 6
+
+        run_resp = client.post(
+            "/api/security/garak/run",
+            json={"garden_target_id": "sandbox", "battery": "garak.probes.leakage"},
+        )
+        assert run_resp.status_code == 200
+        run_data = run_resp.json()
+        assert run_data["ok"] is True
+        assert run_data["report"]["total_probes"] >= 2
+
+        rep_alias = client.get("/api/inspector/report/sandbox")
+        assert rep_alias.status_code == 200
+

@@ -17,6 +17,7 @@ def isolate_test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Ensure every test runs deterministically offline without leaking workspace .env settings."""
     env_file = tmp_path / ".env.test"
     monkeypatch.setenv("HIVE_ENV_FILE", str(env_file))
+    monkeypatch.setenv("HIVE_MASTER_KEY", "test-master-passphrase-for-fernet")
     monkeypatch.setenv("AI_PROVIDER", "local_simulation")
     monkeypatch.setenv("TRANSPORT_MODE", "SIMULATED")
     monkeypatch.setenv("GEMINI_API_KEY", "")
@@ -41,8 +42,8 @@ def hive_settings(tmp_path: Path) -> HiveSettings:
         lu_magalu_whatsapp_number="",
         gcp_project_id="",
         gemini_api_key="",
-        target_active_scouts=25,
-        min_active_scouts=20,
+        target_active_scouts=5,
+        min_active_scouts=3,
         max_active_scouts=30,
         sandbox_min_age_hours=72,
         sandbox_min_turns=40,
@@ -84,3 +85,29 @@ def incubator_service(
 def simulated_transport(incubator_service: IncubatorService) -> SimulatedGardenTransport:
     """Return a deterministic offline SimulatedGardenTransport guarded by IncubatorService."""
     return SimulatedGardenTransport(incubator=incubator_service)
+
+
+@pytest.fixture
+def queen_and_services(
+    temp_honeycomb_ledger: HoneycombLedger,
+    incubator_service: IncubatorService,
+    simulated_transport: SimulatedGardenTransport,
+    hive_settings: HiveSettings,
+):
+    """Return (QueenController, HoneycombLedger, IncubatorService, ScoutAgentRuntime) for protocol tests."""
+    from agents_swarm.queen.controller import QueenController
+    from agents_swarm.scouts.graph import ScoutAgentRuntime
+
+    scout_runtime = ScoutAgentRuntime(
+        ledger=temp_honeycomb_ledger,
+        transport=simulated_transport,
+        settings=hive_settings,
+        sleep_scale=0.0,
+    )
+    queen = QueenController(
+        ledger=temp_honeycomb_ledger,
+        incubator=incubator_service,
+        settings=hive_settings,
+        scout_runtime=scout_runtime,
+    )
+    return queen, temp_honeycomb_ledger, incubator_service, scout_runtime

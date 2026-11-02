@@ -198,61 +198,6 @@ export const BotanicalFlowerGlyph: React.FC<{
 export type BeeMood = "focused" | "happy" | "sleepy" | "royal" | "calm";
 
 /**
- * Canonical 2D Pixel Art Queen Bee Sprite — 1:1 parity with `drawPixelBee` (`isQueen: true`)
- * in `PixelHiveCanvas.tsx` (12×10 pixel grid scaled to integer blocks with `crispEdges`).
- */
-export const QueenBeeGlyph: React.FC<{
-  size?: number;
-  className?: string;
-}> = ({ size = 54, className }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 32 32"
-    fill="none"
-    shapeRendering="crispEdges"
-    aria-hidden="true"
-    className={className}
-    style={{
-      overflow: "visible",
-      imageRendering: "pixelated",
-      flexShrink: 0,
-    }}
-  >
-    {/* Ground pixel shadow */}
-    <rect x="8" y="27" width="16" height="3" fill="rgba(29, 28, 27, 0.22)" />
-
-    {/* Pixelated wings */}
-    <rect x="9" y="5" width="8" height="8" fill="#1d1c1b" />
-    <rect x="10" y="6" width="6" height="6" fill="#ffffff" />
-    <rect x="17" y="7" width="5" height="5" fill="#ffffff" />
-
-    {/* Royal Pixel Crown (3 prongs + amber band + #78350f border) */}
-    <rect x="16" y="5" width="9" height="6" fill="#78350f" />
-    <rect x="17" y="6" width="7" height="4" fill="#fbbf24" />
-    <rect x="17" y="3" width="2" height="3" fill="#fbbf24" />
-    <rect x="20" y="2" width="2" height="4" fill="#fbbf24" />
-    <rect x="23" y="3" width="2" height="3" fill="#fbbf24" />
-
-    {/* Dark pixel body block */}
-    <rect x="6" y="13" width="20" height="10" fill="#1d1c1b" />
-
-    {/* 3 Royal honey stripes (#f59e0b) */}
-    <rect x="8" y="14" width="4" height="8" fill="#f59e0b" />
-    <rect x="14" y="14" width="4" height="8" fill="#f59e0b" />
-    <rect x="20" y="14" width="5" height="8" fill="#f59e0b" />
-
-    {/* Pixel eye (white sclera + dark pupil) */}
-    <rect x="22" y="15" width="3" height="3" fill="#ffffff" />
-    <rect x="23" y="16" width="2" height="2" fill="#1d1c1b" />
-
-    {/* Pixel antenna */}
-    <rect x="23" y="11" width="2" height="3" fill="#1d1c1b" />
-    <rect x="25" y="9" width="2" height="2" fill="#1d1c1b" />
-  </svg>
-);
-
-/**
  * Canonical 2D Pixel Art Worker / Scout Bee Sprite — 1:1 parity with `drawPixelBee`
  * in `PixelHiveCanvas.tsx` (12×10 pixel grid scaled to integer blocks with `crispEdges`).
  * Supports state-specific enclosures (`INCUBATING` wax cocoon, `QUARANTINED` terracotta dome),
@@ -383,78 +328,11 @@ export const ScoutBeeGlyph: React.FC<{
   );
 };
 
-export const FrameyGlyph: React.FC<{
-  size?: number;
-  color?: string;
-  eyes?: string;
-  className?: string;
-}> = ({ size = 40, eyes, className }) => (
-  <ScoutBeeGlyph
-    size={size}
-    mood={eyes === "sleepy" ? "sleepy" : "focused"}
-    className={className}
-  />
-);
-
-const ARC = { handle: 0.3, size: 0.16, flow: 0.15 };
-
-function cubicPoint(
-  p0: { x: number; y: number },
-  p1: { x: number; y: number },
-  p2: { x: number; y: number },
-  p3: { x: number; y: number },
-  t: number
-) {
-  const u = 1 - t;
-  return {
-    x:
-      u * u * u * p0.x +
-      3 * u * u * t * p1.x +
-      3 * u * t * t * p2.x +
-      t * t * t * p3.x,
-    y:
-      u * u * u * p0.y +
-      3 * u * u * t * p1.y +
-      3 * u * t * t * p2.y +
-      t * t * t * p3.y,
-  };
-}
-
-export function evaluateArc(
-  from: { x: number; y: number },
-  to: { x: number; y: number },
-  rawT: number,
-  curveSign = 1
-) {
-  const t = Math.min(Math.max(rawT, 0), 1);
-  const s = t * t * t * (10 + t * (-15 + 6 * t));
-  const [dx, dy] = [to.x - from.x, to.y - from.y];
-  const distance = Math.hypot(dx, dy);
-  if (distance < 0.5) return { x: to.x, y: to.y, leanDeg: 0 };
-  const [tx, ty] = [dx / distance, dy / distance];
-  const [nx, ny] = [-ty * curveSign, tx * curveSign];
-  const offset = distance * ARC.size;
-  const p1 = {
-    x: from.x + dx * ARC.handle + nx * offset,
-    y: from.y + dy * ARC.handle + ny * offset,
-  };
-  const p2 = {
-    x: from.x + dx * (1 - ARC.handle + ARC.flow) + nx * offset * 0.5,
-    y: from.y + dy * (1 - ARC.handle + ARC.flow) + ny * offset * 0.5,
-  };
-  const pt = cubicPoint(from, p1, p2, to, s);
-  const leanDeg = Math.sin(Math.PI * t) * (dx >= 0 ? 12 : -12);
-  return { x: pt.x, y: pt.y, leanDeg };
-}
-
 /**
  * Clean Queen Bee Live Stage (Version D1 — Sculpted Living Comb, Frameless/Headerless)
  */
 export const ComputerUseBanner: React.FC<{
-  activeScoutsCount: number;
-  mappedCount: number;
   bees?: PixelBeeActor[];
-  onPrimaryClick?: () => void;
   onSelectBee?: (beeName: string) => void;
   onSelectChamber?: (chamber: ColonyChamberId) => void;
 }> = ({ bees, onSelectBee, onSelectChamber }) => {

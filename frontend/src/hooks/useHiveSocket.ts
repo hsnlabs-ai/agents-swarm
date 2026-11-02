@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CircuitBreakerState,
   GardenRecord,
-  HiveEfficiencyTelemetry,
   HiveSnapshot,
   HiveWsEvent,
   QueenTerminalReply,
@@ -22,36 +21,8 @@ const INITIAL_SNAPSHOT: HiveSnapshot = {
   work_log: [],
 };
 
-const INITIAL_EFFICIENCY: HiveEfficiencyTelemetry = {
-  active_scouts_count: 0,
-  standby_scouts_count: 0,
-  maturing_scouts_count: 0,
-  quarantined_scouts_count: 0,
-  max_concurrent_external_scouts: 5,
-  mapped_routes_count: 0,
-  saturated_routes_count: 0,
-  total_turns_recorded: 0,
-  route_uniqueness_ratio: 1.0,
-  avg_scout_heat_score: 0.0,
-  max_scout_heat_score: 0.0,
-  preventive_cooldown_rotations: 0,
-  sqlite_read_pool_size: 4,
-  last_wal_checkpoint: null,
-  genai_active_models: {
-    queen_inspector: "gemini-3.1-pro-preview",
-    scout_external: "gemini-3.8-flash",
-    sandbox_digest: "gemini-3.5-flash-lite",
-    sandbox_audio_ptt: "gemini-3.8-flash-tts",
-    sandbox_sticker: "gemini-3.1-flash-lite-image",
-    embedding: "gemini-embedding-001",
-  },
-  baileys_multidevice_active: true,
-};
-
 export function useHiveSocket() {
   const [snapshot, setSnapshot] = useState<HiveSnapshot>(INITIAL_SNAPSHOT);
-  const [efficiency, setEfficiency] =
-    useState<HiveEfficiencyTelemetry>(INITIAL_EFFICIENCY);
   const [connected, setConnected] = useState<boolean>(false);
   const [appVersion, setAppVersion] = useState<string>("1.1.0");
   const [gitSha, setGitSha] = useState<string | null>(null);
@@ -111,18 +82,11 @@ export function useHiveSocket() {
         const snapUrl = `/api/hive/snapshot?_t=${ts}${
           forceSync ? "&force_sync=1" : ""
         }`;
-        const [resSnap, resEff] = await Promise.all([
-          fetch(snapUrl, noStoreInit),
-          fetch(`/api/hive/efficiency?_t=${ts}`, noStoreInit),
-        ]);
+        const resSnap = await fetch(snapUrl, noStoreInit);
         if (resSnap.ok) {
           void checkBuildVersion(resSnap.headers.get("X-Hive-Build-Id"));
           const data = (await resSnap.json()) as HiveSnapshot;
           setSnapshot(data);
-        }
-        if (resEff.ok) {
-          const effData = (await resEff.json()) as HiveEfficiencyTelemetry;
-          setEfficiency(effData);
         }
       } catch {
         // Offline / dev fallback
@@ -386,7 +350,6 @@ export function useHiveSocket() {
 
   return {
     snapshot,
-    efficiency,
     connected,
     appVersion,
     gitSha,

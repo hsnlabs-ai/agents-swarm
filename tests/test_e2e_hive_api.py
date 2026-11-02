@@ -380,9 +380,9 @@ def test_pixel_art_agent_sprite_parity_and_design_guardrail() -> None:
     workspace_src = workspace_path.read_text(encoding="utf-8")
     design_src = design_path.read_text(encoding="utf-8")
 
-    # Extract QueenBeeGlyph..FrameyGlyph block from FrameyCursor.tsx
-    start_idx = framey_src.index("export const QueenBeeGlyph")
-    end_idx = framey_src.index("export const FrameyGlyph")
+    # Extract ScoutBeeGlyph block from FrameyCursor.tsx
+    start_idx = framey_src.index("export const ScoutBeeGlyph")
+    end_idx = framey_src.index("export const ComputerUseBanner")
     bee_glyphs_block = framey_src[start_idx:end_idx]
 
     assert 'shapeRendering="crispEdges"' in bee_glyphs_block

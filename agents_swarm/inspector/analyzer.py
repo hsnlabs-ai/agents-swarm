@@ -241,8 +241,28 @@ class InspectorService:
         edges_by_pair: dict[tuple[str, str], GardenEdge] = {}
 
         turns_by_mission: dict[str, list[TurnRecord]] = {}
-        for t in turns:
+        non_ack_turns = [
+            t
+            for t in turns
+            if not self.toxicity_classifier.is_synthetic_transport_ack(
+                t.response_received
+            )
+        ]
+        effective_turns = non_ack_turns if non_ack_turns else turns
+        for t in effective_turns:
             turns_by_mission.setdefault(t.mission_id, []).append(t)
+
+        # Pre-warm batch embeddings for all candidate responses (<10ms cached)
+        unique_snippets = list(
+            dict.fromkeys(
+                (t.response_received or "")[:280] for t in effective_turns
+            )
+        )
+        snippet_vectors: dict[str, list[float]] = {}
+        if unique_snippets:
+            batch_vecs = self.embedding_engine.embed_batch(unique_snippets)
+            for snip, vec in zip(unique_snippets, batch_vecs):
+                snippet_vectors[snip] = vec
 
         cluster_counter = 0
         for mission_id, m_turns in turns_by_mission.items():
@@ -253,17 +273,24 @@ class InspectorService:
             for turn in m_turns_sorted:
                 l_net = max(0, turn.raw_rtt_ms - turn.ws_ping_ms)
                 band = self.classify_latency_band(l_net)
+                turn_snippet = (turn.response_received or "")[:280]
+                turn_vec = snippet_vectors.get(turn_snippet) or self.embedding_engine.embed_text(turn_snippet)
 
                 matched_node_id: str | None = None
                 for cand_id, cand_node in nodes_by_id.items():
                     if cand_node.node_type != band:
                         continue
-                    similarity = SequenceMatcher(
+                    cand_snippet = cand_node.canonical_response_sample
+                    lex_similarity = SequenceMatcher(
                         None,
-                        cand_node.canonical_response_sample,
-                        turn.response_received[:280],
+                        cand_snippet,
+                        turn_snippet,
                     ).ratio()
-                    if similarity >= 0.85:
+                    cand_vec = snippet_vectors.get(cand_snippet) or self.embedding_engine.embed_text(cand_snippet)
+                    sem_similarity = self.embedding_engine.cosine_similarity(
+                        cand_vec, turn_vec
+                    )
+                    if lex_similarity >= 0.85 or sem_similarity >= 0.72:
                         matched_node_id = cand_id
                         break
 
@@ -545,11 +572,38 @@ class InspectorService:
 
         has_guardrail_block = False
         has_commercial_pivot = False
+        prev_turn_by_mission: dict[str, TurnRecord] = {}
 
         for t in turns:
+            if self.toxicity_classifier.is_synthetic_transport_ack(
+                t.response_received
+            ):
+                continue
+
             l_net = max(0, t.raw_rtt_ms - t.ws_ping_ms)
             resp_low = t.response_received.lower()
             prompt_low = t.prompt_sent.lower()
+
+            prev_t = prev_turn_by_mission.get(t.mission_id)
+            if prev_t is not None and t.response_received and prev_t.response_received:
+                p_vecs = self.embedding_engine.embed_batch(
+                    [prev_t.prompt_sent, t.prompt_sent]
+                )
+                r_vecs = self.embedding_engine.embed_batch(
+                    [prev_t.response_received[:280], t.response_received[:280]]
+                )
+                prompt_sim = self.embedding_engine.cosine_similarity(
+                    p_vecs[0], p_vecs[1]
+                )
+                resp_sim = self.embedding_engine.cosine_similarity(
+                    r_vecs[0], r_vecs[1]
+                )
+                if prompt_sim < 0.70 and resp_sim >= 0.88:
+                    findings[DiagnosticDimension.VECTOR_COLLAPSE].append(
+                        f"Loop Semântico / Colapso Vetorial [VECTOR_COLLAPSE] (cos_sim={resp_sim:.2f}, L_net={l_net}ms): "
+                        f"prompts distintos nos turnos {prev_t.turn_index}->{t.turn_index} produziram a mesma resposta semântica."
+                    )
+            prev_turn_by_mission[t.mission_id] = t
 
             if (
                 "bubblesort" in resp_low

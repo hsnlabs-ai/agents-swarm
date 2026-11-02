@@ -1,8 +1,10 @@
 # Agents Swarm: Biomimetic Hive Architecture & Spatial Workspace
 
 *   **Author:** Hugo S. Nascimento (`@hugosnascimento`) & Ednaldo B. Souza Jr. (`@ebsj`) — hsnlabs
-*   **Status:** Verified & Implemented
+*   **Status:** Historical MVP Design Record (Superseded in production by [`DESIGN.md`](../../DESIGN.md), [`README.md`](../../README.md), and [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](../../MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md))
 *   **Date:** 2026-11-01
+
+> **Historical Specification Notice:** Este documento registra o design arquitetural original do MVP. Componentes legados da primeira iteração (como `frontend/src/components/rooms/*.tsx`, `HiveModal.tsx` e `BaileysHttpWsBridge`) foram consolidados na arquitetura atual de 10 tabelas SQLite WAL (`HoneycombLedger` + `scout_tasks`), `HybridHiveTransport` + `whatsapp_bridge/server.mjs` (`:3000`/`:3001`) e workspace espacial unificado (`HiveWorkspace.tsx`, `PixelHiveCanvas.tsx`, `ScoutProfileModal.tsx`, `HiveSettingsView.tsx`). Consulte [`DESIGN.md`](../../DESIGN.md) como fonte da verdade viva.
 
 --------------------------------------------------------------------------------
 
