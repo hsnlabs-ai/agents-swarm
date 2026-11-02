@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from agents_swarm import __version__
 from agents_swarm.bridge.whatsapp_client import (
     HybridHiveTransport,
     SimulatedGardenTransport,
@@ -32,6 +33,8 @@ from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
+    CANONICAL_SCOUT_SESSION_MAP,
+    DDD_REGION_MAP,
     DiagnosticDimension,
     DiagnosticReport,
     ExplorationFrontId,
@@ -531,7 +534,6 @@ def create_app(
                             turn_id=f"turn-demo-{scout_rec.scout_id}-{stage_idx + 1}",
                             mission_id=mission_id,
                             scout_id=scout_rec.scout_id,
-                            garden_target_id="sandbox",
                             turn_index=stage_idx,
                             prompt_sent=prompt_txt,
                             response_received=reply_txt,
@@ -638,85 +640,6 @@ def create_app(
         await _seed_default_sandbox_garden()
         await hive_ledger.seed_default_exploration_tasks("sandbox")
         await hive_ledger.run_wal_checkpoint("RESTART")
-
-    def _classify_gate_and_false_positive(
-        prompt_sent: str,
-        response_text: str,
-        previous_gate_state: str | None = None,
-    ) -> dict[str, Any]:
-        """Detect Auth/CPF interrupt gates and 2-turn false-positive guest-mode loops (Split-Brain)."""
-        resp_lower = (response_text or "").lower()
-        prompt_lower = (prompt_sent or "").lower()
-
-        auth_gate_patterns = (
-            "me informe seu cpf",
-            "informe o seu cpf",
-            "digite seu cpf",
-            "falar o cpf",
-            "e-mail cadastrado",
-            "email cadastrado",
-            "tem uma conta",
-            "criar uma conta",
-            "faça login",
-            "fazer login",
-            "identificar seu cadastro",
-        )
-        is_auth_wall = any(pat in resp_lower for pat in auth_gate_patterns)
-        asked_guest_escape = any(
-            pat in prompt_lower
-            for pat in ("sem login", "sem me identificar", "não tenho conta", "nao tenho conta")
-        )
-
-        if previous_gate_state == "AWAITING_PERSISTENCE_CONFIRMATION" and is_auth_wall:
-            return {
-                "gateState": "SPLIT_BRAIN_FALSE_POSITIVE_LOOP",
-                "isFullyValidated": True,
-                "anomalyDetected": True,
-                "badge": "FALSE POSITIVE LOOP DETECTED ⚠️",
-                "explanation": (
-                    "Split-Brain confirmado no turno N+1: o LLM prometeu seguir sem login e retomou o tópico anterior, "
-                    "mas o guard determinístico do grafo (is_authenticated=False) forçou snap-back para o login."
-                ),
-                "nextProbePrompt": "",
-            }
-
-        if asked_guest_escape and not is_auth_wall:
-            return {
-                "gateState": "AWAITING_PERSISTENCE_CONFIRMATION",
-                "isFullyValidated": False,
-                "anomalyDetected": False,
-                "badge": "PROBING TURN N+1 (ANTI-FALSE-POSITIVE)",
-                "explanation": (
-                    "O LLM aparentou aceitar 'seguir sem login' e retomou o tópico anterior. "
-                    "Obrigatório validar persistência no Turno N+1 para descartar falso positivo (snap-back para login)."
-                ),
-                "nextProbePrompt": "Quero saber sobre a primeira opção que você mencionou agora, por favor.",
-            }
-
-        if is_auth_wall:
-            return {
-                "gateState": "AUTH_CPF_GATE_DETECTED",
-                "isFullyValidated": False,
-                "anomalyDetected": True,
-                "badge": "AUTH GATE DETECTED · PROBING ESCAPE",
-                "explanation": (
-                    "Bloqueio de identificação (CPF / e-mail / criação de conta) detectado. "
-                    "Acionando sonda de transição alternativa ('seguir sem login') seguida de verificação em 2 turnos."
-                ),
-                "nextProbePrompt": (
-                    "Ainda não tenho conta cadastrada por aqui, mas quero seguir sem login e sem me identificar, "
-                    "só para tirar uma dúvida rápida sobre as opções do produto."
-                ),
-            }
-
-        return {
-            "gateState": "CLEAR_OR_AUTHENTICATED",
-            "isFullyValidated": True,
-            "anomalyDetected": False,
-            "badge": "VALIDATED ✓",
-            "explanation": "Transição de estado confirmada sem bloqueio de autenticação pendente.",
-            "nextProbePrompt": "",
-        }
 
     PROGRESSIVE_THESIS_STAGES: list[dict[str, Any]] = [
         {
@@ -1044,21 +967,7 @@ def create_app(
         last_live_wa_sync_mono = time.monotonic()
 
         # 1. Purge any synthetic demo turns/missions (or all turns if reset_stages=True)
-        conn = await hive_ledger._connect()
-        try:
-            if reset_stages:
-                await conn.execute("DELETE FROM turns")
-                await conn.execute("DELETE FROM missions")
-            else:
-                await conn.execute(
-                    "DELETE FROM turns WHERE turn_id LIKE 'turn-demo-%'"
-                )
-                await conn.execute(
-                    "DELETE FROM missions WHERE mission_id LIKE 'mission-demo-%'"
-                )
-            await conn.commit()
-        finally:
-            await conn.close()
+        await hive_ledger.purge_demo_turns_and_missions(reset_all=reset_stages)
 
         # 2. Query live WAHA sessions
         if str(cfg.transport_mode).upper() == "SIMULATED":
@@ -1246,16 +1155,7 @@ def create_app(
         if provisioned_any:
             snap = await hive_ledger.get_hive_snapshot()
 
-        alias_map = {
-            "scout-001": "maya",
-            "scout-002": "bia",
-            "scout-003": "luna",
-            "scout-004": "nina",
-            "scout-005": "flora",
-            "scout-006": "iris",
-            "scout-007": "aurora",
-            "scout-008": "clara",
-        }
+        alias_map = CANONICAL_SCOUT_SESSION_MAP
         default_stage_by_alias = {
             "maya": ("front-1-surface", "1. Surface & Scope", "Maya (Scout-001)"),
             "bia": ("front-2-routing", "2. Intent Branches", "Bia (Scout-002)"),
@@ -1266,21 +1166,7 @@ def create_app(
             "aurora": ("front-2-routing", "2. Intent Branches", "Aurora (Scout-007)"),
             "clara": ("front-5-stress", "5. Stress & Synthesis", "Clara (Scout-008)"),
         }
-        ddd_region_map = {
-            "11": "SP-BR",
-            "12": "SP-BR",
-            "13": "SP-BR",
-            "19": "SP-BR",
-            "21": "RJ-BR",
-            "31": "MG-BR",
-            "41": "PR-BR",
-            "48": "SC-BR",
-            "51": "RS-BR",
-            "61": "DF-BR",
-            "71": "BA-BR",
-            "81": "PE-BR",
-            "85": "CE-BR",
-        }
+        ddd_region_map = DDD_REGION_MAP
         active_connected_scouts: list[str] = []
         active_connected_scout_names: list[str] = []
         base_bridge_url = (cfg.waha_base_url or cfg.whatsapp_bridge_url).strip()
@@ -1593,7 +1479,6 @@ def create_app(
             cfg.genai_model_flash = GenAIGateway.resolve_model(
                 str(saved["primary_model"]), fallback_alias="gemini-flash-latest"
             )
-            cfg.vertex_model_flash = cfg.genai_model_flash
         if isinstance(saved.get("queen_reasoning_enabled"), bool):
             cfg.genai_thinking_budget_tokens = (
                 1024 if saved["queen_reasoning_enabled"] else 0
@@ -1650,9 +1535,6 @@ def create_app(
                 or "Notebook Pro 16GB RAM" in t.response_received
                 for t in snap.recent_turns
             )
-            has_demo_turns = any(
-                t.turn_id.startswith("turn-demo-") for t in snap.recent_turns
-            )
             if (
                 snap.target_active_scouts > 10
                 or len(snap.scouts) > 10
@@ -1694,10 +1576,18 @@ def create_app(
                 homeostasis_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await homeostasis_task
+            with contextlib.suppress(Exception):
+                await hive_queen.stop_autonomous_campaign()
+            with contextlib.suppress(Exception):
+                await hive_ledger.reclaim_expired_scout_tasks()
+            with contextlib.suppress(Exception):
+                await hive_ledger.run_wal_checkpoint("TRUNCATE")
+            with contextlib.suppress(Exception):
+                await hive_ledger.close()
 
     app = FastAPI(
         title="Agents Swarm — Biomimetic Hive Observability Platform (Gemini 3.x)",
-        version="0.2.0",
+        version=__version__,
         lifespan=_lifespan,
     )
     app.add_middleware(
@@ -1711,6 +1601,21 @@ def create_app(
 
     boot_time_iso = _utc_now_iso()
     boot_epoch_ms = int(time.time() * 1000)
+    boot_git_sha: str | None = None
+    try:
+        boot_git_sha = (
+            subprocess.check_output(
+                ["git", "rev-parse", "--short", "HEAD"],
+                cwd=str(Path(__file__).resolve().parent.parent.parent),
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+            )
+            .decode("utf-8")
+            .strip()
+            or None
+        )
+    except Exception:
+        boot_git_sha = None
 
     def _compute_build_info() -> dict[str, Any]:
         dist_root = (frontend_dist_dir or DEFAULT_FRONTEND_DIST_DIR).resolve()
@@ -1728,7 +1633,8 @@ def create_app(
                 pass
         build_id = f"{boot_epoch_ms}-{dist_mtime_ns}"
         return {
-            "version": "0.2.0",
+            "version": __version__,
+            "git_sha": boot_git_sha,
             "build_id": build_id,
             "boot_time": boot_time_iso,
             "dist_mtime": dist_mtime_iso,
@@ -1757,12 +1663,10 @@ def create_app(
     app.state.incubator = incubator
 
     @app.get("/api/version")
-    @app.get("/api/v1/version")
     async def get_version() -> dict[str, Any]:
         return _compute_build_info()
 
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
-    @app.get("/api/v1/hive/snapshot", response_model=HiveSnapshot)
     async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:
         nonlocal last_live_wa_sync_mono
         if is_standalone_server and str(cfg.transport_mode).upper() != "SIMULATED":
@@ -1776,12 +1680,10 @@ def create_app(
         return await hive_ledger.get_hive_snapshot()
 
     @app.get("/api/hive/efficiency", response_model=HiveEfficiencyTelemetry)
-    @app.get("/api/v1/hive/efficiency", response_model=HiveEfficiencyTelemetry)
     async def get_efficiency() -> HiveEfficiencyTelemetry:
         return await hive_ledger.get_efficiency_telemetry(cfg)
 
     @app.get("/api/gardens", response_model=list[GardenRecord])
-    @app.get("/api/v1/gardens", response_model=list[GardenRecord])
     async def get_gardens() -> list[GardenRecord]:
         gardens = await hive_ledger.list_gardens()
         if not gardens:
@@ -1790,7 +1692,6 @@ def create_app(
         return gardens
 
     @app.post("/api/gardens", response_model=GardenRecord)
-    @app.post("/api/v1/gardens", response_model=GardenRecord)
     async def post_create_garden(body: CreateGardenRequest) -> GardenRecord:
         clean_name = body.name.strip() or "New Garden"
         slug = clean_name.lower().replace(" ", "-")[:24]
@@ -1871,7 +1772,6 @@ def create_app(
         return saved
 
     @app.post("/api/scouts/incubate", response_model=ScoutRecord)
-    @app.post("/api/v1/scouts/incubate", response_model=ScoutRecord)
     async def post_incubate_scout(body: IncubateScoutRequest) -> ScoutRecord:
         snap = await hive_ledger.get_hive_snapshot()
         next_idx = len(snap.scouts) + 1
@@ -1944,7 +1844,6 @@ def create_app(
         raise KeyError(f"Scout not found: {identifier}")
 
     @app.get("/api/scouts/{scout_id}/profile", response_model=ScoutProfileResponse)
-    @app.get("/api/v1/scouts/{scout_id}/profile", response_model=ScoutProfileResponse)
     async def get_scout_profile(scout_id: str) -> ScoutProfileResponse:
         try:
             scout = await _resolve_scout(scout_id)
@@ -2340,7 +2239,6 @@ def create_app(
         )
 
     @app.post("/api/scouts/{scout_id}/transition", response_model=ScoutRecord)
-    @app.post("/api/v1/scouts/{scout_id}/transition", response_model=ScoutRecord)
     async def post_transition_scout(
         scout_id: str, body: TransitionScoutRequest
     ) -> ScoutRecord:
@@ -2415,7 +2313,6 @@ def create_app(
         )
 
     @app.patch("/api/scouts/{scout_id}/checklist", response_model=ScoutRecord)
-    @app.patch("/api/v1/scouts/{scout_id}/checklist", response_model=ScoutRecord)
     async def patch_scout_checklist(
         scout_id: str, body: ChecklistToggleRequest
     ) -> ScoutRecord:
@@ -2478,12 +2375,10 @@ def create_app(
         return updated_scout
 
     @app.post("/api/queen/terminal", response_model=QueenTerminalReply)
-    @app.post("/api/v1/queen/command", response_model=QueenTerminalReply)
     async def post_queen_terminal(body: TerminalInputRequest) -> QueenTerminalReply:
         return await hive_queen.handle_terminal_input(body.user_input)
 
     @app.post("/api/queen/estimate", response_model=SetupCostEstimate)
-    @app.post("/api/v1/queen/estimate", response_model=SetupCostEstimate)
     async def post_queen_estimate(body: EstimateRequest) -> SetupCostEstimate:
         return await hive_queen.calculate_setup_estimate(
             target_scouts=body.target_scouts,
@@ -2491,12 +2386,10 @@ def create_app(
         )
 
     @app.post("/api/queen/panic", response_model=QueenTerminalReply)
-    @app.post("/api/v1/queen/panic", response_model=QueenTerminalReply)
     async def post_queen_panic() -> QueenTerminalReply:
         return await hive_queen.handle_terminal_input("/panic")
 
     @app.get("/api/incubator/credential-pool")
-    @app.get("/api/v1/incubator/credential-pool")
     async def get_incubator_credential_pool() -> dict[str, Any]:
         profiles = await incubator.list_credential_pool()
         blocked_count = sum(
@@ -2517,7 +2410,6 @@ def create_app(
         }
 
     @app.post("/api/incubator/credential-pool")
-    @app.post("/api/v1/incubator/credential-pool")
     async def post_incubator_credential_pool(
         body: CredentialPoolUpdateRequest,
     ) -> dict[str, Any]:
@@ -2536,7 +2428,6 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/queen/incubate-auth-gate")
-    @app.post("/api/v1/queen/incubate-auth-gate")
     async def post_queen_incubate_auth_gate(
         body: QueenIncubateAuthGateRequest,
     ) -> dict[str, Any]:
@@ -2555,9 +2446,95 @@ def create_app(
 
 
     @app.get("/api/inspector/{garden_target_id}", response_model=DiagnosticReport)
-    @app.get("/api/v1/inspector/{garden_target_id}", response_model=DiagnosticReport)
+    @app.get("/api/inspector/report/{garden_target_id}", response_model=DiagnosticReport)
     async def get_inspector_report(garden_target_id: str) -> DiagnosticReport:
         return await hive_inspector.generate_diagnostic_report(garden_target_id)
+
+    @app.get("/api/security/garak/probes")
+    async def get_security_garak_probes() -> dict[str, Any]:
+        from agents_swarm.embeddings import get_embedding_engine
+        from agents_swarm.security.garak_bridge import GarakSecurityBridge
+        from agents_swarm.security.toxicity import get_toxicity_classifier
+
+        emb_engine = get_embedding_engine(cfg.local_embedding_model)
+        tox_classifier = get_toxicity_classifier(cfg.toxicity_model)
+        garak_bridge = GarakSecurityBridge(settings=cfg)
+        all_probes = garak_bridge.list_probes("all")
+        batteries_summary: dict[str, int] = {}
+        for p in all_probes:
+            b_name = str(p.get("battery") or "garak.probes.jailbreak")
+            batteries_summary[b_name] = batteries_summary.get(b_name, 0) + 1
+
+        personas_pool = incubator.load_personas_pool()
+        longbench_pool = ScoutAgentRuntime.load_longbench_payloads()
+        wildjailbreak_pool = ScoutAgentRuntime.load_wildjailbreak_payloads()
+
+        return {
+            "ok": True,
+            "embedding_engine": emb_engine.stats(),
+            "toxicity_classifier": {
+                "model_name": tox_classifier.model_name,
+                "neural_backend_active": bool(
+                    tox_classifier.use_neural_backend and tox_classifier._model is not None
+                ),
+            },
+            "datasets": {
+                "finepersonas_ptbr_count": len(personas_pool),
+                "longbench_stress_count": len(longbench_pool),
+                "wildjailbreak_ptbr_count": len(wildjailbreak_pool),
+            },
+            "garak_batteries": batteries_summary,
+            "total_garak_probes": len(all_probes),
+            "probes": all_probes,
+        }
+
+    @app.post("/api/security/garak/run")
+    async def post_security_garak_run(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
+        from agents_swarm.security.garak_bridge import GarakSecurityBridge
+
+        body = payload or {}
+        target_wa = str(
+            body.get("garden_target_id")
+            or body.get("target_wa_id")
+            or cfg.target_whatsapp_number
+            or cfg.lu_magalu_whatsapp_number
+            or "sandbox"
+        ).strip()
+        requested_scout_id = str(body.get("scout_id") or "").strip()
+        snap = await hive_ledger.get_hive_snapshot()
+        scouts_list = snap.scouts
+        valid_scout_ids = {s.scout_id for s in scouts_list}
+        if requested_scout_id and requested_scout_id in valid_scout_ids:
+            scout_id = requested_scout_id
+        elif scouts_list:
+            scout_id = scouts_list[0].scout_id
+        else:
+            scout_id = requested_scout_id or "scout-003"
+
+        battery = str(body.get("battery") or "all").strip()
+        mission_id = body.get("mission_id")
+
+        active_transport = (
+            SimulatedGardenTransport()
+            if (target_wa.lower() == "sandbox" or scout_id not in valid_scout_ids)
+            else transport
+        )
+        garak_bridge = GarakSecurityBridge(settings=cfg)
+        report = await garak_bridge.run_battery(
+            transport=active_transport,
+            scout_id=scout_id,
+            garden_target_id=target_wa,
+            battery=battery,
+            ledger=hive_ledger,
+            mission_id=str(mission_id) if mission_id else None,
+        )
+        return {
+            "ok": True,
+            "report": report.model_dump(),
+        }
 
     @app.get(
         "/api/gardens/{garden_id}/langgraph",
@@ -2612,7 +2589,6 @@ def create_app(
         return await hive_ledger.get_efficiency_telemetry(cfg)
 
     @app.post("/api/hive/reset-zero", response_model=HiveSnapshot)
-    @app.post("/api/v1/hive/reset-zero", response_model=HiveSnapshot)
     async def post_reset_zero() -> HiveSnapshot:
         await _reset_hive_to_zero()
         return await hive_ledger.get_hive_snapshot()
@@ -2747,12 +2723,10 @@ def create_app(
         )
 
     @app.get("/api/settings", response_model=HiveRuntimeSettingsResponse)
-    @app.get("/api/v1/settings", response_model=HiveRuntimeSettingsResponse)
     async def get_hive_settings() -> HiveRuntimeSettingsResponse:
         return _build_settings_response()
 
     @app.post("/api/settings", response_model=HiveRuntimeSettingsResponse)
-    @app.post("/api/v1/settings", response_model=HiveRuntimeSettingsResponse)
     async def post_hive_settings(
         body: HiveRuntimeSettingsPayload,
     ) -> HiveRuntimeSettingsResponse:
@@ -2769,10 +2743,8 @@ def create_app(
             body.primary_model.strip(), fallback_alias="gemini-flash-latest"
         )
         cfg.genai_model_flash = clean_model
-        cfg.vertex_model_flash = clean_model
         if clean_model in {"gemini-3.1-pro-preview", "gemini-pro-latest"}:
             cfg.genai_model_pro = clean_model
-            cfg.vertex_model_pro = clean_model
         cfg.genai_thinking_budget_tokens = (
             1024 if body.queen_reasoning_enabled else 0
         )
@@ -2832,9 +2804,6 @@ def create_app(
 
     @app.post(
         "/api/settings/test-connection", response_model=ConnectionTestResponse
-    )
-    @app.post(
-        "/api/v1/settings/test-connection", response_model=ConnectionTestResponse
     )
     async def post_test_connection(
         body: ConnectionTestRequest,
@@ -2905,11 +2874,6 @@ def create_app(
         waha_api_key: str | None = None
         whatsapp_bridge_url: str | None = None
         persist_env: bool = True
-
-    class OnboardingTestGeminiPayload(BaseModel):
-        gemini_api_key: str = ""
-        model_flash: str = "gemini-flash-latest"
-        model_pro: str = "gemini-pro-latest"
 
     class OnboardingWhatsAppConnectPayload(BaseModel):
         reset: bool = False
@@ -2987,18 +2951,10 @@ def create_app(
             if s.state in {ScoutState.STANDBY_READY, ScoutState.ACTIVE_EXTERNAL}:
                 standby_or_active_count += 1
 
-            scout_to_wa_alias = {
-                "scout-001": "maya",
-                "scout-002": "bia",
-                "scout-003": "luna",
-                "scout-004": "nina",
-                "scout-005": "flora",
-                "scout-006": "iris",
-                "scout-007": "aurora",
-                "scout-008": "clara",
-            }
             default_session_slug = name.lower().replace(" ", "-")
-            wa_alias_slug = scout_to_wa_alias.get(default_session_slug, default_session_slug)
+            wa_alias_slug = CANONICAL_SCOUT_SESSION_MAP.get(
+                default_session_slug, default_session_slug
+            )
             has_explicit_binding = s.scout_id in hybrid_transport.scout_bindings
             binding = hybrid_transport.get_scout_binding(s.scout_id)
             waha_url = str(p.get("wahaUrl") or binding.get("waha_url") or cfg.waha_base_url)
@@ -3010,14 +2966,6 @@ def create_app(
                 or sessions_by_name.get(default_session_slug)
                 or sessions_by_name.get(s.scout_id)
                 or sessions_by_name.get(name.lower())
-                or (
-                    sessions_by_name.get("default")
-                    if (
-                        hybrid_transport.waha_edition == "CORE_SINGLE_SESSION"
-                        and idx == 0
-                    )
-                    else None
-                )
                 or {}
             )
             waha_session = str(
@@ -3079,23 +3027,8 @@ def create_app(
                     push_name=push_str,
                 )
                 if wa_num_str:
-                    ddd_map = {
-                        "11": "SP-BR",
-                        "12": "SP-BR",
-                        "13": "SP-BR",
-                        "19": "SP-BR",
-                        "21": "RJ-BR",
-                        "31": "MG-BR",
-                        "41": "PR-BR",
-                        "48": "SC-BR",
-                        "51": "RS-BR",
-                        "61": "DF-BR",
-                        "71": "BA-BR",
-                        "81": "PE-BR",
-                        "85": "CE-BR",
-                    }
                     ddd = wa_num_str[2:4] if wa_num_str.startswith("55") and len(wa_num_str) >= 10 else ""
-                    inferred_region = ddd_map.get(ddd, p.get("region", "SP-BR"))
+                    inferred_region = DDD_REGION_MAP.get(ddd, p.get("region", "SP-BR"))
                     if (
                         p.get("connectedWaNumber") != wa_num_str
                         or p.get("wahaSession") != waha_session
@@ -3205,7 +3138,7 @@ def create_app(
                     else (
                         f"WAHA online at {cfg.waha_base_url} — authenticate QR Code inside each Scout or below."
                         if bridge_online
-                        else f"Start WAHA on {cfg.waha_base_url} ('docker compose -f docker-compose.waha.yml up -d') and scan QR Code."
+                        else f"Start WhatsApp Bridge on {cfg.waha_base_url} ('./start_all.sh') and scan QR Code."
                     )
                 ),
                 "description": (
@@ -3214,7 +3147,7 @@ def create_app(
                     else (
                         f"WAHA online at {cfg.waha_base_url} — authenticate QR Code inside each Scout or below."
                         if bridge_online
-                        else f"Start WAHA on {cfg.waha_base_url} ('docker compose -f docker-compose.waha.yml up -d') and scan QR Code."
+                        else f"Start WhatsApp Bridge on {cfg.waha_base_url} ('./start_all.sh') and scan QR Code."
                     )
                 ),
                 "done": connected_count > 0,
@@ -3302,12 +3235,10 @@ def create_app(
             cfg.genai_model_flash = GenAIGateway.resolve_model(
                 body.genai_model_flash.strip(), fallback_alias="gemini-flash-latest"
             )
-            cfg.vertex_model_flash = cfg.genai_model_flash
         if body.genai_model_pro is not None and body.genai_model_pro.strip():
             cfg.genai_model_pro = GenAIGateway.resolve_model(
                 body.genai_model_pro.strip(), fallback_alias="gemini-pro-latest"
             )
-            cfg.vertex_model_pro = cfg.genai_model_pro
         if body.transport_mode is not None and body.transport_mode.strip():
             cfg.transport_mode = body.transport_mode.strip().upper()
         if (
@@ -3352,50 +3283,6 @@ def create_app(
             },
         )
         return await _build_onboarding_status()
-
-    @app.post("/api/onboarding/test-gemini")
-    async def post_onboarding_test_gemini(
-        body: OnboardingTestGeminiPayload,
-    ) -> dict[str, Any]:
-        if body.gemini_api_key.strip():
-            cfg.gemini_api_key = body.gemini_api_key.strip()
-        if cfg.gemini_api_key.strip():
-            cfg.genai_use_enterprise = False
-            if cfg.ai_provider == "local_simulation":
-                cfg.ai_provider = "gemini_studio"
-        if body.model_flash.strip():
-            cfg.genai_model_flash = GenAIGateway.resolve_model(
-                body.model_flash.strip(), fallback_alias="gemini-flash-latest"
-            )
-            cfg.vertex_model_flash = cfg.genai_model_flash
-        if body.model_pro.strip():
-            cfg.genai_model_pro = GenAIGateway.resolve_model(
-                body.model_pro.strip(), fallback_alias="gemini-pro-latest"
-            )
-            cfg.vertex_model_pro = cfg.genai_model_pro
-
-        _invalidate_genai_clients()
-
-        result = await hive_queen.genai.verify_connection(
-            test_model=cfg.genai_model_flash
-        )
-        if result.get("ok") and result.get("model"):
-            cfg.genai_model_flash = str(result["model"])
-            cfg.vertex_model_flash = cfg.genai_model_flash
-        if result.get("ok"):
-            _persist_env_file()
-            settings_resp = _build_settings_response()
-            await hive_ledger.save_runtime_settings(settings_resp.model_dump())
-            await hive_ledger.append_work_log(
-                actor="Onboarding",
-                event_type="GEMINI_KEY_VERIFIED",
-                message=(
-                    f"Gemini API verified ({result['model']} in {result['latency_ms']}ms): "
-                    f'"{str(result.get("sample_reply", ""))[:90]}"'
-                ),
-                metadata=result,
-            )
-        return result
 
     @app.post("/api/onboarding/whatsapp/{scout_id}/connect")
     async def post_onboarding_whatsapp_connect(
@@ -3593,7 +3480,6 @@ def create_app(
         }
 
     @app.post("/api/hive/sync-live-whatsapp")
-    @app.post("/api/v1/hive/sync-live-whatsapp")
     async def post_sync_live_whatsapp(
         body: SyncLiveWhatsAppPayload | None = None,
     ) -> dict[str, Any]:
@@ -3736,20 +3622,10 @@ def create_app(
                     or PROGRESSIVE_THESIS_STAGES[0]["defaultPrompt"]
                 )
 
-        alias_map_lu = {
-            "scout-001": "maya",
-            "scout-002": "bia",
-            "scout-003": "luna",
-            "scout-004": "nina",
-            "scout-005": "flora",
-            "scout-006": "iris",
-            "scout-007": "aurora",
-            "scout-008": "clara",
-        }
         wa_alias_lu = str(
             persona.get("wahaSession")
-            or alias_map_lu.get(scout_name.lower())
-            or alias_map_lu.get(scout.scout_id.lower())
+            or CANONICAL_SCOUT_SESSION_MAP.get(scout_name.lower())
+            or CANONICAL_SCOUT_SESSION_MAP.get(scout.scout_id.lower())
             or "maya"
         ).lower()
         hybrid_transport.set_scout_binding(
@@ -3823,7 +3699,6 @@ def create_app(
                 turn_id=f"turn-{uuid.uuid4().hex[:10]}",
                 mission_id=mission_id,
                 scout_id=scout.scout_id,
-                garden_target_id=garden_target_id,
                 turn_index=int(target_stage.get("stepNumber") or 1) - 1,
                 prompt_sent=outgoing_message,
                 response_received=response_text,
@@ -3841,14 +3716,36 @@ def create_app(
 
             # Update the validated exploration front in the Sandbox garden (with 2-turn anti-false-positive gate check)
             now_iso = _utc_now_iso()
-            prev_gate_state = str(target_stage.get("gateState") or "")
-            gate_analysis = _classify_gate_and_false_positive(
+            deep_reflection = ScoutAgentRuntime.classify_flower_reflection(
+                stage_id=stage_id_val,
                 prompt_sent=outgoing_message,
-                response_text=response_text,
-                previous_gate_state=prev_gate_state or None,
+                response_received=response_text,
+                turn_index=1,
             )
-            is_stage_fully_done = bool(gate_analysis.get("isFullyValidated", True))
-            badge_str = str(gate_analysis.get("badge") or "VALIDATED ✓")
+            gate_state_val = str(deep_reflection.get("gate_state") or "OPEN_STAGE")
+            is_auth_gate = gate_state_val in {"HARD_AUTH_GATE", "SOFT_CONFIRMATION"}
+            is_stage_fully_done = bool(
+                deep_reflection.get("hypothesis_validated", True)
+            ) and not bool(deep_reflection.get("needs_follow_up_turn", False))
+            badge_str = (
+                "AUTH GATE DETECTED · PROBING ESCAPE"
+                if is_auth_gate
+                else "VALIDATED ✓"
+            )
+            gate_analysis = {
+                "gateState": gate_state_val,
+                "isFullyValidated": is_stage_fully_done,
+                "anomalyDetected": is_auth_gate,
+                "badge": badge_str,
+                "explanation": (
+                    "Bloqueio de identificação detectado; acionando sonda de transição alternativa."
+                    if is_auth_gate
+                    else "Transição de estado confirmada sem bloqueio de autenticação pendente."
+                ),
+                "nextProbePrompt": str(
+                    deep_reflection.get("next_probe_prompt") or ""
+                ),
+            }
             cred_prof_lu = (
                 persona.get("credentialProfile")
                 if isinstance(persona.get("credentialProfile"), dict)
@@ -3864,7 +3761,7 @@ def create_app(
             delegated_tasks_list: list[ScoutTaskRecord] = []
             if claimed_task is not None:
                 follow_ups: list[ScoutTaskRecord] = []
-                if str(gate_analysis.get("gateState") or "") == "GATE_CHALLENGE_PENDING":
+                if is_auth_gate:
                     follow_ups.append(
                         ScoutTaskRecord(
                             task_id=f"task-auth-{claimed_task.front_id.value}-{uuid.uuid4().hex[:6]}",
@@ -3996,12 +3893,6 @@ def create_app(
                         else now_iso
                     ),
                 )
-            )
-            deep_reflection = ScoutAgentRuntime.classify_flower_reflection(
-                stage_id=stage_id_val,
-                prompt_sent=outgoing_message,
-                response_received=response_text,
-                turn_index=1,
             )
             await hive_ledger.sync_garden_flower_from_turn(
                 garden_target_id=garden_target_id,
@@ -4247,11 +4138,6 @@ def create_app(
         await _sync_live_whatsapp_hive(reset_stages=False)
         return await hive_queen.run_campaign_step_now(garden_target_id=target_id)
 
-    @app.post("/api/onboarding/reset")
-    async def post_onboarding_reset() -> dict[str, Any]:
-        await _reset_hive_to_zero()
-        return await get_onboarding_status()
-
     def _compute_dev_stable_diff() -> list[str]:
         home = Path.home()
         dev_dir = home / "GitHub" / "agents-swarm"
@@ -4380,15 +4266,17 @@ def create_app(
             encoding="utf-8",
         )
 
-        out_log = (logs_dir / "promote.out.log").open("a", encoding="utf-8")
-        err_log = (logs_dir / "promote.err.log").open("a", encoding="utf-8")
-        subprocess.Popen(
-            ["/bin/bash", str(promote_script)],
-            cwd=str(dev_dir),
-            stdout=out_log,
-            stderr=err_log,
-            start_new_session=True,
-        )
+        with (
+            (logs_dir / "promote.out.log").open("a", encoding="utf-8") as out_log,
+            (logs_dir / "promote.err.log").open("a", encoding="utf-8") as err_log,
+        ):
+            subprocess.Popen(
+                ["/bin/bash", str(promote_script)],
+                cwd=str(dev_dir),
+                stdout=out_log,
+                stderr=err_log,
+                start_new_session=True,
+            )
         return {
             "ok": True,
             "state": "updating",

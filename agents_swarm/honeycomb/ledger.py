@@ -2544,7 +2544,8 @@ class HoneycombLedger:
                 "sandbox_digest": cfg.genai_model_flash_lite,
                 "sandbox_audio_ptt": cfg.genai_model_tts,
                 "sandbox_sticker": cfg.genai_model_image,
-                "embedding": cfg.genai_model_embedding,
+                "embedding": cfg.local_embedding_model,
+                "toxicity_classifier": cfg.toxicity_model,
             },
         )
 

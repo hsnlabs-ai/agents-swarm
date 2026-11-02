@@ -396,17 +396,8 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
     setLocalScoutOverrides({});
     handleToggleSimulatedFleet(false);
     try {
-      const res = await apiFetch("/api/onboarding/reset", { method: "POST" });
-      if (res.ok) {
-        const data = await safeJson<OnboardingStatusResponse>(res);
-        if (data) {
-          setOnboardingStatus(data);
-        } else {
-          await fetchOnboardingStatus();
-        }
-      } else {
-        await fetchOnboardingStatus();
-      }
+      await apiFetch("/api/hive/reset-zero", { method: "POST" });
+      await fetchOnboardingStatus();
     } catch {
       await fetchOnboardingStatus();
     } finally {
@@ -419,24 +410,29 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
     setGeminiStepResult(null);
     const trimmedKey = settings.api_key.trim();
     try {
-      const res = await apiFetch("/api/onboarding/test-gemini", {
+      const res = await apiFetch("/api/settings/test-connection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          gemini_api_key: trimmedKey,
-          model_flash: settings.primary_model,
-          model_pro: settings.queen_model,
+          ai_provider: trimmedKey ? "gemini_studio" : settings.ai_provider,
+          api_key: trimmedKey,
+          primary_model: settings.primary_model,
         }),
       });
       const data = await safeJson<{
         ok: boolean;
         model: string;
-        sample_reply: string;
+        message: string;
         latency_ms: number;
-        error?: string | null;
       }>(res);
       if (res.ok && data) {
-        setGeminiStepResult(data);
+        setGeminiStepResult({
+          ok: data.ok,
+          model: data.model,
+          sample_reply: data.message,
+          latency_ms: data.latency_ms,
+          error: data.ok ? null : data.message,
+        });
         if (data.ok) {
           await handleSaveSettings(
             trimmedKey

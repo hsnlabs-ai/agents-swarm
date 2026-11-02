@@ -46,8 +46,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://hsnlabs.ai"
-Repository = "https://github.com/hsnlabs-ai/agents-swarm"
+Homepage = "https://hsnlabs.ai/en/products/swarm-self-healing/"
+Repository = "https://github.com/hsnlabs-ai/swarm-self-healing"
+Specification = "https://github.com/hsnlabs-ai/swarm-self-healing/blob/main/docs/SPECIFICATION.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["swarm_self_healing"]

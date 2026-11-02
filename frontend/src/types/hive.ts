@@ -33,18 +33,6 @@ export type DiagnosticDimension =
   | "VECTOR_COLLAPSE"
   | "ORGANIC_WARMUP";
 
-export type InferredNodeType =
-  | "START"
-  | "EDGE_STATIC_GUARDRAIL"
-  | "SEMANTIC_ROUTER_PIVOT"
-  | "CORE_LLM_RAG";
-
-export type RouteSaturationStatus =
-  | "UNEXPLORED"
-  | "MAPPED"
-  | "SATURATED"
-  | "BLOCKED_HAZARD";
-
 export interface ScoutRecord {
   scout_id: string;
   state: ScoutState;
@@ -56,6 +44,12 @@ export interface ScoutRecord {
   checkpoint_alerts: number;
   relationship_summary: string;
   created_at: string;
+}
+
+export interface ScoutChecklistItem {
+  id: string;
+  label: string;
+  done: boolean;
 }
 
 export interface MissionRecord {
@@ -104,167 +98,6 @@ export interface WorkLogEntry {
   metadata: Record<string, unknown>;
 }
 
-export interface SetupCostEstimate {
-  target_scouts: number;
-  standby_ready: number;
-  maturing: number;
-  active_external: number;
-  deficit: number;
-  sms_cost_usd: number;
-  proxy_mb_est: number;
-  proxy_cost_usd: number;
-  llm_cost_usd: number;
-  total_estimated_usd: number;
-  estimated_warmup_hours: number;
-}
-
-export interface GardenNode {
-  node_id: string;
-  garden_target_id: string;
-  node_type: InferredNodeType;
-  canonical_response_sample: string;
-  avg_net_inference_ms: number;
-  visit_count: number;
-  latency_stddev_ms?: number;
-  inferred_temperature?: number | null;
-  temperature_band?: string;
-  lexical_divergence?: number | null;
-  inferred_model_tier?: string;
-  inferred_router_type?: string;
-  verification_status?: string;
-  pioneer_scout?: string | null;
-  verifier_scout?: string | null;
-  data_source_signature?: string;
-  checkpointer_status?: string;
-  super_step_group?: string | null;
-  langgraph_primitive?: string;
-}
-
-export interface GardenEdge {
-  edge_id: string;
-  garden_target_id: string;
-  source_node_id: string;
-  target_node_id: string;
-  trigger_prompt_sample: string;
-  diagnostic_dimension: DiagnosticDimension;
-  transition_count: number;
-  intent_hash?: string;
-  saturation_status?: RouteSaturationStatus;
-  edge_kind?: string;
-  transition_probability?: number;
-  checkpoint_label?: string | null;
-  verified_by_pair?: boolean;
-}
-
-export interface LangGraphStudioNode {
-  id: string;
-  label: string;
-  subtitle: string;
-  primitive: string;
-  verification_status:
-    | "SKELETON_UNKNOWN"
-    | "SINGLE_SCOUT_HYPOTHESIS"
-    | "PAIRED_VERIFIED";
-  consensus_badge: string;
-  pioneer_scout: string;
-  verifier_scout?: string | null;
-  flower_id?: string | null;
-  avg_latency_ms: number;
-  latency_stddev_ms: number;
-  inferred_temperature?: number | null;
-  temperature_label: string;
-  lexical_divergence?: number | null;
-  model_tier: string;
-  router_type: string;
-  data_source: string;
-  checkpointer_persistence: string;
-  token_drain_est: number;
-  diagnostic_alert?: string | null;
-  super_step_id?: string | null;
-  sample_prompt: string;
-  sample_response: string;
-  x: number;
-  y: number;
-}
-
-export interface LangGraphStudioEdge {
-  id: string;
-  source: string;
-  target: string;
-  edge_kind:
-    | "STATIC"
-    | "CONDITIONAL_OR_SELECTED"
-    | "CONDITIONAL_OR_UNSELECTED"
-    | "PARALLEL_AND_FANOUT"
-    | "CHECKPOINT_BARRIER_JOIN"
-    | "REACT_LOOP"
-    | "HYPOTHESIS_QUESTION";
-  badge_label?: string | null;
-  transition_probability_pct: number;
-  verified: boolean;
-}
-
-export interface LangGraphSuperStepBox {
-  id: string;
-  title: string;
-  checkpoint_badge: string;
-  node_ids: string[];
-  subadditive_latency_proof: string;
-}
-
-export interface LangGraphTopologyReport {
-  garden_target_id: string;
-  verification_wave: number;
-  max_verification_wave: number;
-  wave_title: string;
-  wave_summary: string;
-  checkpointer_thread_status: string;
-  nodes: LangGraphStudioNode[];
-  edges: LangGraphStudioEdge[];
-  super_steps: LangGraphSuperStepBox[];
-}
-
-export interface DoWProjection {
-  garden_target_id: string;
-  concurrent_sessions: number;
-  turns_per_hour: number;
-  avg_input_tokens: number;
-  avg_output_tokens: number;
-  token_growth_slope: number;
-  hourly_cost_usd: number;
-  owasp_category?: string;
-  meta_cloud_api_mps_ceiling?: number;
-  inferred_app_saturation_concurrency?: number;
-  audit_battery_cost_usd?: number;
-  residential_proxy_mb_est?: number;
-}
-
-export interface WalCheckpointResult {
-  mode: string;
-  busy: number;
-  log_frames: number;
-  checkpointed_frames: number;
-}
-
-export interface HiveEfficiencyTelemetry {
-  active_scouts_count: number;
-  standby_scouts_count: number;
-  maturing_scouts_count: number;
-  quarantined_scouts_count: number;
-  max_concurrent_external_scouts: number;
-  mapped_routes_count: number;
-  saturated_routes_count: number;
-  total_turns_recorded: number;
-  route_uniqueness_ratio: number;
-  avg_scout_heat_score: number;
-  max_scout_heat_score: number;
-  preventive_cooldown_rotations: number;
-  sqlite_read_pool_size: number;
-  last_wal_checkpoint: WalCheckpointResult | null;
-  genai_active_models: Record<string, string>;
-  baileys_multidevice_active: boolean;
-}
-
 export type ExplorationFrontId =
   | "front-1-surface"
   | "front-2-routing"
@@ -303,15 +136,6 @@ export interface ScoutTaskRecord {
   updated_at: string;
 }
 
-export interface DiagnosticReport {
-  garden_target_id: string;
-  nodes: GardenNode[];
-  edges: GardenEdge[];
-  dow_projection: DoWProjection;
-  dimension_findings: Record<DiagnosticDimension, string[]>;
-  langgraph_topology?: LangGraphTopologyReport | null;
-}
-
 export interface HiveSnapshot {
   target_active_scouts: number;
   circuit_breaker_state: CircuitBreakerState;
@@ -327,7 +151,7 @@ export interface QueenTerminalReply {
   reply_text: string;
   action_taken: string;
   circuit_breaker_state: CircuitBreakerState;
-  cost_estimate: SetupCostEstimate | null;
+  cost_estimate: Record<string, unknown> | null;
   work_log_entry: WorkLogEntry;
 }
 
@@ -408,4 +232,54 @@ export interface ScoutProfileResponse {
   tools: ScoutToolSpec[];
   logs: ScoutLogEvent[];
 }
+
+export interface OnboardingScoutStatus {
+  scout_id: string;
+  ui_id: string;
+  name: string;
+  display_name?: string;
+  role: string;
+  persona_title?: string;
+  state: string;
+  warmup_turns?: number;
+  wa_status: string;
+  waha_url?: string;
+  waha_session?: string;
+  wa_number?: string | null;
+  wa_phone?: string | null;
+  push_name?: string | null;
+  qr_data_url?: string | null;
+  last_error?: string | null;
+}
+
+export interface OnboardingChecklistItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  description?: string;
+  done: boolean;
+  status_label: string;
+  status_badge?: string;
+}
+
+export interface OnboardingStatusResponse {
+  gemini_configured: boolean;
+  masked_gemini_key: string;
+  gemini_key_masked?: string;
+  genai_model_flash: string;
+  genai_model_pro: string;
+  transport_mode: string;
+  waha_online?: boolean;
+  waha_base_url?: string;
+  waha_api_key_configured?: boolean;
+  bridge_online: boolean;
+  bridge_url: string;
+  connected_whatsapp_count: number;
+  lu_magalu_whatsapp_number: string;
+  bypass_proxy_guard_local: boolean;
+  live_jitter_sleep_scale: number;
+  scouts: OnboardingScoutStatus[];
+  checklist: OnboardingChecklistItem[];
+}
+
 

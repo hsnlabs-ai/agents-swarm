@@ -64,6 +64,7 @@ class HiveSettings(BaseSettings):
     embedding_batch_latency_budget_ms: float = 10.0
     toxicity_model: str = "neuralmind/bertimbau-base-toxic-comments"
     toxicity_threshold: float = 0.50
+    use_neural_hf_models: bool = False
     personas_pool_path: str = "./data/personas.json"
     longbench_payloads_path: str = "./data/payloads/longbench_stress.json"
     wildjailbreak_payloads_path: str = "./data/payloads/wildjailbreak_ptbr.json"

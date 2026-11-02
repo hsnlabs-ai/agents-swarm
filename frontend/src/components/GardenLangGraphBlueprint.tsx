@@ -441,7 +441,6 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
       fill: string;
       stroke: string;
       text: string;
-      pillBg: string;
     }
   ) => {
     const node = byId.get(nodeId);
@@ -605,7 +604,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
               fontSize: 11,
               fontWeight: 800,
               color: "#6D28D9",
-              fontFamily: "var(--mono)",
+              fontFamily: "var(--font-mono)",
             }}
           >
             LG
@@ -622,7 +621,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
               borderRadius: 999,
               background: "rgba(0, 122, 83, 0.12)",
               color: "#005A3C",
-              fontFamily: "var(--mono)",
+              fontFamily: "var(--font-mono)",
             }}
           >
             {verifiedCount}/{nodes.length} Validados (2/2)
@@ -637,7 +636,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                 borderRadius: 999,
                 background: "rgba(217, 119, 6, 0.14)",
                 color: "#B45309",
-                fontFamily: "var(--mono)",
+                fontFamily: "var(--font-mono)",
               }}
             >
               {probingCount} Sondando (1/2)
@@ -653,7 +652,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                 borderRadius: 999,
                 background: "rgba(71, 85, 105, 0.12)",
                 color: "#334155",
-                fontFamily: "var(--mono)",
+                fontFamily: "var(--font-mono)",
               }}
             >
               {unknownCount} Incógnitas [ ? ]
@@ -696,7 +695,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                   borderRadius: 999,
                   fontSize: 11,
                   fontWeight: 700,
-                  fontFamily: "var(--mono)",
+                  fontFamily: "var(--font-mono)",
                   cursor: "pointer",
                   border: isActiveFilter
                     ? "1.5px solid #007A53"
@@ -845,7 +844,6 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
               fill: "#F3E8FF",
               stroke: "#7C3AED",
               text: "#5B21B6",
-              pillBg: "#FFFFFF",
             })}
 
             {/* Conditional Edges (OU): router_llm -> search_web_or & query_sql_or */}
@@ -935,13 +933,11 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
               fill: "#ECFDF5",
               stroke: "#10B981",
               text: "#065F46",
-              pillBg: "#FFFFFF",
             })}
             {renderGraphNode("query_sql_or", 375, 172, 160, 44, {
               fill: "#ECFDF5",
               stroke: "#10B981",
               text: "#065F46",
-              pillBg: "#FFFFFF",
             })}
 
             {/* Convergence to dispatcher */}
@@ -966,7 +962,6 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
               fill: "#F3E8FF",
               stroke: "#8B5CF6",
               text: "#5B21B6",
-              pillBg: "#FFFFFF",
             })}
 
             {/* Super-Step Parallel Box (Stages 3 & 4) */}
@@ -1012,13 +1007,11 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
               fill: "#FFFBEB",
               stroke: "#D97706",
               text: "#92400E",
-              pillBg: "#FFFFFF",
             })}
             {renderGraphNode("superstep_query_sql", 375, 368, 160, 44, {
               fill: "#FFFBEB",
               stroke: "#D97706",
               text: "#92400E",
-              pillBg: "#FFFFFF",
             })}
 
             {/* Join into synthesizer (Stage 5) */}
@@ -1042,7 +1035,6 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
               fill: "#ECFDF5",
               stroke: "#10B981",
               text: "#065F46",
-              pillBg: "#FFFFFF",
             })}
 
             {/* Edge synthesizer -> __end__ */}
@@ -1117,7 +1109,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                     fontSize: 16,
                     fontWeight: 800,
                     color: "var(--ink)",
-                    fontFamily: "var(--mono)",
+                    fontFamily: "var(--font-mono)",
                   }}
                 >
                   {selectedNode.label}
@@ -1141,7 +1133,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                   fontWeight: 800,
                   padding: "4px 10px",
                   borderRadius: 999,
-                  fontFamily: "var(--mono)",
+                  fontFamily: "var(--font-mono)",
                   whiteSpace: "nowrap",
                   background:
                     selectedNode.verificationStatus === "PAIRED_VERIFIED"
@@ -1209,7 +1201,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                     fontSize: 12,
                     fontWeight: 800,
                     color: "var(--ink)",
-                    fontFamily: "var(--mono)",
+                    fontFamily: "var(--font-mono)",
                     marginTop: 3,
                     display: "flex",
                     alignItems: "center",
@@ -1267,7 +1259,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                     fontSize: 12,
                     fontWeight: 800,
                     color: selectedNode.verifierScout ? "#005A3C" : "#64748B",
-                    fontFamily: "var(--mono)",
+                    fontFamily: "var(--font-mono)",
                     marginTop: 3,
                     display: "flex",
                     alignItems: "center",
@@ -1318,7 +1310,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                     fontSize: 12,
                     fontWeight: 800,
                     color: "var(--ink)",
-                    fontFamily: "var(--mono)",
+                    fontFamily: "var(--font-mono)",
                     marginTop: 2,
                   }}
                 >
@@ -1351,7 +1343,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                     fontSize: 12,
                     fontWeight: 800,
                     color: "#5B21B6",
-                    fontFamily: "var(--mono)",
+                    fontFamily: "var(--font-mono)",
                     marginTop: 2,
                   }}
                 >
@@ -1382,7 +1374,7 @@ export const GardenLangGraphBlueprint: React.FC<Props> = ({
                     fontSize: 12,
                     fontWeight: 800,
                     color: "#005A3C",
-                    fontFamily: "var(--mono)",
+                    fontFamily: "var(--font-mono)",
                     marginTop: 2,
                   }}
                 >

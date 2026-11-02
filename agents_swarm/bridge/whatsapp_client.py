@@ -9,7 +9,12 @@ import httpx
 
 from agents_swarm.config import HiveSettings
 from agents_swarm.incubator.provisioner import IncubatorService
-from agents_swarm.models import P2PMediaType, PresenceState, RawTurnResponse
+from agents_swarm.models import (
+    CANONICAL_SCOUT_SESSION_MAP,
+    P2PMediaType,
+    PresenceState,
+    RawTurnResponse,
+)
 
 
 @runtime_checkable
@@ -45,87 +50,6 @@ class WhatsAppTransport(Protocol):
     ) -> RawTurnResponse:
         """Send a message from scout_id to target_id and measure raw RTT and ping."""
         ...
-
-
-class BaileysHttpWsBridge:
-    """HTTP/WS client for an external WhatsApp Multi-Device (Baileys) worker via sticky proxy."""
-
-    def __init__(
-        self,
-        bridge_url: str,
-        incubator: IncubatorService,
-        timeout_s: float = 30.0,
-    ) -> None:
-        self.bridge_url = bridge_url.rstrip("/")
-        self.incubator = incubator
-        self.timeout_s = timeout_s
-        self.composing_events: list[tuple[str, float]] = []
-        self.presence_events: list[tuple[str, str, float]] = []
-        self.read_receipts: list[tuple[str, str, float]] = []
-
-    async def measure_ping_ms(self, scout_id: str) -> int:
-        await self.incubator.verify_proxy_affinity(scout_id)
-        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            resp = await client.get(f"{self.bridge_url}/sessions/{scout_id}/ping")
-            resp.raise_for_status()
-            data = resp.json()
-            return int(data.get("ws_ping_ms", 80))
-
-    async def send_composing(self, scout_id: str, duration_s: float) -> None:
-        await self.send_presence(scout_id, PresenceState.COMPOSING, duration_s)
-
-    async def send_presence(
-        self, scout_id: str, state: PresenceState, duration_s: float
-    ) -> None:
-        await self.incubator.verify_proxy_affinity(scout_id)
-        if state == PresenceState.COMPOSING:
-            self.composing_events.append((scout_id, duration_s))
-        self.presence_events.append((scout_id, state.value, duration_s))
-        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            resp = await client.post(
-                f"{self.bridge_url}/sessions/{scout_id}/presence",
-                json={"state": state.value, "duration_s": duration_s},
-            )
-            resp.raise_for_status()
-
-    async def send_read_receipt(
-        self, scout_id: str, message_id: str, delay_s: float = 0.0
-    ) -> None:
-        await self.incubator.verify_proxy_affinity(scout_id)
-        self.read_receipts.append((scout_id, message_id, delay_s))
-        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            resp = await client.post(
-                f"{self.bridge_url}/sessions/{scout_id}/read-receipt",
-                json={"message_id": message_id, "delay_s": delay_s},
-            )
-            resp.raise_for_status()
-
-    async def send_and_receive(
-        self,
-        scout_id: str,
-        target_id: str,
-        text: str,
-        media_type: P2PMediaType = P2PMediaType.TEXT,
-    ) -> RawTurnResponse:
-        await self.incubator.verify_proxy_affinity(scout_id)
-        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-            resp = await client.post(
-                f"{self.bridge_url}/sessions/{scout_id}/messages",
-                json={
-                    "target_id": target_id,
-                    "text": text,
-                    "media_type": media_type.value,
-                },
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            return RawTurnResponse(
-                response_text=str(payload["response_text"]),
-                ws_ping_ms=int(payload.get("ws_ping_ms", 80)),
-                raw_rtt_ms=int(payload.get("raw_rtt_ms", 1200)),
-                status_code=resp.status_code,
-                media_type=media_type,
-            )
 
 
 _SWIFT_BUBBLESORT_SAMPLE = (
@@ -292,7 +216,7 @@ class HybridHiveTransport:
         # Per-scout WAHA binding: scout_id -> {"waha_url": str, "waha_session": str, "wa_number": str, "push_name": str}
         self.scout_bindings: dict[str, dict[str, str]] = {}
         self._last_target_digits_by_scout: dict[str, str] = {}
-        self.waha_edition: str = "UNKNOWN"  # "PLUS_MULTI_SESSION" | "CORE_SINGLE_SESSION" | "UNKNOWN"
+        self.waha_edition: str = "PLUS_MULTI_SESSION"
 
     @property
     def bridge_url(self) -> str:
@@ -309,24 +233,7 @@ class HybridHiveTransport:
             headers["X-Api-Key"] = self.settings.waha_api_key.strip()
         return headers
 
-    CANONICAL_WAHA_SESSION_BY_SCOUT: dict[str, str] = {
-        "scout-001": "maya",
-        "scout-002": "bia",
-        "scout-003": "luna",
-        "scout-004": "nina",
-        "scout-005": "flora",
-        "scout-006": "iris",
-        "scout-007": "aurora",
-        "scout-008": "clara",
-        "maya": "maya",
-        "bia": "bia",
-        "luna": "luna",
-        "nina": "nina",
-        "flora": "flora",
-        "iris": "iris",
-        "aurora": "aurora",
-        "clara": "clara",
-    }
+    CANONICAL_WAHA_SESSION_BY_SCOUT: dict[str, str] = CANONICAL_SCOUT_SESSION_MAP
 
     def get_scout_binding(self, scout_id: str) -> dict[str, str]:
         existing = self.scout_bindings.get(scout_id)
@@ -335,11 +242,7 @@ class HybridHiveTransport:
         norm = scout_id.strip().lower().removeprefix("bee-")
         if norm in self.scout_bindings:
             return self.scout_bindings[norm]
-        default_session = (
-            "default"
-            if self.waha_edition == "CORE_SINGLE_SESSION"
-            else self.CANONICAL_WAHA_SESSION_BY_SCOUT.get(norm, scout_id)
-        )
+        default_session = self.CANONICAL_WAHA_SESSION_BY_SCOUT.get(norm, scout_id)
         return {
             "waha_url": self.bridge_url,
             "waha_session": default_session,
@@ -500,12 +403,11 @@ class HybridHiveTransport:
                 "wa_number": binding.get("wa_number") or None,
                 "push_name": binding.get("push_name") or None,
                 "last_error": (
-                    f"WAHA not reachable at {base_url} ({err}). "
-                    "Start WAHA via 'docker compose -f docker-compose.waha.yml up -d' or './start_all.sh'."
+                    f"WhatsApp Bridge not reachable at {base_url} ({err}). "
+                    "Start the stack via './start_all.sh' or './scripts/hive_ctl.sh start'."
                 ),
             }
 
-        # Match either the Scout's configured session_name, canonical alias, or 'default' if running WAHA Core single-session
         target_candidates = {
             session_name.strip().lower(),
             scout_id.strip().lower().removeprefix("bee-"),
@@ -525,15 +427,6 @@ class HybridHiveTransport:
         )
         if matched is not None and matched.get("name"):
             session_name = str(matched.get("name"))
-        if matched is None and session_name != "default":
-            # Check if WAHA Core only has 'default' session active and this scout was bound or is the primary fallback
-            default_sess = next(
-                (s for s in sessions if str(s.get("name")) == "default"),
-                None,
-            )
-            if default_sess is not None and self.waha_edition == "CORE_SINGLE_SESSION":
-                matched = default_sess
-                session_name = "default"
 
         if matched is None:
             return {
@@ -615,7 +508,6 @@ class HybridHiveTransport:
                         headers=self._headers(),
                     )
 
-                # Try starting or creating the named session on WAHA
                 start_resp = await client.post(
                     f"{base_url}/api/sessions/{session_name}/start",
                     headers=self._headers(),
@@ -626,39 +518,8 @@ class HybridHiveTransport:
                         headers=self._headers(),
                         json={"name": session_name, "start": True},
                     )
-                    resp_text = (start_resp.text + " " + create_resp.text).lower()
-                    # Detect WAHA Core single-session limitation ("only 'default' session")
-                    if (
-                        create_resp.status_code in {400, 422}
-                        and "default" in resp_text
-                        and session_name != "default"
-                    ):
-                        self.waha_edition = "CORE_SINGLE_SESSION"
-                        session_name = "default"
-                        self.set_scout_binding(
-                            scout_id, waha_url=base_url, waha_session="default"
-                        )
-                        if reset:
-                            await client.post(
-                                f"{base_url}/api/sessions/default/logout",
-                                headers=self._headers(),
-                            )
-                            await client.post(
-                                f"{base_url}/api/sessions/default/stop",
-                                headers=self._headers(),
-                            )
-                        await client.post(
-                            f"{base_url}/api/sessions/default/start",
-                            headers=self._headers(),
-                        )
-                        await client.post(
-                            f"{base_url}/api/sessions",
-                            headers=self._headers(),
-                            json={"name": "default", "start": True},
-                        )
-                    elif create_resp.status_code in {200, 201}:
-                        if session_name != "default":
-                            self.waha_edition = "PLUS_MULTI_SESSION"
+                    if create_resp.status_code in {200, 201} and session_name != "default":
+                        self.waha_edition = "PLUS_MULTI_SESSION"
                 elif start_resp.status_code in {200, 201} and session_name != "default":
                     self.waha_edition = "PLUS_MULTI_SESSION"
         except Exception as exc:
@@ -672,8 +533,8 @@ class HybridHiveTransport:
                 "qr_data_url": None,
                 "wa_number": None,
                 "last_error": (
-                    f"Could not connect to WAHA at {base_url} ({exc}). "
-                    "Run 'docker compose -f docker-compose.waha.yml up -d' to start WAHA on port 3000."
+                    f"Could not connect to WhatsApp Bridge at {base_url} ({exc}). "
+                    "Run './start_all.sh' or './scripts/hive_ctl.sh start' to start the bridge on port 3001."
                 ),
             }
 

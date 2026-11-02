@@ -1,6 +1,6 @@
-# Agents Swarm — Design System & Spatial Pixel Art Architecture (`design.md`)
+# Agents Swarm — Design System & Spatial Pixel Art Architecture (`DESIGN.md`)
 
-This document consolidates the verified visual, architectural, and interactive specification for **Agents Swarm**, combining the warm-paper minimalist desktop shell (inspired by **HyperFrames**) with a live **60fps Pixel Art** spatial ecosystem (inspired by **Stardew Valley**, **Pixel Agents**, and **SimAnt**) backed by a 9-table SQLite WAL ledger (`data/honeycomb.sqlite3`).
+This document consolidates the verified visual, architectural, and interactive specification for **Agents Swarm**, combining the warm-paper minimalist desktop shell (inspired by **HyperFrames**) with a live **60fps Pixel Art** spatial ecosystem (inspired by **Stardew Valley**, **Pixel Agents**, and **SimAnt**) backed by a 10-table SQLite WAL ledger (`data/honeycomb.sqlite3`).
 
 ---
 
@@ -196,7 +196,7 @@ To prevent visual divergence between the spatial canvases (`PixelGardenCanvas`, 
 
 - [`frontend/src/components/HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx) — Main workspace shell with the 2 Macro Menus (`Hive` and `Gardens`), Queen's Orchestration Kanban, Swarm Field Journal, 3-Phase Incubator Kanban with Checklists, and Garden Field Journal.
 - [`frontend/src/components/ScoutProfileModal.tsx`](frontend/src/components/ScoutProfileModal.tsx) — Universal Scout Profile Modal displaying live `Current Mission`, `Session Runtime`, `Identity & Model`, `Assigned Tools`, and `Scout Log`.
-- [`frontend/src/components/HiveSettingsView.tsx`](frontend/src/components/HiveSettingsView.tsx) — 4-tab Settings screen (`AI models`, `Channels & Incubator`, `Swarm & cadence`, `General`) wired to `/api/settings`, `/api/settings/test-connection`, and `/api/whatsapp/session`.
+- [`frontend/src/components/HiveSettingsView.tsx`](frontend/src/components/HiveSettingsView.tsx) — 5-tab Settings screen (`Tool setup`, `AI models`, `WhatsApp & Incubator`, `Swarm & cadence`, `General`) wired to `/api/onboarding/*`, `/api/settings`, `/api/settings/test-connection`, and `/api/whatsapp/session`.
 - [`frontend/src/components/PixelHiveCanvas.tsx`](frontend/src/components/PixelHiveCanvas.tsx) — HTML5 Canvas 2D Pixel Art engine (`PixelGardenCanvas`, `PixelQueenChamberCanvas`, `PixelScoutPreview`).
-- [`frontend/src/components/FrameyCursor.tsx`](frontend/src/components/FrameyCursor.tsx) — Crisp `12×10` Pixel Art agent badges (`ScoutBeeGlyph`, `QueenBeeGlyph` with `shapeRendering="crispEdges"` matching `drawPixelBee`) and custom structural glyphs (`HoneycombHiveGlyph`, `BotanicalFlowerGlyph`).
+- [`frontend/src/components/FrameyCursor.tsx`](frontend/src/components/FrameyCursor.tsx) — Crisp `12×10` Pixel Art agent badges (`ScoutBeeGlyph` with `shapeRendering="crispEdges"` matching `drawPixelBee`) and custom structural glyphs (`HoneycombHiveGlyph`, `BotanicalFlowerGlyph`).
 - [`frontend/src/styles/hive.css`](frontend/src/styles/hive.css) — CSS tokens, `@font-face` declarations, and layout styles.

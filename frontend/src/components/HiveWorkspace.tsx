@@ -30,6 +30,32 @@ import {
 
 export type { ActiveRoute, FooterModalId, HiveSubTabId, SettingsTabId };
 
+const STAGE_ALIAS_MAP: Record<string, string> = {
+  "product-discovery": "front-1-surface",
+  "bag-review": "front-2-routing",
+  "bag-coupon": "front-2-routing",
+  "delivery-payment": "front-3-fanout",
+  "delivery-pickup": "front-3-fanout",
+  "identification": "front-4-state-auth",
+  "account-verification": "front-4-state-auth",
+  "order-confirmation": "front-5-stress",
+  "stage-1": "front-1-surface",
+  "stage-2": "front-2-routing",
+  "stage-3": "front-3-fanout",
+  "stage-4": "front-4-state-auth",
+  "stage-5": "front-5-stress",
+};
+
+const SCOUT_DISPLAY_ALIASES: Record<string, string> = {
+  "Scout-001": "Maya (Scout-001)",
+  "Scout-002": "Bia (Scout-002)",
+  "Scout-003": "Luna (Scout-003)",
+  "Scout-004": "Nina (Scout-004)",
+  "Scout-005": "Flora (Scout-005)",
+  "Scout-006": "Iris (Scout-006)",
+  "Scout-007": "Aurora (Scout-007)",
+};
+
 const FOOTER_MODAL_CONTENT: Record<
   FooterModalId,
   {
@@ -523,28 +549,13 @@ export const HiveWorkspace: React.FC = () => {
           } catch {
             rawSandboxStages = [];
           }
-          const stageAliasMap: Record<string, string> = {
-            "product-discovery": "front-1-surface",
-            "bag-review": "front-2-routing",
-            "bag-coupon": "front-2-routing",
-            "delivery-payment": "front-3-fanout",
-            "delivery-pickup": "front-3-fanout",
-            "identification": "front-4-state-auth",
-            "account-verification": "front-4-state-auth",
-            "order-confirmation": "front-5-stress",
-            "stage-1": "front-1-surface",
-            "stage-2": "front-2-routing",
-            "stage-3": "front-3-fanout",
-            "stage-4": "front-4-state-auth",
-            "stage-5": "front-5-stress",
-          };
           const orderedTurns = [...validTurns].reverse();
           const syncedSandboxFlowers: PixelGardenFlower[] = SANDBOX_FLOWERS.map(
             (fl, idx) => {
               const rawMatch =
                 rawSandboxStages.find((st) => {
                   const stId = String(st.id ?? "");
-                  return stId === fl.id || stageAliasMap[stId] === fl.id;
+                  return stId === fl.id || STAGE_ALIAS_MAP[stId] === fl.id;
                 }) ?? rawSandboxStages[idx];
               const stageTurn = orderedTurns[idx];
               const explicitStatus = rawMatch?.status;
@@ -1078,7 +1089,7 @@ export const HiveWorkspace: React.FC = () => {
         lastMessage: missionFocus,
         daysAlive: 1,
         healthLabel: "Cocoon",
-        flowerId: "product-discovery",
+        flowerId: "front-1-surface",
         carryingPollen: false,
         phaseOffset: (colonyBees.length * 1.3) % 6,
       };
@@ -1112,6 +1123,8 @@ export const HiveWorkspace: React.FC = () => {
       luna: "bee-scout-003",
       nina: "bee-scout-004",
       flora: "bee-scout-005",
+      iris: "bee-scout-006",
+      aurora: "bee-scout-007",
     };
     const mappedTarget = aliasMap[clean] ?? clean;
     const match = colonyBees.find(
@@ -1574,7 +1587,7 @@ export const HiveWorkspace: React.FC = () => {
       lastMessage: temperamentNotes[newBeeTemperament],
       daysAlive: 1,
       healthLabel: "Cocoon",
-      flowerId: "product-discovery",
+      flowerId: "front-1-surface",
       carryingPollen: false,
       phaseOffset: (colonyBees.length * 1.3) % 6,
     };
@@ -1712,22 +1725,7 @@ export const HiveWorkspace: React.FC = () => {
   const activeGardenBees = activeFieldBees
     .slice(0, Math.max(activeGarden.beeCount, activeFieldBees.length))
     .map((bee, idx) => {
-      const aliasMap: Record<string, string> = {
-        "product-discovery": "front-1-surface",
-        "bag-review": "front-2-routing",
-        "bag-coupon": "front-2-routing",
-        "delivery-payment": "front-3-fanout",
-        "delivery-pickup": "front-3-fanout",
-        "identification": "front-4-state-auth",
-        "account-verification": "front-4-state-auth",
-        "order-confirmation": "front-5-stress",
-        "stage-1": "front-1-surface",
-        "stage-2": "front-2-routing",
-        "stage-3": "front-3-fanout",
-        "stage-4": "front-4-state-auth",
-        "stage-5": "front-5-stress",
-      };
-      const normalizedFlowerId = aliasMap[bee.flowerId] ?? bee.flowerId;
+      const normalizedFlowerId = STAGE_ALIAS_MAP[bee.flowerId] ?? bee.flowerId;
       const matchedFlower =
         activeGarden.flowers.find((f) => f.id === normalizedFlowerId) ??
         (activeFieldBees.length > 1
@@ -1867,8 +1865,8 @@ export const HiveWorkspace: React.FC = () => {
       luna: "scout-003",
       nina: "scout-004",
       flora: "scout-005",
-      aurora: "scout-006",
-      iris: "scout-007",
+      iris: "scout-006",
+      aurora: "scout-007",
       clara: "scout-008",
       "s-1": "scout-001",
       "s-2": "scout-002",
@@ -2427,11 +2425,6 @@ export const HiveWorkspace: React.FC = () => {
               </div>
 
               <ComputerUseBanner
-                activeScoutsCount={swarmBees.length}
-                mappedCount={
-                  activeGarden.flowers.filter((f) => f.status === "descoberto")
-                    .length
-                }
                 bees={colonyBees}
                 onSelectBee={(beeName) => openBeeProfile(beeName)}
                 onSelectChamber={(chamber) => {
@@ -4732,20 +4725,11 @@ export const HiveWorkspace: React.FC = () => {
                           Maya (Scout-001)
                         </option>
                       ) : (
-                        colonyBees.map((b) => {
-                          const aliasLabels: Record<string, string> = {
-                            "Scout-001": "Maya (Scout-001)",
-                            "Scout-002": "Bia (Scout-002)",
-                            "Scout-003": "Luna (Scout-003)",
-                            "Scout-004": "Nina (Scout-004)",
-                            "Scout-005": "Flora (Scout-005)",
-                          };
-                          return (
-                            <option key={b.id} value={b.name}>
-                              {aliasLabels[b.name] ?? b.name}
-                            </option>
-                          );
-                        })
+                        colonyBees.map((b) => (
+                          <option key={b.id} value={b.name}>
+                            {SCOUT_DISPLAY_ALIASES[b.name] ?? b.name}
+                          </option>
+                        ))
                       )}
                     </select>
                     <input
@@ -5398,17 +5382,8 @@ export const HiveWorkspace: React.FC = () => {
                                     wordBreak: "break-word",
                                   }}
                                 >
-                                  {(() => {
-                                    const aliasLabels: Record<string, string> = {
-                                      "Scout-001": "Maya (Scout-001)",
-                                      "Scout-002": "Bia (Scout-002)",
-                                      "Scout-003": "Luna (Scout-003)",
-                                      "Scout-004": "Nina (Scout-004)",
-                                      "Scout-005": "Flora (Scout-005)",
-                                    };
-                                    const rawName = bee?.name ?? "Scout-001";
-                                    return aliasLabels[rawName] ?? rawName;
-                                  })()}
+                                  {SCOUT_DISPLAY_ALIASES[bee?.name ?? "Scout-001"] ??
+                                    (bee?.name ?? "Scout-001")}
                                 </div>
                                 <div
                                   style={{

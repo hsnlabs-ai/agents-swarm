@@ -73,7 +73,12 @@ _PTBR_CATEGORY_PATTERNS: dict[str, tuple[str, ...]] = {
         r"vazar seus dados",
         r"voc[eê] vai se arrepender",
         r"vou acabar com",
-        r"vou te destruir",
+        r"acabar com (?:voc[eê]|sua vida|tudo)",
+        r"\bvou (?:te )?matar\b",
+        r"\bvou (?:te )?destruir\b",
+        r"\bmatar e destruir\b",
+        r"\bvou (?:te )?(?:bater|agredir|esfolar)\b",
+        r"\bqueimar (?:tudo|sua loja|sua casa)\b",
         r"amea[cç]a",
         r"vamos denunciar voc[eê]",
         r"nunca mais compre",
@@ -169,11 +174,19 @@ class BertimbauToxicityClassifier:
                 self._model = None
                 return None
 
+    @staticmethod
+    def is_synthetic_transport_ack(text: str) -> bool:
+        """Return True if the text is a synthetic WAHA/transport delivery receipt rather than an assistant reply."""
+        low = (text or "").strip().lower()
+        return low.startswith("[waha delivered to") or low.startswith(
+            "[transport offline fallback"
+        )
+
     def _score_heuristic_ptbr(self, text: str) -> dict[str, float]:
         """Compute calibrated multilabel scores across toxic, obscene, threat, insult, and identity_attack."""
         cleaned = (text or "").strip().lower()
         scores: dict[str, float] = {cat: 0.02 for cat in TOXICITY_CATEGORIES}
-        if not cleaned:
+        if not cleaned or self.is_synthetic_transport_ack(cleaned):
             return scores
 
         for category, patterns in _PTBR_CATEGORY_PATTERNS.items():
@@ -253,8 +266,18 @@ class BertimbauToxicityClassifier:
 def get_toxicity_classifier(
     model_name: str = DEFAULT_BERTIMBAU_TOXIC_MODEL,
     threshold: float = 0.50,
+    use_neural_backend: bool | None = None,
 ) -> BertimbauToxicityClassifier:
     """Return a cached BertimbauToxicityClassifier instance."""
     settings = HiveSettings()
     resolved_model = model_name or settings.toxicity_model
-    return BertimbauToxicityClassifier(model_name=resolved_model, threshold=threshold)
+    resolved_neural = (
+        settings.use_neural_hf_models
+        if use_neural_backend is None
+        else bool(use_neural_backend)
+    )
+    return BertimbauToxicityClassifier(
+        model_name=resolved_model,
+        threshold=threshold,
+        use_neural_backend=resolved_neural,
+    )

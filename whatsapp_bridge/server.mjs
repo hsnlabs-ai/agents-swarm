@@ -54,8 +54,7 @@ const DEFAULT_SCOUTS = [
  *   lastPingMs: number,
  *   sock: any,
  *   lastTargetJid: string | null,
- *   chatHistory: Array<{ id: string, timestamp: number, fromMe: boolean, body: string, text: string, remoteJid: string, remoteDigits: string }>,
- *   waiters: Array<any>
+ *   chatHistory: Array<{ id: string, timestamp: number, fromMe: boolean, body: string, text: string, remoteJid: string, remoteDigits: string }>
  * }
  */
 const sessions = new Map();
@@ -278,7 +277,6 @@ function getOrCreateSessionEntry(scoutId) {
       lastTargetDigits: null,
       lidToDigits: new Map(),
       chatHistory: [],
-      waiters: [],
       reconnectAttempts: 0,
       lastOutboundAt: 0,
       outboundTimestamps: [],
@@ -527,34 +525,6 @@ async function startScoutSession(scoutId) {
       }
       if (entry.chatHistory.length > 200) {
         entry.chatHistory.splice(0, entry.chatHistory.length - 200);
-      }
-
-      if (fromMe || entry.waiters.length === 0) continue;
-
-      for (const waiter of entry.waiters) {
-        const matchesTarget =
-          remoteJid === waiter.targetJid ||
-          (matchedTargetDigits &&
-            waiter.targetDigits &&
-            (matchedTargetDigits.endsWith(waiter.targetDigits.slice(-8)) ||
-              waiter.targetDigits.endsWith(matchedTargetDigits.slice(-8)))) ||
-          (remoteDigits &&
-            waiter.targetDigits &&
-            (remoteDigits.endsWith(waiter.targetDigits.slice(-8)) ||
-              waiter.targetDigits.endsWith(remoteDigits.slice(-8))));
-
-        if (matchesTarget) {
-          if (!waiter.firstReplyAt) {
-            waiter.firstReplyAt = Date.now();
-          }
-          waiter.chunks.push(text);
-          if (waiter.debounceTimer) {
-            clearTimeout(waiter.debounceTimer);
-          }
-          waiter.debounceTimer = setTimeout(() => {
-            waiter.finish();
-          }, 2200);
-        }
       }
     }
   });
@@ -1276,3 +1246,27 @@ altServer.listen(ALT_PORT, "127.0.0.1", () => {
     `[Agents Swarm WhatsApp QR Bridge] Mirror listening on http://localhost:${ALT_PORT}`
   );
 });
+
+function gracefulShutdown(signal) {
+  console.log(`[Agents Swarm WhatsApp QR Bridge] Received ${signal}, shutting down gracefully...`);
+  for (const entry of sessions.values()) {
+    if (entry.idlePresenceTimer) {
+      clearTimeout(entry.idlePresenceTimer);
+      entry.idlePresenceTimer = null;
+    }
+    try {
+      entry.sock?.end?.();
+    } catch {
+      // ignore socket teardown error
+    }
+  }
+  server.close(() => {
+    altServer.close(() => {
+      process.exit(0);
+    });
+  });
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));

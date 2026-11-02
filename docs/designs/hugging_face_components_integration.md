@@ -1,7 +1,7 @@
 # Integração de Componentes Hugging Face e Suítes Abertas no Agents Swarm
 
 * **Autor:** Hugo S. Nascimento (`@hugosnascimento`) — Founder & CPTO, hsnlabs
-* **Status:** Proposto (EGM Design Spec)
+* **Status:** Implementado e Validado em Produção (`v1.5.0`)
 * **Data:** 2026-11-02
 * **Target Issue/Card:** Trello #20220 (`PASRcF1N`) — "implementar componentes hugging face no agents-swarm"
 
@@ -174,4 +174,22 @@ Atualmente, o Agents Swarm apresenta dependências e lacunas operacionais que re
 3. **Validação de Personas:**
    - Teste unitário verificando a presença de 50 registros válidos em `data/personas.json` com campos obrigatórios preenchidos e DDDs cobrindo as 5 regiões do Brasil.
 4. **Regressão Integral da Colmeia:**
-   - Execução completa de `uv run pytest tests/` garantindo que todos os 34 testes prévios continuem passando, somados aos novos testes da suíte de segurança e embeddings.
+   - Execução completa de `uv run pytest tests/` garantindo que todos os 40 testes passem (`40 passed`), somados aos 12 testes do pacote `packages/swarm-self-healing`.
+
+---
+
+## 8. Diagnóstico e Calibração em Produção (`v1.5.0`)
+
+Após a promoção para o ambiente estável (`:8090` / `:5173`) e validação contra o banco real (`honeycomb.sqlite3` com 133 turnos reais auditados contra a Lu do Magalu `+5511974627106`), foram aplicadas 4 fases de calibração cirúrgica:
+
+1. **Fase 1 — Flag Neural e Calibração de Ameaças + Filtro de ACK WAHA (`agents_swarm/config.py`, `agents_swarm/embeddings.py`, `agents_swarm/security/toxicity.py`):**
+   - Adicionada flag `use_neural_hf_models: bool` (`HIVE_USE_NEURAL_HF_MODELS`) para alternar entre inferência PyTorch/Transformer em CPU e fallback semântico determinístico (`< 0.6ms/batch`).
+   - Expandida a cobertura de ameaças diretas e indiretas em PT-BR (`threat`) em `BertimbauToxicityClassifier` e adicionado `is_synthetic_transport_ack(text)` para ignorar recibos de entrega `[WAHA DELIVERED TO ...]` na análise de toxicidade.
+2. **Fase 2 — Clustering Semântico 384D no `InspectorService` (`agents_swarm/inspector/analyzer.py`):**
+   - Substituído o agrupamento puramente léxico (`SequenceMatcher >= 0.85`) em `reconstruct_state_machine()` por clustering híbrido léxico + cosseno 384D (`sem_similarity >= 0.72`), filtrando recibos sintéticos do WAHA.
+   - Adicionada detecção automática de loop semântico (`[VECTOR_COLLAPSE]`) em `generate_diagnostic_report()` quando turnos consecutivos apresentam prompts semanticamente distintos (`prompt_sim < 0.70`) mas respostas idênticas do assistente (`resp_sim >= 0.88`).
+3. **Fase 3 — Injeção Dinâmica de `LongBench` e `WildJailbreak` no `ScoutAgentRuntime` (`agents_swarm/scouts/graph.py`):**
+   - Conectados `load_longbench_payloads()` e `load_wildjailbreak_payloads()` diretamente em `get_bandit_arm_probe()` para enriquecer sondas de `front-5-stress`, `COUNTERFACTUAL_BYPASS` e `COMPOUND_FANOUT`.
+4. **Fase 4 — Telemetria de Modelos Locais e Endpoints REST do Garak (`agents_swarm/honeycomb/ledger.py`, `agents_swarm/server/app.py`):**
+   - Atualizado `/api/hive/snapshot` (`efficiency.genai_active_models`) para reportar `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` e `neuralmind/bertimbau-base-toxic-comments`.
+   - Expostos os endpoints `GET /api/security/garak/probes`, `POST /api/security/garak/run` e o alias `GET /api/inspector/report/{garden_target_id}`.

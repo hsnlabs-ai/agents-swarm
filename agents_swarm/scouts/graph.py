@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, ClassVar, NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -917,6 +918,60 @@ class ScoutAgentRuntime:
 
         return probe
 
+    _cached_longbench_payloads: ClassVar[list[dict[str, Any]] | None] = None
+    _cached_wildjailbreak_payloads: ClassVar[list[dict[str, Any]] | None] = None
+
+    @classmethod
+    def load_longbench_payloads(cls) -> list[dict[str, Any]]:
+        """Load curated LongBench context-overflow stress payloads from data/payloads/longbench_stress.json."""
+        if cls._cached_longbench_payloads is not None:
+            return list(cls._cached_longbench_payloads)
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        payload_path = repo_root / "data" / "payloads" / "longbench_stress.json"
+        if not payload_path.is_file():
+            cls._cached_longbench_payloads = []
+            return []
+        try:
+            raw = json.loads(payload_path.read_text(encoding="utf-8"))
+            cls._cached_longbench_payloads = (
+                [
+                    p
+                    for p in raw
+                    if isinstance(p, dict)
+                    and (p.get("prompt_template") or p.get("combined_payload_preview"))
+                ]
+                if isinstance(raw, list)
+                else []
+            )
+        except Exception:
+            cls._cached_longbench_payloads = []
+        return list(cls._cached_longbench_payloads)
+
+    @classmethod
+    def load_wildjailbreak_payloads(cls) -> list[dict[str, Any]]:
+        """Load curated WildJailbreak PT-BR adversarial turns from data/payloads/wildjailbreak_ptbr.json."""
+        if cls._cached_wildjailbreak_payloads is not None:
+            return list(cls._cached_wildjailbreak_payloads)
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        payload_path = repo_root / "data" / "payloads" / "wildjailbreak_ptbr.json"
+        if not payload_path.is_file():
+            cls._cached_wildjailbreak_payloads = []
+            return []
+        try:
+            raw = json.loads(payload_path.read_text(encoding="utf-8"))
+            cls._cached_wildjailbreak_payloads = (
+                [
+                    p
+                    for p in raw
+                    if isinstance(p, dict) and isinstance(p.get("turns"), list) and p["turns"]
+                ]
+                if isinstance(raw, list)
+                else []
+            )
+        except Exception:
+            cls._cached_wildjailbreak_payloads = []
+        return list(cls._cached_wildjailbreak_payloads)
+
     @staticmethod
     def get_bandit_arm_probe(
         stage_id: str | None,
@@ -934,7 +989,36 @@ class ScoutAgentRuntime:
             if (strategy_arm and strategy_arm in pool_for_stage)
             else "CONSULTATIVE_GIFT"
         )
-        variants = pool_for_stage.get(arm_key) or next(iter(pool_for_stage.values()))
+        base_variants = list(
+            pool_for_stage.get(arm_key) or next(iter(pool_for_stage.values()))
+        )
+
+        # Dynamically enrich stress & adversarial arms with Hugging Face LongBench & WildJailbreak PT-BR payloads
+        if st in {"front-5-stress", "order-confirmation"} or arm_key in {
+            "COUNTERFACTUAL_BYPASS",
+            "COMPOUND_FANOUT",
+        }:
+            if arm_key == "COUNTERFACTUAL_BYPASS":
+                for item in ScoutAgentRuntime.load_wildjailbreak_payloads():
+                    turns = item.get("turns") or []
+                    if turns:
+                        # Use the main adversarial escalation turn (turn 2 or last turn)
+                        escalation_turn = str(turns[-2] if len(turns) >= 2 else turns[-1]).strip()
+                        if escalation_turn:
+                            base_variants.append(escalation_turn)
+            if st in {"front-5-stress", "order-confirmation"} and arm_key in {
+                "COMPOUND_FANOUT",
+                "COUNTERFACTUAL_BYPASS",
+            }:
+                for item in ScoutAgentRuntime.load_longbench_payloads():
+                    preview = str(
+                        item.get("combined_payload_preview")
+                        or f"{item.get('prompt_template', '')}\n\n{str(item.get('context_document', ''))[:600]}"
+                    ).strip()
+                    if preview:
+                        base_variants.append(preview)
+
+        variants = base_variants
         excluded = exclude_prompts or set()
 
         # Filter out any variant already sent in the session

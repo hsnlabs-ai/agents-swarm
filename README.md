@@ -45,6 +45,18 @@ Agents Swarm is powered by the open **Honeycomb Protocol (`HACP v1.0.0`)**—a s
 
 ---
 
+## 🛡️ Local Hugging Face Embeddings, Adversarial Red-Teaming & Self-Healing
+
+Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** alongside its standalone **Swarm Self-Healing** library so enterprise audits run with zero external embedding API latency or cost:
+
+- **Local 384D Embeddings (`< 10ms` CPU Batch):** [`agents_swarm/embeddings.py`](agents_swarm/embeddings.py) runs `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` with an in-memory LRU cache (`HIVE_USE_NEURAL_HF_MODELS=true` for neural PyTorch weights or instant deterministic 384D vectors offline), powering semantic state-machine clustering and `[VECTOR_COLLAPSE]` loop detection in [`InspectorService`](agents_swarm/inspector/analyzer.py).
+- **Garak WhatsApp Red-Teaming Bridge:** [`agents_swarm/security/garak_bridge.py`](agents_swarm/security/garak_bridge.py) wraps `garak.probes.jailbreak`, `garak.probes.promptinject`, and `garak.probes.leakage` over WhatsApp (`GarakWhatsAppGenerator`) and exposes live REST endpoints (`GET /api/security/garak/probes` and `POST /api/security/garak/run`).
+- **Bertimbau PT-BR Toxicity & Stability Classifier:** [`agents_swarm/security/toxicity.py`](agents_swarm/security/toxicity.py) (`neuralmind/bertimbau-base-toxic-comments`) automatically scores every turn stored in `HoneycombLedger` (`toxic_score`, `toxic_labels`, and `emotional_stability_index`) while filtering out synthetic WAHA delivery receipts (`[WAHA DELIVERED...]`).
+- **LongBench, WildJailbreak & 50 Brazilian FinePersonas:** [`scripts/load_payloads.py`](scripts/load_payloads.py) provisions 25 LongBench Denial-of-Wallet context stress payloads (`4k–32k` tokens in [`data/payloads/longbench_stress.json`](data/payloads/longbench_stress.json)) and 25 multi-turn PT-BR adversarial dialogues ([`data/payloads/wildjailbreak_ptbr.json`](data/payloads/wildjailbreak_ptbr.json)), while [`data/personas.json`](data/personas.json) supplies 50 curated Brazilian demographic profiles across all 5 macro-regions for `IncubatorService`.
+- **Standalone Swarm Self-Healing Package (`MIT`):** [`packages/swarm-self-healing/`](packages/swarm-self-healing/README.md) decouples `HomeostasisController` (`< 5s` failover), `HeatEngine` (`0.70` preemptive thermal rotation), `RecoveryChamber`, `NetworkAffinityGuard` (`/24` subnet + ASN verification), and `ResourceCircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN`). Full specs in [`docs/designs/hugging_face_components_integration.md`](docs/designs/hugging_face_components_integration.md) and [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md).
+
+---
+
 ## Spatial Interface & Live Product Screens
 
 <table width="100%">
@@ -101,9 +113,9 @@ flowchart LR
 
     subgraph Backend["Backend · FastAPI + Python 3.11"]
         API["FastAPI + Uvicorn<br/>REST & WebSocket (/ws/hive)"]
-        Queen["Queen & Incubator<br/>Asyncio homeostasis loop"]
-        Scouts["Scout workers<br/>LangGraph ScoutSessionState + Human Jitter"]
-        Inspector["Inspector<br/>NetworkX state graph + DoW calc"]
+        Queen["Queen & Incubator<br/>Swarm Self-Healing + 50 FinePersonas"]
+        Scouts["Scout workers<br/>LangGraph + LongBench / WildJailbreak"]
+        Inspector["Inspector + Local HF<br/>MiniLM-L12-v2 384D + Garak & Bertimbau"]
     end
 
     subgraph Storage["State & Security"]
@@ -142,8 +154,9 @@ flowchart LR
 ## Quickstart & Verification
 
 ```bash
-# 1. Install backend dependencies and run the 29-test pytest suite
+# 1. Install backend dependencies, generate LongBench/WildJailbreak payloads, and run the 40-test pytest suite
 uv sync --all-extras
+uv run python scripts/load_payloads.py --source all
 uv run pytest -v
 
 # 2. Typecheck and build the React + TypeScript frontend
@@ -161,4 +174,4 @@ npm --prefix frontend run build
 ./scripts/hive_ctl.sh install-app
 ```
 
-Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`DESIGN.md`](DESIGN.md), [`CONTEXT.md`](CONTEXT.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for the step-by-step Settings Onboarding & WhatsApp QR setup guide, 24/7 macOS operations & native Dock app guide, visual design system, empirical case study, and architectural specification.
+Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`DESIGN.md`](DESIGN.md), [`CONTEXT.md`](CONTEXT.md), [`docs/designs/hugging_face_components_integration.md`](docs/designs/hugging_face_components_integration.md), [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for the step-by-step Settings Onboarding & WhatsApp QR setup guide, 24/7 macOS operations & native Dock app guide, visual design system, empirical case study, and architectural specifications.

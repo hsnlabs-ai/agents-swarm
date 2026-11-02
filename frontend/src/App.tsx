@@ -1,8 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { HiveWorkspace } from "./components/HiveWorkspace";
-import { SpatialCanvasPreview } from "./components/preview/SpatialCanvasPreview";
 import { getPreservedSearch, isSpatialPreviewLocation } from "./utils/routing";
 import "./styles/hive.css";
+
+const SpatialCanvasPreview = React.lazy(() =>
+  import("./components/preview/SpatialCanvasPreview").then((mod) => ({
+    default: mod.SpatialCanvasPreview,
+  }))
+);
 
 export const App: React.FC = () => {
   const [showPreview, setShowPreview] = useState<boolean>(() =>
@@ -30,12 +35,14 @@ export const App: React.FC = () => {
 
   if (showPreview) {
     return (
-      <SpatialCanvasPreview
-        onBackToProduction={() => {
-          window.history.pushState(null, "", "/hive/queen");
-          setShowPreview(false);
-        }}
-      />
+      <React.Suspense fallback={null}>
+        <SpatialCanvasPreview
+          onBackToProduction={() => {
+            window.history.pushState(null, "", "/hive/queen");
+            setShowPreview(false);
+          }}
+        />
+      </React.Suspense>
     );
   }
 

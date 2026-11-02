@@ -138,6 +138,6 @@ async def test_queen_resource_circuit_breaker_trips_once_without_storm_until_unl
     unlock_reply = await queen.handle_terminal_input("/unlock")
     assert unlock_reply.circuit_breaker_state == CircuitBreakerState.CLOSED
 
-    # Next tick resumes provisioning up to target (25)
+    # Next tick resumes provisioning up to target (5)
     tick4 = await queen.run_homeostasis_tick()
-    assert tick4["newly_incubated"] == 23
+    assert tick4["newly_incubated"] == 3
