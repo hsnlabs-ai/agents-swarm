@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stigmergy-mesh"
+version = "0.1.0"
+description = "Biomimetic Indirect Coordination & Collective Immune Memory for Multi-Agent Systems (by hsnlabs)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "hsnlabs Distributed Systems & Protocol Engineering", email = "engineering@hsnlabs.ai" }
+]
+keywords = [
+    "multi-agent-systems",
+    "stigmergy",
+    "ant-colony-optimization",
+    "immune-memory",
+    "circuit-breaker",
+    "sybil-resistance",
+    "ai-agents",
+    "sqlite-wal",
+    "redis-lua",
+    "hsnlabs"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Distributed Computing",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://hsnlabs.ai/en/products/stigmergy-mesh/"
+Organization = "https://hsnlabs.ai"
+Repository = "https://github.com/hsnlabs-ai/stigmergy-mesh"
+Specification = "https://github.com/hsnlabs-ai/stigmergy-mesh/blob/main/docs/SPECIFICATION.md"
+Issues = "https://github.com/hsnlabs-ai/stigmergy-mesh/issues"
+
+[project.optional-dependencies]
+redis = ["redis>=5.0.0"]
+otel = ["opentelemetry-api>=1.20.0"]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=5.0.0",
+    "ruff>=0.4.0",
+    "fakeredis[lua]>=2.23.0",
+]
+
+[project.scripts]
+stigmergy-mesh = "stigmergy_mesh.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
