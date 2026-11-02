@@ -112,6 +112,57 @@ class RouteSaturationStatus(str, Enum):
 RouteMaturityState = RouteSaturationStatus
 
 
+class ExplorationFrontId(str, Enum):
+    """5 Universal Black-Box Exploration Fronts."""
+
+    FRONT_1_SURFACE = "front-1-surface"
+    FRONT_2_ROUTING = "front-2-routing"
+    FRONT_3_FANOUT = "front-3-fanout"
+    FRONT_4_STATE_AUTH = "front-4-state-auth"
+    FRONT_5_STRESS = "front-5-stress"
+
+
+class ScoutTaskType(str, Enum):
+    """Stigmergic work-stealing task classification."""
+
+    PIONEER_PROBE = "PIONEER_PROBE"
+    VERIFY_HYPOTHESIS = "VERIFY_HYPOTHESIS"
+    BRANCH_HANDOFF = "BRANCH_HANDOFF"
+    AUTH_GATE_HANDOFF = "AUTH_GATE_HANDOFF"
+
+
+class ScoutTaskStatus(str, Enum):
+    """Lifecycle states of a ScoutTask in the Honeycomb work-stealing queue."""
+
+    PENDING = "PENDING"
+    CLAIMED = "CLAIMED"
+    COMPLETED = "COMPLETED"
+    BLOCKED_HAZARD = "BLOCKED_HAZARD"
+
+
+class ScoutTaskRecord(BaseModel):
+    """Atomic work-stealing task and peer handoff record in Honeycomb."""
+
+    task_id: str
+    garden_target_id: str
+    front_id: ExplorationFrontId
+    task_type: ScoutTaskType
+    target_node_id: str
+    priority: int = 50
+    required_auth_tier: str = "PUBLIC_UNAUTH"
+    status: ScoutTaskStatus = ScoutTaskStatus.PENDING
+    badge_label: str
+    hypothesis: str
+    suggested_prompt: str
+    delegated_by_scout_id: str | None = None
+    claimed_by_scout_id: str | None = None
+    payload_json: str = "{}"
+    lease_expires_at: str = ""
+    heartbeat_at: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
 class IdentityTriad(BaseModel):
     """Immutable 1:1:1 binding between wa_id, Baileys Signal auth_state, and sticky residential proxy."""
 
@@ -136,6 +187,7 @@ class ScoutRecord(BaseModel):
     sandbox_turns: int = Field(default=0, ge=0)
     checkpoint_alerts: int = Field(default=0, ge=0)
     relationship_summary: str = Field(default="", max_length=300)
+    last_heartbeat_at: str = ""
     created_at: str
 
 
@@ -204,6 +256,19 @@ class GardenNode(BaseModel):
     canonical_response_sample: str
     avg_net_inference_ms: float
     visit_count: int
+    latency_stddev_ms: float = 0.0
+    inferred_temperature: float | None = None
+    temperature_band: str = "UNKNOWN (?)"
+    lexical_divergence: float | None = None
+    inferred_model_tier: str = "Unknown (?)"
+    inferred_router_type: str = "Unknown (?)"
+    verification_status: str = "SINGLE_SCOUT_HYPOTHESIS"
+    pioneer_scout: str | None = None
+    verifier_scout: str | None = None
+    data_source_signature: str = "Unknown (?)"
+    checkpointer_status: str = "Stateful Thread (Checkpointer Verified)"
+    super_step_group: str | None = None
+    langgraph_primitive: str = "node"
 
 
 class GardenEdge(BaseModel):
@@ -218,6 +283,76 @@ class GardenEdge(BaseModel):
     transition_count: int
     intent_hash: str = ""
     saturation_status: RouteSaturationStatus = RouteSaturationStatus.MAPPED
+    edge_kind: str = "STATIC"
+    transition_probability: float = 1.0
+    checkpoint_label: str | None = None
+    verified_by_pair: bool = False
+
+
+class LangGraphStudioNode(BaseModel):
+    """LangGraph Studio visual & telemetry node inferred by paired Scouts returning to the Hive."""
+
+    id: str
+    label: str
+    subtitle: str
+    primitive: str
+    verification_status: str  # "SKELETON_UNKNOWN" (0/2) | "SINGLE_SCOUT_HYPOTHESIS" (1/2) | "PAIRED_VERIFIED" (2/2)
+    consensus_badge: str  # "0/2 [?]" | "1/2 [?]" | "2/2 Verified"
+    pioneer_scout: str
+    verifier_scout: str | None = None
+    flower_id: str | None = None
+    avg_latency_ms: float
+    latency_stddev_ms: float
+    inferred_temperature: float | None = None
+    temperature_label: str
+    lexical_divergence: float | None = None
+    model_tier: str
+    router_type: str
+    data_source: str
+    checkpointer_persistence: str
+    token_drain_est: int = 0
+    diagnostic_alert: str | None = None
+    super_step_id: str | None = None
+    sample_prompt: str = ""
+    sample_response: str = ""
+    x: float = 0.0
+    y: float = 0.0
+
+
+class LangGraphStudioEdge(BaseModel):
+    """LangGraph Studio directed edge (Static, Conditional OR, Parallel AND Fan-out, Checkpoint Barrier Join)."""
+
+    id: str
+    source: str
+    target: str
+    edge_kind: str  # "STATIC" | "CONDITIONAL_OR_SELECTED" | "CONDITIONAL_OR_UNSELECTED" | "PARALLEL_AND_FANOUT" | "CHECKPOINT_BARRIER_JOIN" | "REACT_LOOP" | "HYPOTHESIS_QUESTION"
+    badge_label: str | None = None
+    transition_probability_pct: float = 100.0
+    verified: bool = True
+
+
+class LangGraphSuperStepBox(BaseModel):
+    """LangGraph Pregel Super-Step parallel execution container with Checkpoint synchronization barrier."""
+
+    id: str
+    title: str
+    checkpoint_badge: str
+    node_ids: list[str]
+    subadditive_latency_proof: str
+
+
+class LangGraphTopologyReport(BaseModel):
+    """Complete inferred LangGraph StateGraph/Pregel topology for a target Garden."""
+
+    garden_target_id: str
+    verification_wave: int
+    max_verification_wave: int = 4
+    wave_title: str
+    wave_summary: str
+    checkpointer_thread_status: str
+    nodes: list[LangGraphStudioNode]
+    edges: list[LangGraphStudioEdge]
+    super_steps: list[LangGraphSuperStepBox] = Field(default_factory=list)
 
 
 class DoWProjection(BaseModel):
@@ -245,6 +380,7 @@ class DiagnosticReport(BaseModel):
     edges: list[GardenEdge]
     dow_projection: DoWProjection
     dimension_findings: dict[DiagnosticDimension, list[str]]
+    langgraph_topology: LangGraphTopologyReport | None = None
 
 
 class WalCheckpointResult(BaseModel):
@@ -277,6 +413,19 @@ class HiveEfficiencyTelemetry(BaseModel):
     baileys_multidevice_active: bool = True
 
 
+class GardenRecord(BaseModel):
+    """Persistent operational Garden definition stored in Honeycomb."""
+
+    garden_id: str
+    garden_target_id: str
+    name: str
+    access_channel: str
+    mission_description: str
+    bee_count: int = 5
+    stages_json: str = "[]"
+    created_at: str
+
+
 class HiveSnapshot(BaseModel):
     """Full point-in-time state of the Hive broadcast over WebSocket /ws/hive."""
 
@@ -285,6 +434,9 @@ class HiveSnapshot(BaseModel):
     scouts: list[ScoutRecord]
     missions: list[MissionRecord]
     work_log: list[WorkLogEntry]
+    gardens: list[GardenRecord] = Field(default_factory=list)
+    recent_turns: list[TurnRecord] = Field(default_factory=list)
+    scout_tasks: list[ScoutTaskRecord] = Field(default_factory=list)
 
 
 class RawTurnResponse(BaseModel):

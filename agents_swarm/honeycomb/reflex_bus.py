@@ -17,7 +17,7 @@ def _utc_now_iso() -> str:
 class SwarmReflexBus:
     """Zero-broker asyncio tactical reflex bus for sub-10ms hazard and saturation signals."""
 
-    SUPPORTED_TOPICS = frozenset(
+    HAZARD_TOPICS = frozenset(
         {
             "GUARDRAIL_HAZARD_DETECTED",
             "ROUTE_SATURATED",
@@ -25,10 +25,18 @@ class SwarmReflexBus:
             "TARGET_THROTTLE_SIGNAL",
         }
     )
+    TASK_TOPICS = frozenset(
+        {
+            "TASK_DELEGATED",
+            "TASK_CLAIMED",
+            "TASK_COMPLETED",
+        }
+    )
+    SUPPORTED_TOPICS = HAZARD_TOPICS | TASK_TOPICS
 
     def __init__(self, max_history: int = 200) -> None:
         self._callbacks: list[ReflexSubscriber] = []
-        self._queues: list[asyncio.Queue[dict[str, Any]]] = []
+        self._queues: list[tuple[asyncio.Queue[dict[str, Any]], bool]] = []
         self._max_history = max_history
         self.recent_events: list[dict[str, Any]] = []
 
@@ -42,10 +50,12 @@ class SwarmReflexBus:
         if callback in self._callbacks:
             self._callbacks.remove(callback)
 
-    def create_queue(self, maxsize: int = 128) -> asyncio.Queue[dict[str, Any]]:
+    def create_queue(
+        self, maxsize: int = 128, include_task_events: bool = False
+    ) -> asyncio.Queue[dict[str, Any]]:
         """Create and register an asyncio.Queue for pull-based tactical consumption."""
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
-        self._queues.append(q)
+        self._queues.append((q, include_task_events))
         return q
 
     async def publish(
@@ -63,7 +73,10 @@ class SwarmReflexBus:
         if len(self.recent_events) > self._max_history:
             self.recent_events = self.recent_events[-self._max_history :]
 
-        for q in list(self._queues):
+        is_task_topic = event_type in self.TASK_TOPICS
+        for q, include_tasks in list(self._queues):
+            if is_task_topic and not include_tasks:
+                continue
             if q.full():
                 with contextlib.suppress(asyncio.QueueEmpty):
                     q.get_nowait()

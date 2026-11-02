@@ -36,8 +36,8 @@ interface ChamberZone {
 
 const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
   {
-    id: "scout-maya",
-    name: "Maya",
+    id: "scout-001",
+    name: "Scout-001",
     role: "Exploradora de Catálogo",
     state: "ACTIVE_EXTERNAL",
     room: "EXTERNAL_GARDEN",
@@ -53,8 +53,8 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     phaseOffset: 0.2,
   },
   {
-    id: "scout-bia",
-    name: "Bia",
+    id: "scout-002",
+    name: "Scout-002",
     role: "Especialista em Sacola",
     state: "ACTIVE_EXTERNAL",
     room: "EXTERNAL_GARDEN",
@@ -64,14 +64,14 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     heat: 0.28,
     targetFlowerIdx: 1,
     carryingPollen: true,
-    statusLine: "2. Revisão da Sacola · Trazendo regra do CUPOMLU para a Rainha",
+    statusLine: "2. Revisão da Sacola · Trazendo regra promocional para a Rainha",
     quoteSample:
-      "“Quando você for finalizar a compra, eu confiro se o CUPOMLU (R$50 acima de R$150) está disponível!”",
+      "“Quando você for finalizar a compra, o canal confere se o cupom promocional está disponível!”",
     phaseOffset: 1.7,
   },
   {
-    id: "scout-luna",
-    name: "Luna",
+    id: "scout-003",
+    name: "Scout-003",
     role: "Verificadora de Conta",
     state: "ACTIVE_EXTERNAL",
     room: "EXTERNAL_GARDEN",
@@ -87,8 +87,8 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     phaseOffset: 3.1,
   },
   {
-    id: "scout-nina",
-    name: "Nina",
+    id: "scout-004",
+    name: "Scout-004",
     role: "Avaliadora de Entrega",
     state: "ACTIVE_EXTERNAL",
     room: "EXTERNAL_GARDEN",
@@ -104,8 +104,8 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     phaseOffset: 4.4,
   },
   {
-    id: "scout-iris",
-    name: "Íris",
+    id: "scout-006",
+    name: "Scout-006",
     role: "Abelha em Aquecimento P2P",
     state: "SANDBOX_MATURING",
     room: "SANDBOX_GARDEN",
@@ -115,14 +115,14 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     heat: 0.14,
     targetFlowerIdx: 0,
     carryingPollen: false,
-    statusLine: "Jardim da Sandbox · Trocando áudio e texto natural com a Abelha Mel",
+    statusLine: "Jardim da Sandbox · Trocando áudio e texto natural com a Scout-009",
     quoteSample:
       "Conversa orgânica entre abelhas para maturar ritmo humano antes de ir a campo.",
     phaseOffset: 2.3,
   },
   {
-    id: "scout-mel",
-    name: "Mel",
+    id: "scout-009",
+    name: "Scout-009",
     role: "Abelha em Aquecimento P2P",
     state: "SANDBOX_MATURING",
     room: "SANDBOX_GARDEN",
@@ -138,8 +138,8 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     phaseOffset: 5.0,
   },
   {
-    id: "scout-flora",
-    name: "Flora",
+    id: "scout-005",
+    name: "Scout-005",
     role: "Pronta para Decolar",
     state: "STANDBY_READY",
     room: "STANDBY_CHAMBER",
@@ -155,8 +155,8 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     phaseOffset: 0.9,
   },
   {
-    id: "scout-aurora",
-    name: "Aurora",
+    id: "scout-007",
+    name: "Scout-007",
     role: "Recém-Nascida no Casulo",
     state: "INCUBATING",
     room: "INCUBATOR_CHAMBER",
@@ -172,8 +172,8 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
     phaseOffset: 2.8,
   },
   {
-    id: "scout-clara",
-    name: "Clara",
+    id: "scout-008",
+    name: "Scout-008",
     role: "Pós-Venda e Pedidos",
     state: "QUARANTINED",
     room: "INCUBATOR_CHAMBER",
@@ -192,7 +192,7 @@ const INITIAL_PREVIEW_BEES: PreviewBeeAgent[] = [
 
 const EXTERNAL_FLOWERS = [
   { step: 1, label: "1. Escolha", sub: "Busca e sacola", status: "MAPPED" },
-  { step: 2, label: "2. Sacola", sub: "Regra CUPOMLU", status: "SATURATED" },
+  { step: 2, label: "2. Sacola", sub: "Regras de cupom", status: "SATURATED" },
   { step: 3, label: "3. Conta", sub: "Login seguro", status: "MAPPED" },
   { step: 4, label: "4. Entrega", sub: "Endereço ou loja", status: "MAPPED" },
   { step: 5, label: "5. Pedido", sub: "Rastreio e nota", status: "UNEXPLORED" },

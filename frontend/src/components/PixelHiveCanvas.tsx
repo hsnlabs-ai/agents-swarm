@@ -19,9 +19,22 @@ export interface PixelGardenFlower {
   variant: "search" | "bag" | "identity" | "delivery" | "support";
   x: number; // % 0-100
   y: number; // % 0-100
-  status: "descoberto" | "explorando";
+  status: "descoberto" | "sondando" | "explorando";
   summary: string;
-  magaluQuote: string;
+  agentQuote: string;
+  assignedScout?: string;
+  promptSent?: string;
+  rttMs?: number;
+  verifiedAt?: string;
+  validated?: boolean;
+  resolutionState?: string;
+  verifiedScouts?: string[];
+  evidenceCount?: number;
+  depthLevel?: number;
+  lastStrategyArm?: string;
+  lastBanditReward?: number;
+  gateState?: string;
+  triedArms?: string[];
   chatMessages?: FlowerChatTurn[];
 }
 
@@ -29,6 +42,10 @@ export interface PixelBeeActor {
   id: string;
   name: string;
   role: string;
+  activeTaskBadge?: string;
+  activeTaskDetail?: string;
+  activeFrontId?: string;
+  handoffFromScout?: string | null;
   state: ScoutState;
   jitter: HumanJitterPhase;
   activity: string;
@@ -617,6 +634,28 @@ export const GardenInteractivePixelCanvas: React.FC<{
         });
 
         // 4. Voo contínuo, calmo e orgânico de cada Abelha (sem reset!)
+        if (curBees.length === 0) {
+          ctx.save();
+          const msg = "HIVE AT ZERO STATE · 0 SCOUTS IN FIELD — Click a Stage [?] or Launch Squad below";
+          ctx.font = "700 11px 'TT Norms Pro', sans-serif";
+          const bw = Math.min(W - 48, Math.max(ctx.measureText(msg).width + 28, 360));
+          const bh = 26;
+          const bx = W / 2 - bw / 2;
+          const by = H - 56;
+          ctx.fillStyle = "rgba(255, 251, 235, 0.96)";
+          ctx.strokeStyle = "#78350f";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#b45309";
+          ctx.fillRect(bx + 10, by + 9, 8, 8);
+          ctx.fillStyle = "#1d1c1b";
+          ctx.textAlign = "left";
+          ctx.fillText(msg, bx + 24, by + 17);
+          ctx.restore();
+        }
         curBees.forEach((bee, idx) => {
           const fl =
             curFlowers.find((f) => f.id === bee.flowerId) ?? curFlowers[0];
@@ -628,9 +667,9 @@ export const GardenInteractivePixelCanvas: React.FC<{
           let facingLeft = false;
 
           if (bee.state === "QUARANTINED" || bee.state === "STANDBY_READY") {
-            // Pousada calma ao lado da Colmeia
-            bx = hiveX + 20 + Math.sin(tick * 0.9 + idx) * 5;
-            by = hiveY + 56 + Math.cos(tick * 1.1 + idx) * 3;
+            // Pousada calma abaixo da placa "Hive" sem sobrepor o rótulo
+            bx = hiveX + 14 + Math.sin(tick * 0.9 + idx) * 5;
+            by = hiveY + 86 + Math.cos(tick * 1.1 + idx) * 3;
           } else {
             // Ciclo contínuo de 20 segundos:
             // 0.00 -> 0.35: voa suavemente da Colmeia até a Flor
@@ -792,7 +831,8 @@ export const GardenInteractivePixelCanvas: React.FC<{
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    for (const hb of hitboxesRef.current) {
+    for (let i = hitboxesRef.current.length - 1; i >= 0; i--) {
+      const hb = hitboxesRef.current[i];
       if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) {
         if (hb.flowerId && onSelectFlower) {
           onSelectFlower(hb.flowerId);
@@ -907,9 +947,17 @@ export const BeeHabitatMiniCanvas: React.FC<{
         const flowerColors: Record<string, string> = {
           "product-discovery": "#f43f5e",
           "bag-review": "#f59e0b",
+          "identification": "#38bdf8",
           "identity-cpf": "#38bdf8",
+          "delivery-payment": "#a855f7",
           "delivery-pickup": "#a855f7",
+          "order-confirmation": "#fb7185",
           "order-tracking": "#fb7185",
+          "stage-1": "#f43f5e",
+          "stage-2": "#f59e0b",
+          "stage-3": "#38bdf8",
+          "stage-4": "#a855f7",
+          "stage-5": "#fb7185",
         };
         const petalColor = flowerColors[curBee.flowerId] ?? "#f59e0b";
 
@@ -1120,10 +1168,245 @@ export const FlowerStepMiniCanvas: React.FC<{
 };
 
 /* ============================================================================
-   4. PALCO LIMPO DA ABELHA RAINHA (Mission Control — Sem Rastro/Sobreposição)
+   4. PALCO DA COLÔNIA 2D (Version D1 — Sculpted Living Comb, Minimal Text)
    ============================================================================ */
-export const QueenBannerPixelCanvas: React.FC = () => {
+const DEFAULT_QUEEN_COLONY_BEES: PixelBeeActor[] = [
+  {
+    id: "bee-scout-007",
+    name: "Scout-007",
+    role: "Explorer",
+    state: "INCUBATING",
+    jitter: "idle",
+    activity: "Cocoon",
+    lastMessage: "",
+    daysAlive: 1,
+    healthLabel: "Cocoon",
+    flowerId: "stage-1",
+    carryingPollen: false,
+    phaseOffset: 0.4,
+  },
+  {
+    id: "bee-scout-006",
+    name: "Scout-006",
+    role: "Auditor",
+    state: "SANDBOX_MATURING",
+    jitter: "composing",
+    activity: "Warmup",
+    lastMessage: "",
+    daysAlive: 2,
+    healthLabel: "Warmup",
+    flowerId: "stage-2",
+    carryingPollen: false,
+    phaseOffset: 1.5,
+  },
+  {
+    id: "bee-scout-005",
+    name: "Scout-005",
+    role: "Direct",
+    state: "STANDBY_READY",
+    jitter: "idle",
+    activity: "Standby",
+    lastMessage: "",
+    daysAlive: 6,
+    healthLabel: "Standby",
+    flowerId: "stage-3",
+    carryingPollen: false,
+    phaseOffset: 2.3,
+  },
+  {
+    id: "bee-scout-004",
+    name: "Scout-004",
+    role: "Coupons",
+    state: "STANDBY_READY",
+    jitter: "idle",
+    activity: "Standby",
+    lastMessage: "",
+    daysAlive: 5,
+    healthLabel: "Standby",
+    flowerId: "stage-4",
+    carryingPollen: false,
+    phaseOffset: 3.1,
+  },
+  {
+    id: "bee-scout-001",
+    name: "Scout-001",
+    role: "Explorer",
+    state: "ACTIVE_EXTERNAL",
+    jitter: "reading",
+    activity: "Discovery",
+    lastMessage: "",
+    daysAlive: 12,
+    healthLabel: "In Field",
+    flowerId: "stage-1",
+    carryingPollen: true,
+    phaseOffset: 0.8,
+  },
+  {
+    id: "bee-scout-002",
+    name: "Scout-002",
+    role: "Coupons",
+    state: "STANDBY_READY",
+    jitter: "idle",
+    activity: "Standby Pool",
+    lastMessage: "",
+    daysAlive: 9,
+    healthLabel: "Standby",
+    flowerId: "stage-2",
+    carryingPollen: false,
+    phaseOffset: 2.0,
+  },
+  {
+    id: "bee-scout-003",
+    name: "Scout-003",
+    role: "Auditor",
+    state: "STANDBY_READY",
+    jitter: "idle",
+    activity: "Standby Pool",
+    lastMessage: "",
+    daysAlive: 11,
+    healthLabel: "Standby",
+    flowerId: "stage-3",
+    carryingPollen: false,
+    phaseOffset: 3.6,
+  },
+  {
+    id: "bee-scout-008",
+    name: "Scout-008",
+    role: "Direct",
+    state: "QUARANTINED",
+    jitter: "idle",
+    activity: "Recovery",
+    lastMessage: "",
+    daysAlive: 14,
+    healthLabel: "Recovery",
+    flowerId: "stage-5",
+    carryingPollen: false,
+    phaseOffset: 4.2,
+  },
+];
+
+function tracePointyHex(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number
+) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const ang = (Math.PI / 180) * (60 * i - 30);
+    const px = cx + r * Math.cos(ang);
+    const py = cy + r * Math.sin(ang);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawMinimalBeeNamePill(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  name: string,
+  dotColor: string,
+  opts?: {
+    isQueen?: boolean;
+    hovered?: boolean;
+    roleHint?: string;
+    compact?: boolean;
+  }
+) {
+  ctx.save();
+  const isCompactPill = Boolean(opts?.compact && !opts?.hovered && !opts?.isQueen);
+  const shortName = isCompactPill
+    ? name.replace(/^Scout-0?(\d+)$/i, "S-$1")
+    : name;
+  const label =
+    opts?.hovered && opts?.roleHint ? `${name} · ${opts.roleHint}` : shortName;
+  ctx.font = opts?.isQueen
+    ? "700 10.5px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif"
+    : isCompactPill
+      ? "600 9px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif"
+      : "600 10px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+  const textW = ctx.measureText(label).width;
+  const w = Math.max(
+    opts?.isQueen ? 62 : isCompactPill ? 36 : 52,
+    textW + (isCompactPill ? 14 : 22)
+  );
+  const h = opts?.isQueen ? 19 : isCompactPill ? 14 : 17;
+  const x = Math.round(cx - w / 2);
+  const y = Math.round(cy - h / 2);
+
+  ctx.fillStyle = opts?.hovered
+    ? "#FFFBEB"
+    : "rgba(255, 253, 248, 0.94)";
+  ctx.strokeStyle = opts?.isQueen
+    ? "#D97706"
+    : opts?.hovered
+      ? "#B45309"
+      : "rgba(180, 130, 50, 0.36)";
+  ctx.lineWidth = opts?.isQueen || opts?.hovered ? 1.3 : 1;
+
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, h / 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Status dot
+  ctx.fillStyle = dotColor;
+  ctx.beginPath();
+  ctx.arc(x + (isCompactPill ? 6.5 : 9), cy, isCompactPill ? 2.2 : 2.7, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Clean short name
+  ctx.fillStyle = "#1E1B18";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, x + (isCompactPill ? 11 : 15), cy + 0.5);
+  ctx.restore();
+  return { left: x, right: x + w, top: y, bottom: y + h };
+}
+
+export type ColonyChamberId =
+  | "incubator"
+  | "standby"
+  | "swarm"
+  | "recovery"
+  | "queen";
+
+export const QueenBannerPixelCanvas: React.FC<{
+  bees?: PixelBeeActor[];
+  onSelectBee?: (beeName: string) => void;
+  onSelectChamber?: (chamber: ColonyChamberId) => void;
+}> = ({ bees, onSelectBee, onSelectChamber }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hitBoxesRef = useRef<
+    Array<{
+      id: string;
+      name: string;
+      x: number;
+      y: number;
+      pillCx?: number;
+      pillCy?: number;
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+      isQueen?: boolean;
+    }>
+  >([]);
+  const chamberBoxesRef = useRef<
+    Array<{
+      chamber: ColonyChamberId;
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    }>
+  >([]);
+  const hoveredBeeRef = useRef<string | null>(null);
+  const hoveredChamberRef = useRef<ColonyChamberId | null>(null);
+  const propsRef = useRef({ bees });
+  propsRef.current = { bees };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1137,8 +1420,8 @@ export const QueenBannerPixelCanvas: React.FC = () => {
       const tick = now / 1000;
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
-      const W = Math.max(320, Math.floor(rect.width));
-      const H = Math.max(150, Math.floor(rect.height));
+      const W = Math.max(360, Math.floor(rect.width));
+      const H = Math.max(240, Math.floor(rect.height));
 
       if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
         canvas.width = W * dpr;
@@ -1147,91 +1430,752 @@ export const QueenBannerPixelCanvas: React.FC = () => {
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.imageSmoothingEnabled = false;
 
-      // 1. Limpar SEMPRE o frame inteiro com fundo âmbar suave da Colmeia Real
-      ctx.fillStyle = "#faf5e8";
+      // 1. Warm-Paper Stage Background
+      ctx.fillStyle = "#FAF4E6";
       ctx.fillRect(0, 0, W, H);
 
-      // 2. Favos dourados discretos ao fundo
-      ctx.strokeStyle = "rgba(217, 119, 6, 0.14)";
-      ctx.lineWidth = 1;
-      for (let gx = 16; gx < W - 16; gx += 28) {
-        for (let gy = 16; gy < H - 16; gy += 28) {
-          ctx.strokeRect(gx, gy, 20, 20);
+      // Faint background honeycomb pattern outside the capsule
+      const bgR = 16;
+      const bgDx = Math.sqrt(3) * bgR;
+      const bgDy = 1.5 * bgR;
+      ctx.strokeStyle = "rgba(217, 155, 56, 0.11)";
+      ctx.lineWidth = 0.8;
+      for (let row = 0; row < Math.ceil(H / bgDy) + 1; row++) {
+        const cy = row * bgDy;
+        for (let col = 0; col < Math.ceil(W / bgDx) + 1; col++) {
+          const cx = col * bgDx + (row % 2 === 1 ? bgDx / 2 : 0);
+          tracePointyHex(ctx, cx, cy, bgR - 0.5);
+          ctx.stroke();
         }
       }
 
-      // Posição da Rainha à esquerda e duas abelhas bem espaçadas à direita
-      const qx = W * 0.25;
-      const qy = H * 0.58 + Math.sin(tick * 1.4) * 4;
+      // 2. Outer Organic 2D Sculpted Beeswax Colony Capsule
+      const padX = Math.max(10, Math.round(W * 0.02));
+      const padY = 12;
+      const capX = padX;
+      const capY = padY;
+      const capW = W - padX * 2;
+      const capH = H - padY * 2;
+      const capR = Math.min(44, capH * 0.22);
 
-      const mayaX = W * 0.76 + Math.cos(tick * 1.2) * 6;
-      const mayaY = H * 0.34;
+      // Outer golden wax shell
+      const waxGrad = ctx.createLinearGradient(capX, capY, capX, capY + capH);
+      waxGrad.addColorStop(0, "#ECCB78");
+      waxGrad.addColorStop(0.5, "#E2B555");
+      waxGrad.addColorStop(1, "#D49B35");
 
-      const biaX = W * 0.76 + Math.sin(tick * 1.2) * 6;
-      const biaY = H * 0.78;
-
-      // Trilhas sutis ligando a Rainha às abelhas
-      ctx.save();
-      ctx.strokeStyle = "rgba(217, 119, 6, 0.35)";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 4]);
-      ctx.lineDashOffset = -tick * 12;
+      ctx.fillStyle = waxGrad;
+      ctx.strokeStyle = "#C48425";
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(qx + 18, qy - 4);
-      ctx.lineTo(mayaX - 18, mayaY);
-      ctx.moveTo(qx + 18, qy + 4);
-      ctx.lineTo(biaX - 18, biaY);
+      ctx.roundRect(capX, capY, capW, capH, capR);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner sculpted wax rim highlight
+      const inPad = 7;
+      const inX = capX + inPad;
+      const inY = capY + inPad;
+      const inW = capW - inPad * 2;
+      const inH = capH - inPad * 2;
+      const inR = Math.max(26, capR - 6);
+
+      ctx.fillStyle = "#F4DC9B";
+      ctx.strokeStyle = "#D69834";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(inX, inY, inW, inH, inR);
+      ctx.fill();
+      ctx.stroke();
+
+      // 3. Five Sculpted Chambers Geometry (Responsive proportions)
+      const isCompact = W < 900;
+      const chPad = 6;
+      const cLeft = inX + chPad;
+      const cRight = inX + inW - chPad;
+      const cTop = inY + chPad;
+      const cBot = inY + inH - chPad;
+      const cMidY = Math.round((cTop + cBot) / 2);
+      const wallGap = 7; // sculpted wax partition thickness
+      const cornerR = Math.max(20, inR - 6);
+
+      // Central Queen's Chamber vertices (hexagonal-sided royal atrium)
+      const qTopLeftX = Math.round(W * (isCompact ? 0.355 : 0.34));
+      const qTopRightX = Math.round(W * (isCompact ? 0.645 : 0.66));
+      const qMidLeftX = Math.round(W * (isCompact ? 0.315 : 0.285));
+      const qMidRightX = Math.round(W * (isCompact ? 0.685 : 0.715));
+      const qCx = Math.round(W * 0.5);
+      const qCy = cMidY;
+
+      const hoveredChamber = hoveredChamberRef.current;
+
+      // Helper to fill & stroke a chamber path and optionally clip honeycomb inside
+      const renderChamberSurface = (
+        buildPath: () => void,
+        fillStyle: string | CanvasGradient,
+        strokeColor: string,
+        combStroke: string,
+        isHoveredChamber: boolean
+      ) => {
+        ctx.save();
+        buildPath();
+        ctx.fillStyle = fillStyle;
+        ctx.fill();
+        ctx.clip();
+
+        // Subtle internal honeycomb lattice
+        const hr = 14;
+        const hdx = Math.sqrt(3) * hr;
+        const hdy = 1.5 * hr;
+        ctx.strokeStyle = combStroke;
+        ctx.lineWidth = 0.75;
+        for (let r = 0; r < Math.ceil(H / hdy) + 1; r++) {
+          const hy = r * hdy;
+          for (let c = 0; c < Math.ceil(W / hdx) + 1; c++) {
+            const hx = c * hdx + (r % 2 === 1 ? hdx / 2 : 0);
+            tracePointyHex(ctx, hx, hy, hr - 0.6);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        ctx.save();
+        buildPath();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = isHoveredChamber ? 2.2 : 1.5;
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      // 3A. TOP-LEFT: INCUBATOR CHAMBER
+      const tlBotY = cMidY - wallGap / 2;
+      const tlRightTopX = qTopLeftX - wallGap;
+      const tlRightBotX = qMidLeftX - wallGap;
+      renderChamberSurface(
+        () => {
+          ctx.beginPath();
+          ctx.moveTo(cLeft + cornerR, cTop);
+          ctx.lineTo(tlRightTopX - 10, cTop);
+          ctx.quadraticCurveTo(tlRightTopX, cTop, tlRightTopX - 3, cTop + 10);
+          ctx.lineTo(tlRightBotX + 3, tlBotY - 10);
+          ctx.quadraticCurveTo(tlRightBotX, tlBotY, tlRightBotX - 10, tlBotY);
+          ctx.lineTo(cLeft + 12, tlBotY);
+          ctx.quadraticCurveTo(cLeft, tlBotY, cLeft, tlBotY - 12);
+          ctx.lineTo(cLeft, cTop + cornerR);
+          ctx.quadraticCurveTo(cLeft, cTop, cLeft + cornerR, cTop);
+          ctx.closePath();
+        },
+        hoveredChamber === "incubator" ? "#FFF9EA" : "#FDF6E4",
+        hoveredChamber === "incubator" ? "#B45309" : "#C88A2E",
+        "rgba(217, 155, 56, 0.20)",
+        hoveredChamber === "incubator"
+      );
+
+      // 3B. BOTTOM-LEFT: STANDBY CHAMBER
+      const blTopY = cMidY + wallGap / 2;
+      renderChamberSurface(
+        () => {
+          ctx.beginPath();
+          ctx.moveTo(cLeft + 12, blTopY);
+          ctx.lineTo(tlRightBotX - 10, blTopY);
+          ctx.quadraticCurveTo(tlRightBotX, blTopY, tlRightBotX + 3, blTopY + 10);
+          ctx.lineTo(tlRightTopX - 3, cBot - 10);
+          ctx.quadraticCurveTo(tlRightTopX, cBot, tlRightTopX - 10, cBot);
+          ctx.lineTo(cLeft + cornerR, cBot);
+          ctx.quadraticCurveTo(cLeft, cBot, cLeft, cBot - cornerR);
+          ctx.lineTo(cLeft, blTopY + 12);
+          ctx.quadraticCurveTo(cLeft, blTopY, cLeft + 12, blTopY);
+          ctx.closePath();
+        },
+        hoveredChamber === "standby" ? "#F6FBF5" : "#F2F7F1",
+        hoveredChamber === "standby" ? "#0F766E" : "#6B9683",
+        "rgba(107, 150, 131, 0.18)",
+        hoveredChamber === "standby"
+      );
+
+      // 3C. TOP-RIGHT: ACTIVE SWARM CHAMBER
+      const trLeftTopX = qTopRightX + wallGap;
+      const trLeftBotX = qMidRightX + wallGap;
+      renderChamberSurface(
+        () => {
+          ctx.beginPath();
+          ctx.moveTo(trLeftTopX + 10, cTop);
+          ctx.lineTo(cRight - cornerR, cTop);
+          ctx.quadraticCurveTo(cRight, cTop, cRight, cTop + cornerR);
+          ctx.lineTo(cRight, tlBotY - 12);
+          ctx.quadraticCurveTo(cRight, tlBotY, cRight - 12, tlBotY);
+          ctx.lineTo(trLeftBotX + 10, tlBotY);
+          ctx.quadraticCurveTo(trLeftBotX, tlBotY, trLeftBotX - 3, tlBotY - 10);
+          ctx.lineTo(trLeftTopX + 3, cTop + 10);
+          ctx.quadraticCurveTo(trLeftTopX, cTop, trLeftTopX + 10, cTop);
+          ctx.closePath();
+        },
+        hoveredChamber === "swarm" ? "#FFF8DF" : "#FEF4D6",
+        hoveredChamber === "swarm" ? "#B45309" : "#C88A2E",
+        "rgba(217, 155, 56, 0.22)",
+        hoveredChamber === "swarm"
+      );
+
+      // 3D. BOTTOM-RIGHT: RECOVERY CHAMBER
+      renderChamberSurface(
+        () => {
+          ctx.beginPath();
+          ctx.moveTo(trLeftBotX + 10, blTopY);
+          ctx.lineTo(cRight - 12, blTopY);
+          ctx.quadraticCurveTo(cRight, blTopY, cRight, blTopY + 12);
+          ctx.lineTo(cRight, cBot - cornerR);
+          ctx.quadraticCurveTo(cRight, cBot, cRight - cornerR, cBot);
+          ctx.lineTo(trLeftTopX + 10, cBot);
+          ctx.quadraticCurveTo(trLeftTopX, cBot, trLeftTopX + 3, cBot - 10);
+          ctx.lineTo(trLeftBotX - 3, blTopY + 10);
+          ctx.quadraticCurveTo(trLeftBotX, blTopY, trLeftBotX + 10, blTopY);
+          ctx.closePath();
+        },
+        hoveredChamber === "recovery" ? "#FDF5F0" : "#FBF1EB",
+        hoveredChamber === "recovery" ? "#9A3412" : "#C47D62",
+        "rgba(196, 125, 98, 0.18)",
+        hoveredChamber === "recovery"
+      );
+
+      // 3E. CENTER: QUEEN'S ROYAL CHAMBER (Largest Central Sanctuary)
+      const qGrad = ctx.createRadialGradient(
+        qCx,
+        qCy,
+        12,
+        qCx,
+        qCy,
+        Math.max(120, (qMidRightX - qMidLeftX) * 0.52)
+      );
+      qGrad.addColorStop(0, "#FFF9DB");
+      qGrad.addColorStop(0.65, "#FDE69E");
+      qGrad.addColorStop(1, "#FBF1D4");
+
+      renderChamberSurface(
+        () => {
+          ctx.beginPath();
+          ctx.moveTo(qTopLeftX + 12, cTop);
+          ctx.lineTo(qTopRightX - 12, cTop);
+          ctx.quadraticCurveTo(qTopRightX, cTop, qTopRightX + 4, cTop + 10);
+          ctx.lineTo(qMidRightX - 3, qCy - 8);
+          ctx.quadraticCurveTo(qMidRightX, qCy, qMidRightX - 3, qCy + 8);
+          ctx.lineTo(qTopRightX + 4, cBot - 10);
+          ctx.quadraticCurveTo(qTopRightX, cBot, qTopRightX - 12, cBot);
+          ctx.lineTo(qTopLeftX + 12, cBot);
+          ctx.quadraticCurveTo(qTopLeftX, cBot, qTopLeftX - 4, cBot - 10);
+          ctx.lineTo(qMidLeftX + 3, qCy + 8);
+          ctx.quadraticCurveTo(qMidLeftX, qCy, qMidLeftX + 3, qCy - 8);
+          ctx.lineTo(qTopLeftX - 4, cTop + 10);
+          ctx.quadraticCurveTo(qTopLeftX, cTop, qTopLeftX + 12, cTop);
+          ctx.closePath();
+        },
+        qGrad,
+        "#B45309",
+        "rgba(217, 119, 6, 0.22)",
+        hoveredChamber === "queen"
+      );
+
+      // Record chamber hitboxes for click & hover routing
+      chamberBoxesRef.current = [
+        {
+          chamber: "incubator",
+          left: cLeft,
+          right: tlRightTopX,
+          top: cTop,
+          bottom: tlBotY,
+        },
+        {
+          chamber: "standby",
+          left: cLeft,
+          right: tlRightTopX,
+          top: blTopY,
+          bottom: cBot,
+        },
+        {
+          chamber: "swarm",
+          left: trLeftTopX,
+          right: cRight,
+          top: cTop,
+          bottom: tlBotY,
+        },
+        {
+          chamber: "recovery",
+          left: trLeftTopX,
+          right: cRight,
+          top: blTopY,
+          bottom: cBot,
+        },
+        {
+          chamber: "queen",
+          left: qMidLeftX,
+          right: qMidRightX,
+          top: cTop,
+          bottom: cBot,
+        },
+      ];
+
+      // 4. Four Sculpted Wax Passages (Thresholds) + Subtle Flowing Telemetry Particles
+      const passages = [
+        {
+          x: (qTopLeftX + qMidLeftX) / 2 - 2,
+          y: (cTop + qCy) / 2 + 4,
+          ang: -24,
+          col: "#F59E0B",
+        },
+        {
+          x: (qTopLeftX + qMidLeftX) / 2 - 2,
+          y: (cBot + qCy) / 2 - 4,
+          ang: 24,
+          col: "#0F766E",
+        },
+        {
+          x: (qTopRightX + qMidRightX) / 2 + 2,
+          y: (cTop + qCy) / 2 + 4,
+          ang: 24,
+          col: "#D97706",
+        },
+        {
+          x: (qTopRightX + qMidRightX) / 2 + 2,
+          y: (cBot + qCy) / 2 - 4,
+          ang: -24,
+          col: "#C85A32",
+        },
+      ];
+
+      passages.forEach((p, idx) => {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate((p.ang * Math.PI) / 180);
+        ctx.fillStyle = "#FFF9EA";
+        ctx.strokeStyle = "#C88A2E";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(-9, -5.5, 18, 11, 5.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Subtle organic telemetry mote drifting between passage and Queen's Royal Cell
+        const tFlow = (tick * 0.45 + idx * 0.27) % 1;
+        const mx = p.x + (qCx - p.x) * tFlow;
+        const my = p.y + (qCy - p.y) * tFlow;
+        ctx.save();
+        ctx.fillStyle = p.col;
+        ctx.globalAlpha = Math.sin(tFlow * Math.PI) * 0.55;
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // 5. Internal Functional Cell Clusters (Shown on wide viewports; hidden on compact widths to prevent overlaps)
+      if (!isCompact) {
+        const cellR = Math.max(10, Math.min(13.5, W * 0.013));
+
+        // 5A. Incubator Brood Cells (far left of Incubator Chamber)
+        const broodBaseX = cLeft + 34;
+        const broodBaseY = cTop + (tlBotY - cTop) * 0.56;
+        const broodOffsets = [
+          [0, -cellR * 1.5],
+          [cellR * 1.73, -cellR * 1.5],
+          [cellR * 0.86, 0],
+          [0, cellR * 1.5],
+        ];
+        broodOffsets.forEach(([dx, dy], i) => {
+          const hx = broodBaseX + dx;
+          const hy = broodBaseY + dy;
+          tracePointyHex(ctx, hx, hy, cellR);
+          ctx.fillStyle = i % 2 === 0 ? "#FEF3C7" : "#FFFBEB";
+          ctx.fill();
+          ctx.strokeStyle = "#D99B38";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+          // Tiny white larva C-shape
+          ctx.fillStyle = "#FFFFFF";
+          ctx.strokeStyle = "#D9B36C";
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.ellipse(hx, hy + 0.5, 3.8, 2.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+
+        // 5B. Standby Cells (far left of Standby Chamber)
+        const stBaseX = cLeft + 34;
+        const stBaseY = blTopY + (cBot - blTopY) * 0.58;
+        [
+          [0, -cellR * 0.8],
+          [cellR * 1.73, -cellR * 0.8],
+          [cellR * 0.86, cellR * 0.7],
+        ].forEach(([dx, dy]) => {
+          tracePointyHex(ctx, stBaseX + dx, stBaseY + dy, cellR);
+          ctx.fillStyle = "rgba(216, 234, 223, 0.7)";
+          ctx.fill();
+          ctx.strokeStyle = "#6B9683";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        });
+
+        // 5C. Active Swarm Findings Byproduct Cells (far right of Active Swarm Chamber)
+        const swBaseX = cRight - 46;
+        const swBaseY = cTop + (tlBotY - cTop) * 0.56;
+        const byproductOffsets = [
+          [-cellR * 0.86, -cellR * 1.5],
+          [cellR * 0.86, -cellR * 1.5],
+          [0, 0],
+          [cellR * 1.73, 0],
+          [-cellR * 0.86, cellR * 1.5],
+        ];
+        byproductOffsets.forEach(([dx, dy], i) => {
+          const hx = swBaseX + dx;
+          const hy = swBaseY + dy;
+          const pulse = 0.72 + Math.sin(tick * 2.2 + i) * 0.18;
+          tracePointyHex(ctx, hx, hy, cellR);
+          ctx.fillStyle = i % 2 === 0 ? "#FCD34D" : "#F59E0B";
+          ctx.globalAlpha = pulse;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = "#B45309";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        });
+
+        // 5D. Recovery Cells (far right of Recovery Chamber)
+        const rcBaseX = cRight - 46;
+        const rcBaseY = blTopY + (cBot - blTopY) * 0.58;
+        [
+          [-cellR * 0.86, -cellR * 0.8],
+          [cellR * 0.86, -cellR * 0.8],
+          [0, cellR * 0.7],
+        ].forEach(([dx, dy]) => {
+          tracePointyHex(ctx, rcBaseX + dx, rcBaseY + dy, cellR);
+          ctx.fillStyle = "rgba(246, 219, 208, 0.75)";
+          ctx.fill();
+          ctx.strokeStyle = "#C47D62";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        });
+      }
+
+      // 5E. Central Hexagonal Royal Cell Sanctuary for the Queen (Centered cleanly without floating hexagons)
+      const royalR = Math.min(48, (cBot - cTop) * 0.24);
+      const royalCy = qCy + 4;
+      tracePointyHex(ctx, qCx, royalCy, royalR);
+      ctx.fillStyle = "rgba(255, 253, 248, 0.94)";
+      ctx.fill();
+      ctx.strokeStyle = "#D97706";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      tracePointyHex(ctx, qCx, royalCy, royalR - 5);
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = "rgba(217, 119, 6, 0.45)";
+      ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
 
-      // Desenhar Rainha
-      drawPixelBee(ctx, qx, qy, {
-        scale: 3.0,
+      // 6. Ultra-Clean Single-Line Chamber Labels (Minimal Text)
+      ctx.save();
+      ctx.font =
+        "700 9.5px -apple-system, BlinkMacSystemFont, 'Inter', sans-serif";
+      ctx.textBaseline = "top";
+
+      // Top-Left: INCUBATOR
+      ctx.fillStyle =
+        hoveredChamber === "incubator"
+          ? "#78350F"
+          : "rgba(154, 91, 19, 0.78)";
+      ctx.textAlign = "left";
+      ctx.fillText("INCUBATOR", cLeft + 22, cTop + 12);
+
+      // Bottom-Left: STANDBY
+      ctx.fillStyle =
+        hoveredChamber === "standby"
+          ? "#064E3B"
+          : "rgba(31, 94, 75, 0.78)";
+      ctx.textAlign = "left";
+      ctx.fillText("STANDBY", cLeft + 22, blTopY + 12);
+
+      // Center: QUEEN'S CHAMBER
+      ctx.fillStyle = "rgba(120, 53, 15, 0.85)";
+      ctx.textAlign = "center";
+      ctx.fillText("QUEEN'S CHAMBER", qCx, cTop + 11);
+
+      // Top-Right: ACTIVE SWARM
+      ctx.fillStyle =
+        hoveredChamber === "swarm"
+          ? "#78350F"
+          : "rgba(146, 64, 14, 0.80)";
+      ctx.textAlign = "right";
+      ctx.fillText("ACTIVE SWARM", cRight - 22, cTop + 12);
+
+      // Bottom-Right: RECOVERY
+      ctx.fillStyle =
+        hoveredChamber === "recovery"
+          ? "#7C2D12"
+          : "rgba(154, 52, 18, 0.78)";
+      ctx.textAlign = "right";
+      ctx.fillText("RECOVERY", cRight - 22, blTopY + 12);
+      ctx.restore();
+
+      // 7. Render Queen + Live Colony Bees in Their Functional Chambers
+      const activeBees =
+        propsRef.current.bees !== undefined
+          ? propsRef.current.bees
+          : DEFAULT_QUEEN_COLONY_BEES;
+
+      const incubatorBees = activeBees.filter(
+        (b) => b.state === "INCUBATING" || b.state === "SANDBOX_MATURING"
+      );
+      const standbyBees = activeBees.filter(
+        (b) => b.state === "STANDBY_READY"
+      );
+      const swarmBees = activeBees.filter(
+        (b) => b.state === "ACTIVE_EXTERNAL"
+      );
+      const recoveryBees = activeBees.filter(
+        (b) => b.state === "QUARANTINED"
+      );
+
+      const newHitBoxes: Array<{
+        id: string;
+        name: string;
+        x: number;
+        y: number;
+        pillCx: number;
+        pillCy: number;
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+        isQueen?: boolean;
+      }> = [];
+
+      // 7A. Queen in Center Royal Cell
+      const qHoverY = royalCy + 8 + Math.sin(tick * 1.6) * 2.5;
+      const isQueenHovered = hoveredBeeRef.current === "queen";
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      drawPixelBee(ctx, qCx, qHoverY, {
+        scale: 2.6,
         isQueen: true,
         state: "QUEEN",
         jitter: "thinking",
         wingFrame: Math.floor(tick * 8),
+        selected: isQueenHovered,
       });
-      drawPixelJitterTag(ctx, qx, qy, "Queen", "thinking", "QUEEN", tick);
-
-      // Desenhar Maya (topo direito)
-      drawPixelBee(ctx, mayaX, mayaY, {
-        scale: 2.3,
-        state: "ACTIVE_EXTERNAL",
-        jitter: "reading",
-        wingFrame: Math.floor(tick * 10),
-        facingLeft: true,
-      });
-      drawPixelJitterTag(
+      ctx.restore();
+      const qPill = drawMinimalBeeNamePill(
         ctx,
-        mayaX,
-        mayaY - 1,
-        "Maya",
-        "reading",
-        "ACTIVE_EXTERNAL",
-        tick
+        qCx,
+        qHoverY - 26,
+        "Queen",
+        "#D97706",
+        { isQueen: true, hovered: isQueenHovered }
+      );
+      newHitBoxes.push({
+        id: "queen",
+        name: "Queen",
+        x: qCx,
+        y: qHoverY,
+        pillCx: qCx,
+        pillCy: qHoverY - 26,
+        left: Math.min(qPill.left - 4, qCx - 24),
+        right: Math.max(qPill.right + 4, qCx + 24),
+        top: Math.min(qPill.top - 3, qHoverY - 32),
+        bottom: Math.max(qPill.bottom + 3, qHoverY + 20),
+        isQueen: true,
+      });
+
+      // Helper to position & draw bees cleanly inside a chamber box (responsive anti-overlap)
+      const drawChamberBees = (
+        list: PixelBeeActor[],
+        boxLeft: number,
+        boxRight: number,
+        boxTop: number,
+        boxBot: number,
+        facingLeft: boolean,
+        emptyHintLabel?: string
+      ) => {
+        const visible = list.slice(0, 4);
+        const count = visible.length;
+        const actualSpanW = Math.max(24, boxRight - boxLeft);
+        const isNarrowChamber = actualSpanW < 150;
+        const centerY = (boxTop + boxBot) / 2 + 2;
+
+        if (count === 0) {
+          if (emptyHintLabel && !isNarrowChamber) {
+            const cx = (boxLeft + boxRight) / 2;
+            ctx.save();
+            ctx.font = '600 9.5px "JetBrains Mono", monospace';
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "rgba(120, 83, 28, 0.58)";
+            ctx.fillText(emptyHintLabel, cx, centerY + 4);
+            ctx.restore();
+          }
+          return;
+        }
+
+        visible.forEach((bee, idx) => {
+          let bx = (boxLeft + boxRight) / 2;
+          let by = centerY;
+          let pillBelow = false;
+
+          if (count === 1) {
+            bx = (boxLeft + boxRight) / 2;
+            by = centerY + 8 + Math.sin(tick * 1.4 + bee.phaseOffset) * 2.0;
+            pillBelow = false;
+          } else if (count === 2) {
+            const xFracs = isNarrowChamber ? [0.22, 0.78] : [0.25, 0.75];
+            bx = boxLeft + actualSpanW * xFracs[idx];
+            by =
+              centerY +
+              (idx === 0 ? -7 : 7) +
+              Math.sin(tick * 1.5 + idx + bee.phaseOffset) * 1.5;
+            pillBelow = idx === 1;
+          } else if (count === 3) {
+            const xFracs = isNarrowChamber
+              ? [0.20, 0.80, 0.50]
+              : [0.22, 0.78, 0.50];
+            const yOffsets = [-12, -12, 12];
+            bx = boxLeft + actualSpanW * xFracs[idx];
+            by =
+              centerY +
+              yOffsets[idx] +
+              Math.sin(tick * 1.6 + idx + bee.phaseOffset) * 1.5;
+            pillBelow = idx === 2;
+          } else {
+            const xFracs = isNarrowChamber
+              ? [0.20, 0.80, 0.20, 0.80]
+              : [0.22, 0.78, 0.22, 0.78];
+            const yOffsets = [-12, -12, 12, 12];
+            bx = boxLeft + actualSpanW * xFracs[idx];
+            by =
+              centerY +
+              yOffsets[idx] +
+              Math.sin(tick * 1.6 + idx + bee.phaseOffset) * 1.5;
+            pillBelow = idx >= 2;
+          }
+
+          // Clamp horizontally so bee and pill stay strictly inside the chamber walls
+          const edgePad = isNarrowChamber ? 8 : 20;
+          const minBx = Math.min(boxLeft + edgePad, (boxLeft + boxRight) / 2);
+          const maxBx = Math.max(boxRight - edgePad, (boxLeft + boxRight) / 2);
+          bx = Math.max(minBx, Math.min(maxBx, bx));
+
+          const isHovered =
+            hoveredBeeRef.current === bee.id ||
+            hoveredBeeRef.current === bee.name;
+
+          const dotColor =
+            bee.state === "INCUBATING"
+              ? "#D97706"
+              : bee.state === "SANDBOX_MATURING"
+                ? "#0D9488"
+                : bee.state === "STANDBY_READY"
+                  ? "#0F766E"
+                  : bee.state === "QUARANTINED"
+                    ? "#C85A32"
+                    : bee.jitter === "reading"
+                      ? "#0284C7"
+                      : "#15803D";
+
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          drawPixelBee(ctx, bx, by, {
+            scale: isNarrowChamber ? 1.85 : 2.15,
+            state: bee.state,
+            jitter: bee.jitter,
+            wingFrame: Math.floor(
+              tick * (bee.state === "QUARANTINED" ? 3 : 9) + idx
+            ),
+            carryingPollen: bee.carryingPollen,
+            facingLeft,
+            selected: isHovered,
+          });
+          ctx.restore();
+
+          const pillOffsetY = pillBelow
+            ? isNarrowChamber
+              ? 17
+              : 19
+            : isNarrowChamber
+              ? -17
+              : -20;
+          const pillCy = by + pillOffsetY;
+
+          const pillBox = drawMinimalBeeNamePill(
+            ctx,
+            bx,
+            pillCy,
+            bee.name,
+            dotColor,
+            {
+              hovered: isHovered,
+              roleHint: bee.activeTaskBadge || bee.role,
+              compact: isNarrowChamber,
+            }
+          );
+
+          newHitBoxes.push({
+            id: bee.id,
+            name: bee.name,
+            x: bx,
+            y: by,
+            pillCx: bx,
+            pillCy,
+            left: Math.min(pillBox.left - 3, bx - 16),
+            right: Math.max(pillBox.right + 3, bx + 16),
+            top: Math.min(pillBox.top - 3, by - 14),
+            bottom: Math.max(pillBox.bottom + 3, by + 14),
+          });
+        });
+      };
+
+      // Draw bees in each of the 4 functional chambers (adaptive bounds for compact vs wide)
+      const leftInnerPad = isCompact ? 8 : 66;
+      const rightOuterPad = isCompact ? 8 : 70;
+      const centerWallPad = isCompact ? 8 : 16;
+      drawChamberBees(
+        incubatorBees,
+        cLeft + leftInnerPad,
+        tlRightBotX - centerWallPad,
+        cTop + 24,
+        tlBotY - 8,
+        false,
+        "0 Scouts · Click to Incubate"
+      );
+      drawChamberBees(
+        standbyBees,
+        cLeft + leftInnerPad,
+        tlRightBotX - centerWallPad,
+        blTopY + 24,
+        cBot - 8,
+        false,
+        "0 Scouts · Standby Pool"
+      );
+      drawChamberBees(
+        swarmBees,
+        trLeftBotX + centerWallPad,
+        cRight - rightOuterPad,
+        cTop + 24,
+        tlBotY - 8,
+        true,
+        "0 Scouts · Field Swarm"
+      );
+      drawChamberBees(
+        recoveryBees,
+        trLeftBotX + centerWallPad,
+        cRight - rightOuterPad,
+        blTopY + 24,
+        cBot - 8,
+        true,
+        "0 Scouts · Recovery"
       );
 
-      // Desenhar Bia (base direita)
-      drawPixelBee(ctx, biaX, biaY, {
-        scale: 2.3,
-        state: "ACTIVE_EXTERNAL",
-        jitter: "composing",
-        wingFrame: Math.floor(tick * 12),
-        carryingPollen: true,
-        facingLeft: true,
-      });
-      drawPixelJitterTag(
-        ctx,
-        biaX,
-        biaY - 1,
-        "Bia",
-        "composing",
-        "ACTIVE_EXTERNAL",
-        tick + 1
-      );
+      hitBoxesRef.current = newHitBoxes;
 
       ctx.restore();
       raf = requestAnimationFrame(render);
@@ -1241,20 +2185,114 @@ export const QueenBannerPixelCanvas: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  const findMatchingBeeHitbox = (mx: number, my: number) => {
+    let best: (typeof hitBoxesRef.current)[number] | null = null;
+    let bestDist = Infinity;
+    for (const hb of hitBoxesRef.current) {
+      if (
+        mx >= hb.left &&
+        mx <= hb.right &&
+        my >= hb.top &&
+        my <= hb.bottom
+      ) {
+        const dSprite = Math.hypot(mx - hb.x, my - hb.y);
+        const dPill = Math.hypot(
+          mx - (hb.pillCx ?? hb.x),
+          my - (hb.pillCy ?? hb.y)
+        );
+        const d = Math.min(dSprite, dPill);
+        if (d < bestDist) {
+          bestDist = d;
+          best = hb;
+        }
+      }
+    }
+    return best;
+  };
+
   return (
     <div
       style={{
         width: "100%",
-        height: 156,
-        borderRadius: 12,
+        height: 292,
+        borderRadius: 14,
         overflow: "hidden",
-        border: "1px solid rgba(217, 119, 6, 0.24)",
-        background: "#faf5e8",
+        border: "1px solid rgba(217, 155, 56, 0.32)",
+        background: "#FAF4E6",
       }}
     >
       <canvas
         ref={canvasRef}
-        style={{ width: "100%", height: "100%", display: "block" }}
+        onMouseMove={(e) => {
+          if (!canvasRef.current) return;
+          const rect = canvasRef.current.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+
+          const matchedBee = findMatchingBeeHitbox(mx, my);
+          const foundBee = matchedBee ? matchedBee.id : null;
+          hoveredBeeRef.current = foundBee;
+
+          let foundChamber: ColonyChamberId | null = null;
+          if (!foundBee) {
+            for (const cb of chamberBoxesRef.current) {
+              if (
+                mx >= cb.left &&
+                mx <= cb.right &&
+                my >= cb.top &&
+                my <= cb.bottom
+              ) {
+                foundChamber = cb.chamber;
+                break;
+              }
+            }
+          }
+          hoveredChamberRef.current = foundChamber;
+          canvasRef.current.style.cursor =
+            foundBee || foundChamber ? "pointer" : "default";
+        }}
+        onMouseLeave={() => {
+          hoveredBeeRef.current = null;
+          hoveredChamberRef.current = null;
+        }}
+        onClick={(e) => {
+          if (!canvasRef.current) return;
+          const rect = canvasRef.current.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+
+          // 1. Check Bee & Pill Hitboxes First (closest center wins on tight mobile viewports)
+          const matchedBee = findMatchingBeeHitbox(mx, my);
+          if (matchedBee) {
+            e.stopPropagation();
+            if (matchedBee.isQueen) {
+              onSelectChamber?.("queen");
+            } else {
+              onSelectBee?.(matchedBee.id || matchedBee.name);
+            }
+            return;
+          }
+
+          // 2. Check Chamber Hitboxes (Incubator, Standby, Active Swarm, Recovery, Queen's Chamber)
+          for (const cb of chamberBoxesRef.current) {
+            if (
+              mx >= cb.left &&
+              mx <= cb.right &&
+              my >= cb.top &&
+              my <= cb.bottom
+            ) {
+              e.stopPropagation();
+              onSelectChamber?.(cb.chamber);
+              return;
+            }
+          }
+        }}
+        style={{
+          width: "100%",
+          height: "100%",
+          display: "block",
+          cursor: "default",
+        }}
       />
     </div>
   );

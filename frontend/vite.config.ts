@@ -1,19 +1,36 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+const backendPort = process.env.VITE_BACKEND_PORT || "8090";
+const frontendPort = Number(process.env.VITE_PORT || 5173);
+
+const proxyConfig = {
+  "/api": {
+    target: `http://127.0.0.1:${backendPort}`,
+    changeOrigin: true,
+  },
+  "/ws/hive": {
+    target: `ws://127.0.0.1:${backendPort}`,
+    ws: true,
+  },
+};
+
+const noCacheHeaders = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+  Pragma: "no-cache",
+  Expires: "0",
+};
+
 export default defineConfig({
   plugins: [react()],
   server: {
-    port: 5173,
-    proxy: {
-      "/api": {
-        target: "http://127.0.0.1:8090",
-        changeOrigin: true,
-      },
-      "/ws/hive": {
-        target: "ws://127.0.0.1:8090",
-        ws: true,
-      },
-    },
+    port: frontendPort,
+    proxy: proxyConfig,
+    headers: noCacheHeaders,
+  },
+  preview: {
+    port: frontendPort,
+    proxy: proxyConfig,
+    headers: noCacheHeaders,
   },
 });

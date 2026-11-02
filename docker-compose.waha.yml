@@ -1,0 +1,76 @@
+services:
+  # Default WAHA instance on port 3000 (used for your first test or WAHA Plus multi-session)
+  waha:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    container_name: hive-waha-default
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=${WHATSAPP_DEFAULT_ENGINE:-NOWEB}
+      - WHATSAPP_RESTART_ALL_SESSIONS=True
+      - WAHA_PRINT_QR=False
+    volumes:
+      - ./.waha_sessions/default:/app/.sessions
+
+  # Optional: 1 Free WAHA Core Container per Scout (--profile multi-scout)
+  # Use this when giving each Scout bee its own WhatsApp number using free WAHA Core:
+  #   Maya -> http://localhost:3001 (session: default)
+  #   Bia  -> http://localhost:3002 (session: default)
+  #   Luna -> http://localhost:3003 (session: default)
+  #   Nina -> http://localhost:3004 (session: default)
+  waha-maya:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    container_name: hive-waha-maya
+    profiles: ["multi-scout"]
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=${WHATSAPP_DEFAULT_ENGINE:-NOWEB}
+      - WHATSAPP_RESTART_ALL_SESSIONS=True
+      - WAHA_PRINT_QR=False
+    volumes:
+      - ./.waha_sessions/maya:/app/.sessions
+
+  waha-bia:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    container_name: hive-waha-bia
+    profiles: ["multi-scout"]
+    restart: unless-stopped
+    ports:
+      - "3002:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=${WHATSAPP_DEFAULT_ENGINE:-NOWEB}
+      - WHATSAPP_RESTART_ALL_SESSIONS=True
+      - WAHA_PRINT_QR=False
+    volumes:
+      - ./.waha_sessions/bia:/app/.sessions
+
+  waha-luna:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    container_name: hive-waha-luna
+    profiles: ["multi-scout"]
+    restart: unless-stopped
+    ports:
+      - "3003:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=${WHATSAPP_DEFAULT_ENGINE:-NOWEB}
+      - WHATSAPP_RESTART_ALL_SESSIONS=True
+      - WAHA_PRINT_QR=False
+    volumes:
+      - ./.waha_sessions/luna:/app/.sessions
+
+  waha-nina:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    container_name: hive-waha-nina
+    profiles: ["multi-scout"]
+    restart: unless-stopped
+    ports:
+      - "3004:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=${WHATSAPP_DEFAULT_ENGINE:-NOWEB}
+      - WHATSAPP_RESTART_ALL_SESSIONS=True
+      - WAHA_PRINT_QR=False
+    volumes:
+      - ./.waha_sessions/nina:/app/.sessions

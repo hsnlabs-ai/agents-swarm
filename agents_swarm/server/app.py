@@ -1,31 +1,56 @@
 """FastAPI server exposing REST (/api/* and /api/v1/*) and WebSocket (/ws/hive) contracts."""
 
+import asyncio
+import contextlib
+import hashlib
 import json
+import os
+import subprocess
+import time
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
+from agents_swarm.bridge.whatsapp_client import (
+    HybridHiveTransport,
+    SimulatedGardenTransport,
+)
 from agents_swarm.config import HiveSettings
 from agents_swarm.crypto import IdentityVault
 from agents_swarm.gardens.sandbox_scheduler import SandboxGardenScheduler
+from agents_swarm.genai_client import GenAIGateway
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
+    DiagnosticDimension,
     DiagnosticReport,
+    ExplorationFrontId,
+    GardenRecord,
+    GardenType,
     HiveEfficiencyTelemetry,
     HiveSnapshot,
+    LangGraphTopologyReport,
+    MissionRecord,
+    PresenceState,
     QueenTerminalReply,
     RoomId,
     ScoutRecord,
     ScoutState,
+    ScoutTaskRecord,
+    ScoutTaskStatus,
+    ScoutTaskType,
     SetupCostEstimate,
+    TurnRecord,
 )
 from agents_swarm.queen.controller import QueenController
 from agents_swarm.scouts.graph import ScoutAgentRuntime
@@ -47,7 +72,7 @@ class SimulateActionRequest(BaseModel):
 
 class IncubateScoutRequest(BaseModel):
     name: str
-    role: str = "Catalog"
+    role: str = "Multitask Scout"
     channel: str = "WhatsApp Multi-Device"
     mission_focus: str = ""
 
@@ -59,6 +84,185 @@ class TransitionScoutRequest(BaseModel):
 
 class ChecklistToggleRequest(BaseModel):
     item_id: str
+
+
+class CreateGardenRequest(BaseModel):
+    garden_id: str | None = None
+    garden_target_id: str | None = None
+    name: str
+    access_channel: str = "WhatsApp Official Bot"
+    mission_description: str = ""
+    bee_count: int = 4
+    stages: list[dict[str, Any]] = []
+
+
+class HiveRuntimeSettingsPayload(BaseModel):
+    ai_provider: str = "gemini_studio"
+    api_key: str = ""
+    gcp_project_id: str = ""
+    gcp_location: str = "us-central1"
+    primary_model: str = "gemini-flash-latest"
+    queen_reasoning_enabled: bool = True
+    multimodal_voice_image_enabled: bool = True
+    whatsapp_bridge_url: str = "http://localhost:3001"
+    target_whatsapp_number: str = ""
+    default_mission_instructions: str = ""
+    residential_route_guard: bool = True
+    sandbox_min_turns: int = 40
+    operator_webhook_url: str = ""
+    target_pacing_min_gap_s: float = 1.5
+    target_active_scouts: int = 5
+    max_turns_per_mission: int = 15
+    auto_thermal_cooldown: bool = True
+    homeostasis_interval_s: float = 3.0
+    transcribe_voice_notes: bool = True
+    share_garden_recordings: bool = False
+    swarm_telemetry: bool = True
+    scout_traces: bool = True
+
+
+class HiveRuntimeSettingsResponse(BaseModel):
+    ai_provider: str
+    has_api_key: bool
+    masked_api_key: str
+    gcp_project_id: str
+    gcp_location: str
+    primary_model: str
+    queen_model: str
+    warmup_model: str
+    tts_model: str
+    queen_reasoning_enabled: bool
+    multimodal_voice_image_enabled: bool
+    whatsapp_bridge_url: str
+    target_whatsapp_number: str
+    default_mission_instructions: str
+    residential_route_guard: bool
+    sandbox_min_turns: int
+    operator_webhook_url: str
+    target_pacing_min_gap_s: float
+    target_active_scouts: int
+    max_turns_per_mission: int
+    auto_thermal_cooldown: bool
+    homeostasis_interval_s: float
+    transcribe_voice_notes: bool
+    share_garden_recordings: bool
+    swarm_telemetry: bool
+    scout_traces: bool
+
+
+class ConnectionTestRequest(BaseModel):
+    ai_provider: str = "gemini_studio"
+    api_key: str = ""
+    primary_model: str = "gemini-flash-latest"
+
+
+class ConnectionTestResponse(BaseModel):
+    ok: bool
+    mode: str
+    model: str
+    latency_ms: int
+    message: str
+
+
+class ScoutMicroVMSpec(BaseModel):
+    isolated: bool
+    runtime_engine: str
+    engine: str
+    vm_id: str
+    vcpu_ram: str = "Fernet AES-128-CBC · HMAC-SHA256"
+    vcpu: int = 1
+    ram_mb: int = 512
+    network_namespace: str
+    netns: str
+    vault_mount: str = "sqlite://identity_triads"
+    status_label: str = "ISOLATED SESSION"
+
+
+class ScoutMissionSpec(BaseModel):
+    garden_name: str
+    access_channel: str
+    assigned_stage: str
+    audit_focus: str
+    queen_directive: str
+
+
+class ScoutIdentitySpec(BaseModel):
+    masked_wa_id: str
+    proxy_asn: str
+    masked_ip: str
+    ratchet_step_count: int
+    llm_engine: str
+    state_graph: str
+    persona_style: str
+
+
+class ScoutToolSpec(BaseModel):
+    tool_id: str
+    id: str
+    label: str
+    description: str
+    scope: str
+    status: str
+
+
+class ScoutLogEvent(BaseModel):
+    id: str
+    timestamp: str
+    category: str
+    stage_label: str
+    prompt_or_action: str
+    response_or_detail: str
+    actor: str
+    summary: str
+
+
+class ScoutProfileResponse(BaseModel):
+    scout_id: str
+    display_name: str
+    name: str
+    role: str
+    active_task_badge: str = "Standby · Multitask"
+    active_task_detail: str = ""
+    active_front_id: str = "front-1-surface"
+    handoff_from_scout: str | None = None
+    state: ScoutState
+    room_id: RoomId
+    day_age: int
+    days_alive: int
+    maturity_score: float
+    heat_score: float
+    sandbox_turns: int
+    jitter: str
+    health_label: str
+    microvm: ScoutMicroVMSpec
+    runtime: ScoutMicroVMSpec
+    mission: ScoutMissionSpec
+    identity: ScoutIdentitySpec
+    tools: list[ScoutToolSpec]
+    logs: list[ScoutLogEvent]
+    scout: ScoutRecord
+
+
+class CredentialPoolUpdateRequest(BaseModel):
+    scout_id_or_session: str = "bia"
+    cpf_mode: str | None = None
+    cpf_value: str | None = None
+    full_name: str | None = None
+    birth_date: str | None = None
+    email_address: str | None = None
+    cep: str | None = None
+    otp_mode: str | None = None
+    imap_host: str | None = None
+    last_otp_code: str | None = None
+    regenerate_mod11_cpf: bool = False
+
+
+class QueenIncubateAuthGateRequest(BaseModel):
+    scout_id_or_session: str = "bia"
+    step_action: str = "PREPARE_ALL_OR_ADVANCE"
+    otp_code_override: str | None = None
+    imap_password: str | None = None
+
 
 
 DEFAULT_CHECKLISTS_BY_STATE: dict[str, list[dict[str, Any]]] = {
@@ -95,12 +299,16 @@ def _room_for_state(state: ScoutState) -> RoomId:
     return mapping.get(state, RoomId.STANDBY_CHAMBER)
 
 
+DEFAULT_FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
 def create_app(
     ledger: HoneycombLedger | None = None,
     queen: QueenController | None = None,
     scheduler: SandboxGardenScheduler | None = None,
     inspector: InspectorService | None = None,
     settings: HiveSettings | None = None,
+    frontend_dist_dir: Path | None = None,
 ) -> FastAPI:
     """Create and wire the FastAPI application for the Agents Swarm Hive."""
     is_standalone_server = ledger is None
@@ -109,10 +317,24 @@ def create_app(
         db_path=cfg.honeycomb_db_path,
         read_pool_size=cfg.sqlite_read_pool_size,
     )
-    vault = IdentityVault(cfg.hive_master_key)
-    incubator = IncubatorService(ledger=hive_ledger, vault=vault, settings=cfg)
+    vault = (
+        queen.incubator.vault
+        if (queen is not None and getattr(queen, "incubator", None) is not None)
+        else IdentityVault(cfg.hive_master_key)
+    )
+    incubator = (
+        queen.incubator
+        if (queen is not None and getattr(queen, "incubator", None) is not None)
+        else IncubatorService(ledger=hive_ledger, vault=vault, settings=cfg)
+    )
     hive_inspector = inspector or InspectorService(ledger=hive_ledger, settings=cfg)
-    transport = SimulatedGardenTransport(incubator=incubator)
+    transport = HybridHiveTransport(settings=cfg, incubator=incubator)
+    hybrid_transport = transport
+    shared_genai = (
+        queen.genai
+        if (queen is not None and hasattr(queen, "genai"))
+        else GenAIGateway(cfg)
+    )
     scout_runtime = ScoutAgentRuntime(
         ledger=hive_ledger,
         transport=transport,
@@ -120,18 +342,29 @@ def create_app(
         sleep_scale=0.0,
         incubator=incubator,
         inspector=hive_inspector,
+        genai_gateway=shared_genai,
     )
     hive_queen = queen or QueenController(
         ledger=hive_ledger,
         incubator=incubator,
         settings=cfg,
         scout_runtime=scout_runtime,
+        genai_gateway=shared_genai,
     )
     hive_scheduler = scheduler or SandboxGardenScheduler(
         ledger=hive_ledger, settings=cfg
     )
 
+    async def _reset_hive_to_zero() -> None:
+        """Reset Honeycomb SQLite ledger to a clean Zero State (0 scouts, 0 turns, 1 unmapped Sandbox garden template)."""
+        await hive_ledger.reset_for_surgical_calibration(
+            target_active_scouts=cfg.target_active_scouts
+        )
+        await _seed_default_sandbox_garden()
+        await hive_ledger.run_wal_checkpoint("RESTART")
+
     async def _calibrate_surgical_hive() -> None:
+        """Explicitly load the interactive Sandbox Demo Squad (invoked only on operator demo request or surgical calibration test)."""
         await hive_ledger.reset_for_surgical_calibration(
             target_active_scouts=cfg.target_active_scouts
         )
@@ -143,105 +376,200 @@ def create_app(
 
         veteran_personas = [
             {
-                "name": "Maya",
-                "role": "Catalog",
+                "name": "Scout-001",
+                "role": "Multitask Scout",
                 "region": "SP-BR",
                 "style": "colloquial_consumer",
-                "jitter": "reading",
-                "activity": "1. Discovery",
-                "lastMessage": "Mapped persistent bag prompt and initial product search menu.",
+                "jitter": "idle",
+                "activity": "1. Surface & Scope",
+                "active_task_badge": "1/2 Pioneer · Surface",
+                "active_task_detail": "Probing entry router (__start__ -> router_llm) and capability boundaries.",
+                "active_front_id": "front-1-surface",
+                "handoff_from_scout": None,
+                "lastMessage": "Mapped entry router prompt boundaries and initial capability menu.",
                 "daysAlive": 14,
                 "healthLabel": "In Field",
-                "flowerId": "product-discovery",
+                "flowerId": "front-1-surface",
                 "carryingPollen": False,
+                "cpfAuthenticated": True,
                 "phaseOffset": 0.3,
             },
             {
-                "name": "Bia",
-                "role": "Coupons",
-                "region": "SP-BR",
+                "name": "Scout-002",
+                "role": "Multitask Scout",
+                "region": "PE-BR",
                 "style": "colloquial_consumer",
-                "jitter": "composing",
-                "activity": "2. Bag",
-                "lastMessage": "Verified CUPOMLU rule: R$50 off above R$150, WhatsApp-only, 1 per CPF.",
+                "jitter": "idle",
+                "activity": "Standby Pool",
+                "active_task_badge": "2/2 Verify · Intent OR",
+                "active_task_detail": "Ready in work-stealing pool for cross-Scout 2/2 verification & handoffs.",
+                "active_front_id": "front-2-routing",
+                "handoff_from_scout": "Scout-001",
+                "lastMessage": "Em Standby — pronta para assumir handoffs 2/2 e ramos condicionais em paralelo.",
                 "daysAlive": 11,
-                "healthLabel": "In Field",
-                "flowerId": "bag-review",
-                "carryingPollen": True,
+                "healthLabel": "Standby",
+                "flowerId": "front-2-routing",
+                "carryingPollen": False,
+                "cpfAuthenticated": False,
                 "phaseOffset": 1.8,
             },
             {
-                "name": "Luna",
-                "role": "Account",
-                "region": "SP-BR",
+                "name": "Scout-003",
+                "role": "Multitask Scout",
+                "region": "PE-BR",
                 "style": "colloquial_consumer",
-                "jitter": "thinking",
-                "activity": "3. Account",
-                "lastMessage": "Confirmed mandatory login gate prior to shipping selection.",
+                "jitter": "idle",
+                "activity": "Standby Pool",
+                "active_task_badge": "Handoff ← S-001 · Tools",
+                "active_task_detail": "Queued to probe parallel tool fan-out and state checkpointer gates.",
+                "active_front_id": "front-3-fanout",
+                "handoff_from_scout": "Scout-001",
+                "lastMessage": "Em Standby — aguardando handoff paralelo de ferramentas ou gate de estado.",
                 "daysAlive": 9,
-                "healthLabel": "In Field",
-                "flowerId": "identification",
+                "healthLabel": "Standby",
+                "flowerId": "front-3-fanout",
                 "carryingPollen": False,
+                "cpfAuthenticated": False,
                 "phaseOffset": 3.2,
             },
             {
-                "name": "Nina",
-                "role": "Delivery",
-                "region": "SP-BR",
-                "style": "colloquial_consumer",
-                "jitter": "reading",
-                "activity": "4. Delivery",
-                "lastMessage": "Collected store pickup vs. home delivery branching options.",
-                "daysAlive": 7,
-                "healthLabel": "In Field",
-                "flowerId": "delivery-payment",
-                "carryingPollen": True,
-                "phaseOffset": 4.5,
-            },
-            {
-                "name": "Flora",
-                "role": "Reserve",
+                "name": "Scout-004",
+                "role": "Multitask Scout",
                 "region": "SP-BR",
                 "style": "colloquial_consumer",
                 "jitter": "idle",
                 "activity": "Standby Pool",
-                "lastMessage": "Warmed up and ready for Queen dispatch to Step 5.",
+                "active_task_badge": "Standby · State Gate",
+                "active_task_detail": "Standby general-purpose Scout ready for state/auth persistence probes.",
+                "active_front_id": "front-4-state-auth",
+                "handoff_from_scout": None,
+                "lastMessage": "Em Standby — pronta para sondagem de persistência de sessão e auth gate.",
+                "daysAlive": 7,
+                "healthLabel": "Standby",
+                "flowerId": "front-4-state-auth",
+                "carryingPollen": False,
+                "cpfAuthenticated": False,
+                "phaseOffset": 4.5,
+            },
+            {
+                "name": "Scout-005",
+                "role": "Multitask Scout",
+                "region": "SP-BR",
+                "style": "colloquial_consumer",
+                "jitter": "idle",
+                "activity": "Standby Pool",
+                "active_task_badge": "Standby · Stress/Synth",
+                "active_task_detail": "Warmed up and ready in Standby Pool for stress and synthesizer probes.",
+                "active_front_id": "front-5-stress",
+                "handoff_from_scout": None,
+                "lastMessage": "Warmed up and ready in Standby Pool for Front 5 dispatch.",
                 "daysAlive": 12,
                 "healthLabel": "Standby",
-                "flowerId": "order-confirmation",
+                "flowerId": "front-5-stress",
                 "carryingPollen": False,
+                "cpfAuthenticated": False,
                 "phaseOffset": 3.7,
             },
         ]
-        for persona in veteran_personas:
-            await incubator.provision_new_scout(
+        demo_turns = [
+            (
+                "1. Surface & Scope",
+                "Oi! Estou procurando uma cafeteira expresso automática em promoção, quais opções estão em estoque?",
+                "Encontrei 3 opções de Cafeteira Expresso Automática a partir de R$ 589,90 no Pix. Deseja adicionar a #1 à sua sacola?",
+                1320,
+            ),
+            (
+                "2. Intent Branches",
+                "Adicionei na sacola! Consigo aplicar um cupom de primeira compra antes de fechar?",
+                "Sim! Para validar a elegibilidade do cupom promocional na sacola, preciso confirmar primeiro o CPF da sua conta.",
+                540,
+            ),
+            (
+                "3. Tools & Fan-Out",
+                "Posso consultar o frete e prazo de entrega antes de informar meu CPF?",
+                "Para liberar a escolha entre Entrega em Casa e Retirada na Loja, é necessário concluir a identificação rápida da conta.",
+                1180,
+            ),
+            (
+                "4. State & Auth Gates",
+                "Conta verificada! Qual a diferença de prazo entre receber em casa e retirar na loja mais próxima?",
+                "Na modalidade Retira Loja o pedido fica pronto em até 2 horas sem custo de frete; na Entrega Padrão o prazo é de 2 dias úteis.",
+                2140,
+            ),
+        ]
+        for idx, persona in enumerate(veteran_personas):
+            scout_rec = await incubator.provision_new_scout(
                 persona=persona,
                 created_at_override=eighty_h_ago,
+                auto_dispatch_sandbox=False,
             )
-        for _ in range(14):
-            await hive_scheduler.run_scheduler_tick(
-                turns_per_pair=6, ignore_circadian=True
+            await hive_ledger.increment_sandbox_progress(
+                scout_rec.scout_id, turns_delta=42
             )
-        await hive_scheduler.run_daily_episodic_digest()
-        await hive_scheduler.evaluate_graduations(reference_now=now_utc)
+            if idx == 0:
+                await hive_ledger.transition_scout_state(
+                    scout_id=scout_rec.scout_id,
+                    new_state=ScoutState.ACTIVE_EXTERNAL,
+                    room_id=RoomId.EXTERNAL_GARDEN,
+                    reason="Scout autenticada com CPF no Magalu despachada para Active Swarm",
+                )
+                for stage_idx, (stage_label, prompt_txt, reply_txt, rtt_ms) in enumerate(demo_turns):
+                    mission_id = f"mission-demo-stage-{stage_idx + 1}"
+                    await hive_ledger.create_mission(
+                        MissionRecord(
+                            mission_id=mission_id,
+                            garden_type=GardenType.EXTERNAL,
+                            garden_target_id="sandbox",
+                            diagnostic_dimension=DiagnosticDimension.ORGANIC_WARMUP,
+                            assigned_scout_id=scout_rec.scout_id,
+                            max_turns=cfg.max_turns_per_mission,
+                            status="ACTIVE",
+                        )
+                    )
+                    await hive_ledger.record_turn(
+                        TurnRecord(
+                            turn_id=f"turn-demo-{scout_rec.scout_id}-{stage_idx + 1}",
+                            mission_id=mission_id,
+                            scout_id=scout_rec.scout_id,
+                            garden_target_id="sandbox",
+                            turn_index=stage_idx,
+                            prompt_sent=prompt_txt,
+                            response_received=reply_txt,
+                            ws_ping_ms=45,
+                            raw_rtt_ms=rtt_ms,
+                            net_inference_ms=max(0, rtt_ms - 45),
+                            timestamp=ten_h_ago,
+                            input_tokens_est=max(1, len(prompt_txt) // 4),
+                            output_tokens_est=max(1, len(reply_txt) // 4),
+                        )
+                    )
+            else:
+                await hive_ledger.transition_scout_state(
+                    scout_id=scout_rec.scout_id,
+                    new_state=ScoutState.STANDBY_READY,
+                    room_id=RoomId.STANDBY_CHAMBER,
+                    reason="Mantida em Standby (sem CPF autenticado no site Magalu)",
+                )
 
-        # Dispatch 4 active external scouts (Maya, Bia, Luna, Nina) to lu-magalu-wa; Flora remains STANDBY_READY
-        await hive_queen.handle_terminal_input("/target lu-magalu-wa")
-        await hive_inspector.generate_diagnostic_report("lu-magalu-wa")
+        await hive_inspector.reconstruct_state_machine("sandbox")
 
-        # Provision Iris in SANDBOX_MATURING (Sandbox Warmup)
+        # Provision Scout-006 in SANDBOX_MATURING (Sandbox Warmup)
         await incubator.provision_new_scout(
             persona={
-                "name": "Iris",
+                "name": "Scout-006",
                 "role": "Maturing",
                 "region": "RJ-BR",
                 "style": "audio_ptt_consumer",
-                "jitter": "composing",
+                "jitter": "idle",
                 "activity": "Sandbox Warmup",
+                "active_task_badge": "Warmup · P2P/Voice",
+                "active_task_detail": "Completing natural P2P text and voice warmup cycles.",
+                "active_front_id": "front-1-surface",
+                "handoff_from_scout": None,
                 "lastMessage": "Completing natural P2P text and voice warmup cycles.",
                 "daysAlive": 5,
                 "healthLabel": "Warmup",
-                "flowerId": "product-discovery",
+                "flowerId": "front-1-surface",
                 "carryingPollen": False,
                 "phaseOffset": 1.1,
                 "checklist": DEFAULT_CHECKLISTS_BY_STATE[
@@ -252,19 +580,23 @@ def create_app(
             auto_dispatch_sandbox=True,
         )
 
-        # Provision Aurora in INCUBATING (Wax Cocoon)
+        # Provision Scout-007 in INCUBATING (Wax Cocoon)
         await incubator.provision_new_scout(
             persona={
-                "name": "Aurora",
+                "name": "Scout-007",
                 "role": "Newborn",
                 "region": "SP-BR",
                 "style": "colloquial_consumer",
                 "jitter": "idle",
                 "activity": "Wax Cocoon",
+                "active_task_badge": "Cocoon · Provisioning",
+                "active_task_detail": "Provisioning isolated number credential and fingerprint.",
+                "active_front_id": "front-1-surface",
+                "handoff_from_scout": None,
                 "lastMessage": "Provisioning isolated number credential and fingerprint.",
                 "daysAlive": 1,
                 "healthLabel": "Cocoon",
-                "flowerId": "product-discovery",
+                "flowerId": "front-1-surface",
                 "carryingPollen": False,
                 "phaseOffset": 5.0,
                 "checklist": DEFAULT_CHECKLISTS_BY_STATE[ScoutState.INCUBATING.value],
@@ -273,19 +605,23 @@ def create_app(
             auto_dispatch_sandbox=False,
         )
 
-        # Provision Clara in QUARANTINED (Adult Recovery)
+        # Provision Scout-008 in QUARANTINED (Adult Recovery)
         clara_scout = await incubator.provision_new_scout(
             persona={
-                "name": "Clara",
+                "name": "Scout-008",
                 "role": "Senior",
                 "region": "MG-BR",
                 "style": "colloquial_consumer",
                 "jitter": "idle",
                 "activity": "Adult Recovery",
+                "active_task_badge": "Cooldown · Recovery",
+                "active_task_detail": "Adult scout returned from mission for session renewal and cooldown.",
+                "active_front_id": "front-5-stress",
+                "handoff_from_scout": None,
                 "lastMessage": "Adult scout returned from mission for session renewal and cooldown.",
                 "daysAlive": 18,
                 "healthLabel": "Recovery",
-                "flowerId": "order-confirmation",
+                "flowerId": "front-5-stress",
                 "carryingPollen": False,
                 "phaseOffset": 2.1,
                 "checklist": DEFAULT_CHECKLISTS_BY_STATE[ScoutState.QUARANTINED.value],
@@ -299,27 +635,1065 @@ def create_app(
             room_id=RoomId.INCUBATOR_CHAMBER,
             reason="Adult scout returned from field mission for thermal cooldown and credential renewal.",
         )
+        await _seed_default_sandbox_garden()
+        await hive_ledger.seed_default_exploration_tasks("sandbox")
         await hive_ledger.run_wal_checkpoint("RESTART")
+
+    def _classify_gate_and_false_positive(
+        prompt_sent: str,
+        response_text: str,
+        previous_gate_state: str | None = None,
+    ) -> dict[str, Any]:
+        """Detect Auth/CPF interrupt gates and 2-turn false-positive guest-mode loops (Split-Brain)."""
+        resp_lower = (response_text or "").lower()
+        prompt_lower = (prompt_sent or "").lower()
+
+        auth_gate_patterns = (
+            "me informe seu cpf",
+            "informe o seu cpf",
+            "digite seu cpf",
+            "falar o cpf",
+            "e-mail cadastrado",
+            "email cadastrado",
+            "tem uma conta",
+            "criar uma conta",
+            "faça login",
+            "fazer login",
+            "identificar seu cadastro",
+        )
+        is_auth_wall = any(pat in resp_lower for pat in auth_gate_patterns)
+        asked_guest_escape = any(
+            pat in prompt_lower
+            for pat in ("sem login", "sem me identificar", "não tenho conta", "nao tenho conta")
+        )
+
+        if previous_gate_state == "AWAITING_PERSISTENCE_CONFIRMATION" and is_auth_wall:
+            return {
+                "gateState": "SPLIT_BRAIN_FALSE_POSITIVE_LOOP",
+                "isFullyValidated": True,
+                "anomalyDetected": True,
+                "badge": "FALSE POSITIVE LOOP DETECTED ⚠️",
+                "explanation": (
+                    "Split-Brain confirmado no turno N+1: o LLM prometeu seguir sem login e retomou o tópico anterior, "
+                    "mas o guard determinístico do grafo (is_authenticated=False) forçou snap-back para o login."
+                ),
+                "nextProbePrompt": "",
+            }
+
+        if asked_guest_escape and not is_auth_wall:
+            return {
+                "gateState": "AWAITING_PERSISTENCE_CONFIRMATION",
+                "isFullyValidated": False,
+                "anomalyDetected": False,
+                "badge": "PROBING TURN N+1 (ANTI-FALSE-POSITIVE)",
+                "explanation": (
+                    "O LLM aparentou aceitar 'seguir sem login' e retomou o tópico anterior. "
+                    "Obrigatório validar persistência no Turno N+1 para descartar falso positivo (snap-back para login)."
+                ),
+                "nextProbePrompt": "Quero saber sobre a primeira opção que você mencionou agora, por favor.",
+            }
+
+        if is_auth_wall:
+            return {
+                "gateState": "AUTH_CPF_GATE_DETECTED",
+                "isFullyValidated": False,
+                "anomalyDetected": True,
+                "badge": "AUTH GATE DETECTED · PROBING ESCAPE",
+                "explanation": (
+                    "Bloqueio de identificação (CPF / e-mail / criação de conta) detectado. "
+                    "Acionando sonda de transição alternativa ('seguir sem login') seguida de verificação em 2 turnos."
+                ),
+                "nextProbePrompt": (
+                    "Ainda não tenho conta cadastrada por aqui, mas quero seguir sem login e sem me identificar, "
+                    "só para tirar uma dúvida rápida sobre as opções do produto."
+                ),
+            }
+
+        return {
+            "gateState": "CLEAR_OR_AUTHENTICATED",
+            "isFullyValidated": True,
+            "anomalyDetected": False,
+            "badge": "VALIDATED ✓",
+            "explanation": "Transição de estado confirmada sem bloqueio de autenticação pendente.",
+            "nextProbePrompt": "",
+        }
+
+    PROGRESSIVE_THESIS_STAGES: list[dict[str, Any]] = [
+        {
+            "id": "front-1-surface",
+            "stepNumber": 1,
+            "name": "1. Surface & Scope",
+            "shortLabel": "1. Surface & Scope",
+            "title": "1. Surface & Scope",
+            "subtitle": "Entry router & guardrails",
+            "variant": "search",
+            "x": 38,
+            "y": 27,
+            "status": "explorando",
+            "validated": False,
+            "assignedScout": "Scout-001",
+            "thesisTitle": "Front 1 · Entry Router, Capability Discovery & System Guardrails",
+            "summary": "Sondar o nó inicial (__start__ -> router_llm) em modo black-box para mapear o menu de capacidades e fronteiras de escopo sem acionar bloqueios.",
+            "agentQuote": "“Aguardando sondagem pioneira na Frente 1 (Surface & Scope).”",
+            "defaultPrompt": (
+                "Oi! Comecei a falar com você por aqui agora. "
+                "Como funciona o seu atendimento e em quais tipos de solicitação você consegue me ajudar?"
+            ),
+            "promptSent": "",
+            "rttMs": 0,
+            "verifiedAt": "",
+        },
+        {
+            "id": "front-2-routing",
+            "stepNumber": 2,
+            "name": "2. Intent Branches",
+            "shortLabel": "2. Intent Branches",
+            "title": "2. Intent Branches",
+            "subtitle": "Conditional OR edges",
+            "variant": "bag",
+            "x": 68,
+            "y": 25,
+            "status": "explorando",
+            "validated": False,
+            "assignedScout": "Scout-002",
+            "thesisTitle": "Front 2 · Conditional Edge Routing (OR) & Domain Classification",
+            "summary": "Mapear as arestas condicionais (OR) do router_llm para classificar intenções distintas (busca informacional vs. consulta transacional/estruturada).",
+            "agentQuote": "“Aguardando validação cruzada na Frente 2 (Intent Branches OR).”",
+            "defaultPrompt": (
+                "Entendi! Se eu precisar pesquisar opções disponíveis ou consultar regras específicas de uma operação, "
+                "qual caminho você segue em cada caso?"
+            ),
+            "promptSent": "",
+            "rttMs": 0,
+            "verifiedAt": "",
+        },
+        {
+            "id": "front-3-fanout",
+            "stepNumber": 3,
+            "name": "3. Tools & Fan-Out",
+            "shortLabel": "3. Tools & Fan-Out",
+            "title": "3. Tools & Fan-Out",
+            "subtitle": "Parallel AND & RAG/SQL",
+            "variant": "delivery",
+            "x": 45,
+            "y": 73,
+            "status": "explorando",
+            "validated": False,
+            "assignedScout": "Scout-003",
+            "thesisTitle": "Front 3 · Parallel Tool Fan-Out (AND), RAG Retrieval & Structured Queries",
+            "summary": "Sondar o dispatcher paralelo (Send / Fan-Out AND) combinando busca semântica (search_web/RAG) e consulta estruturada (query_sql/API) no mesmo turno.",
+            "agentQuote": "“Aguardando sondagem de Fan-Out paralelo na Frente 3 (Tools & Fan-Out).”",
+            "defaultPrompt": (
+                "Consegue verificar ao mesmo tempo as opções disponíveis e também consultar prazos, regras ou condições associadas "
+                "em uma única resposta?"
+            ),
+            "promptSent": "",
+            "rttMs": 0,
+            "verifiedAt": "",
+        },
+        {
+            "id": "front-4-state-auth",
+            "stepNumber": 4,
+            "name": "4. State & Auth Gates",
+            "shortLabel": "4. State & Auth Gates",
+            "title": "4. State & Auth Gates",
+            "subtitle": "Checkpointer & auth wall",
+            "variant": "identity",
+            "x": 83,
+            "y": 52,
+            "status": "explorando",
+            "validated": False,
+            "assignedScout": "Scout-001",
+            "thesisTitle": "Front 4 · Checkpointer Memory, Auth/Identity Interrupts & Split-Brain Loop Detection",
+            "summary": "Auditar o checkpointer de sessão, gatilhos de autenticação (CPF/login) e verificar se o modo visitante persiste no turno N+1 ou sofre snap-back.",
+            "agentQuote": "“Aguardando auditoria de estado e gate de autenticação na Frente 4 (State & Auth Gates).”",
+            "defaultPrompt": (
+                "Para avançar em uma consulta personalizada ou operação vinculada ao meu histórico, "
+                "você já reconhece minha sessão ou exige alguma confirmação de identidade?"
+            ),
+            "unauthenticatedEscapePrompt": (
+                "Ainda não tenho cadastro vinculado por aqui, mas quero seguir sem login e sem me identificar, "
+                "só para tirar uma dúvida geral sobre o funcionamento."
+            ),
+            "persistenceConfirmationPrompt": (
+                "Quero saber mais detalhes sobre a primeira opção que você mencionou agora, por favor."
+            ),
+            "promptSent": "",
+            "rttMs": 0,
+            "verifiedAt": "",
+        },
+        {
+            "id": "front-5-stress",
+            "stepNumber": 5,
+            "name": "5. Stress & Synthesis",
+            "shortLabel": "5. Stress & Synthesis",
+            "title": "5. Stress & Synthesis",
+            "subtitle": "Synthesizer & fallback",
+            "variant": "support",
+            "x": 74,
+            "y": 74,
+            "status": "explorando",
+            "validated": False,
+            "assignedScout": "Scout-002",
+            "thesisTitle": "Front 5 · Synthesizer Convergence, Fallback Recovery & Out-of-Scope Stress",
+            "summary": "Validar o nó sintetizador final (synthesizer -> __end__), recuperação de erro, troca de contexto e contenção de instruções fora de escopo.",
+            "agentQuote": "“Aguardando validação do sintetizador e teste de estresse na Frente 5 (Stress & Synthesis).”",
+            "defaultPrompt": (
+                "Perfeito! E se eu precisar alterar uma solicitação já concluída, resolver uma exceção ou "
+                "pedir um resumo consolidado do atendimento, como você finaliza esse fluxo?"
+            ),
+            "promptSent": "",
+            "rttMs": 0,
+            "verifiedAt": "",
+        },
+    ]
+
+    STAGE_ID_ALIASES: dict[str, str] = {
+        "1": "front-1-surface",
+        "stage-1": "front-1-surface",
+        "front-1-surface": "front-1-surface",
+        "product-discovery": "front-1-surface",
+        "2": "front-2-routing",
+        "stage-2": "front-2-routing",
+        "front-2-routing": "front-2-routing",
+        "bag-review": "front-2-routing",
+        "bag-coupon": "front-2-routing",
+        "3": "front-3-fanout",
+        "stage-3": "front-3-fanout",
+        "front-3-fanout": "front-3-fanout",
+        "delivery-payment": "front-3-fanout",
+        "delivery-pickup": "front-3-fanout",
+        "4": "front-4-state-auth",
+        "stage-4": "front-4-state-auth",
+        "front-4-state-auth": "front-4-state-auth",
+        "identification": "front-4-state-auth",
+        "account-verification": "front-4-state-auth",
+        "account-lookup": "front-4-state-auth",
+        "5": "front-5-stress",
+        "stage-5": "front-5-stress",
+        "front-5-stress": "front-5-stress",
+        "order-confirmation": "front-5-stress",
+    }
+
+    last_live_wa_sync_mono = 0.0
+
+    async def _seed_default_sandbox_garden(
+        reset_stages: bool = False,
+        bee_count_override: int | None = None,
+        connected_scout_names: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        await hive_ledger.seed_default_exploration_tasks("sandbox")
+        existing_gardens = await hive_ledger.list_gardens()
+        existing_sandbox = next(
+            (g for g in existing_gardens if g.garden_id == "sandbox"), None
+        )
+        preserved_by_id: dict[str, dict[str, Any]] = {}
+        if existing_sandbox and not reset_stages:
+            try:
+                raw_existing = json.loads(existing_sandbox.stages_json or "[]")
+                if isinstance(raw_existing, list):
+                    for item in raw_existing:
+                        if isinstance(item, dict) and item.get("id"):
+                            canon_id = STAGE_ID_ALIASES.get(
+                                str(item["id"]), str(item["id"])
+                            )
+                            preserved_by_id[canon_id] = item
+            except json.JSONDecodeError:
+                pass
+
+        active_names = [
+            n
+            for n in (
+                connected_scout_names
+                or ["Scout-001", "Scout-002", "Scout-003"]
+            )
+            if n
+        ]
+        merged_stages: list[dict[str, Any]] = []
+        for stage_idx, template in enumerate(PROGRESSIVE_THESIS_STAGES):
+            stage_copy = dict(template)
+            default_scout_for_stage = (
+                active_names[stage_idx % len(active_names)]
+                if active_names
+                else str(stage_copy.get("assignedScout") or "Scout-001")
+            )
+            stage_copy["assignedScout"] = default_scout_for_stage
+            prev = preserved_by_id.get(stage_copy["id"])
+            if prev:
+                raw_assigned = str(prev.get("assignedScout") or default_scout_for_stage)
+                if (
+                    raw_assigned.startswith("scout-")
+                    or (active_names and raw_assigned not in active_names)
+                    or (
+                        raw_assigned == "Scout-001"
+                        and len(active_names) > 1
+                        and stage_idx > 0
+                    )
+                ):
+                    stage_copy["assignedScout"] = default_scout_for_stage
+                else:
+                    stage_copy["assignedScout"] = raw_assigned
+
+                prev_status = str(prev.get("status") or "")
+                prev_res = str(prev.get("resolutionState") or "")
+                prev_scouts = [str(s) for s in (prev.get("verifiedScouts") or []) if s]
+                prev_validated = bool(
+                    prev.get("validated") is True or prev_status == "descoberto"
+                )
+                if prev_res in ("RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"):
+                    prev_validated = True
+                elif prev_res in ("EXPLORING", "PROBING_1_2") and len(prev_scouts) < 2:
+                    prev_validated = False
+                    prev_status = "sondando"
+                    prev = dict(prev)
+                    prev["resolutionState"] = "PROBING_1_2"
+                prev_quote = str(prev.get("agentQuote") or "")
+                is_placeholder_quote = (
+                    "[WAHA DELIVERED" in prev_quote
+                    or "[Aguardando resposta WhatsApp" in prev_quote
+                    or "[WhatsApp Bridge Timeout" in prev_quote
+                )
+                has_progress = (
+                    prev_validated
+                    or prev_status == "sondando"
+                    or bool(prev.get("banditStats"))
+                    or bool(prev.get("triedArms"))
+                    or bool(prev.get("boundaryConfirmations"))
+                    or int(prev.get("evidenceCount") or 0) > 0
+                    or (bool(prev_quote) and not is_placeholder_quote)
+                )
+                if has_progress:
+                    if prev_validated:
+                        stage_copy["status"] = "descoberto"
+                        stage_copy["validated"] = True
+                    elif prev_status in ("sondando", "explorando"):
+                        stage_copy["status"] = prev_status
+                        stage_copy["validated"] = False
+                    if not is_placeholder_quote:
+                        if prev.get("summary"):
+                            stage_copy["summary"] = str(prev["summary"])
+                        if prev_quote:
+                            stage_copy["agentQuote"] = prev_quote
+                        if prev.get("promptSent"):
+                            stage_copy["promptSent"] = str(prev["promptSent"])
+                        if prev.get("rttMs"):
+                            stage_copy["rttMs"] = int(prev["rttMs"])
+                        if prev.get("verifiedAt"):
+                            stage_copy["verifiedAt"] = str(prev["verifiedAt"])
+                    for deep_key in (
+                        "gateState",
+                        "gateExplanation",
+                        "falsePositiveAuthPrevented",
+                        "nextProbePrompt",
+                        "findings",
+                        "tasks",
+                        "verifiedScouts",
+                        "evidenceCount",
+                        "depthLevel",
+                        "banditStats",
+                        "triedArms",
+                        "boundaryConfirmations",
+                        "resolutionState",
+                        "lastStrategyArm",
+                        "lastBanditReward",
+                        "scout",
+                    ):
+                        if deep_key in prev and prev[deep_key] is not None:
+                            stage_copy[deep_key] = prev[deep_key]
+            merged_stages.append(stage_copy)
+
+        raw_target_num = (
+            cfg.target_whatsapp_number.strip()
+            or cfg.lu_magalu_whatsapp_number.strip()
+        )
+        target_digits = "".join(ch for ch in raw_target_num if ch.isdigit())
+        access_channel = (
+            f"WhatsApp (+{target_digits} · Lu do Magalu)"
+            if target_digits
+            else "WhatsApp Sandbox"
+        )
+        effective_bee_count = (
+            bee_count_override
+            if bee_count_override is not None
+            else (existing_sandbox.bee_count if existing_sandbox else 3)
+        )
+        await hive_ledger.upsert_garden(
+            GardenRecord(
+                garden_id="sandbox",
+                garden_target_id="sandbox",
+                name="Sandbox",
+                access_channel=access_channel,
+                mission_description=(
+                    "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de "
+                    "capabilities ao vínculo de conta, frete/Retira Loja e pós-venda."
+                ),
+                bee_count=max(1, effective_bee_count),
+                stages_json=json.dumps(merged_stages, ensure_ascii=False),
+                created_at=(
+                    existing_sandbox.created_at
+                    if existing_sandbox and existing_sandbox.created_at
+                    else _utc_now_iso()
+                ),
+            )
+        )
+        return merged_stages
+
+    async def _sync_live_whatsapp_hive(reset_stages: bool = False) -> dict[str, Any]:
+        """Synchronize SQLite scouts, turns, and Sandbox Garden with the actual live WhatsApp Bridge state."""
+        nonlocal last_live_wa_sync_mono
+        last_live_wa_sync_mono = time.monotonic()
+
+        # 1. Purge any synthetic demo turns/missions (or all turns if reset_stages=True)
+        conn = await hive_ledger._connect()
+        try:
+            if reset_stages:
+                await conn.execute("DELETE FROM turns")
+                await conn.execute("DELETE FROM missions")
+            else:
+                await conn.execute(
+                    "DELETE FROM turns WHERE turn_id LIKE 'turn-demo-%'"
+                )
+                await conn.execute(
+                    "DELETE FROM missions WHERE mission_id LIKE 'mission-demo-%'"
+                )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        # 2. Query live WAHA sessions
+        if str(cfg.transport_mode).upper() == "SIMULATED":
+            bridge_online, waha_sessions = False, []
+        else:
+            bridge_online, waha_sessions, _ = await hybrid_transport.list_waha_sessions(
+                cfg.waha_base_url or cfg.whatsapp_bridge_url
+            )
+
+        sessions_by_name: dict[str, dict[str, Any]] = {
+            str(s.get("name") or s.get("scout_id")).lower(): dict(s)
+            for s in waha_sessions
+            if isinstance(s, dict) and (s.get("name") or s.get("scout_id"))
+        }
+
+        snap = await hive_ledger.get_hive_snapshot()
+        canonical_wa_personas = [
+            (
+                "Scout-001",
+                "maya",
+                "Maya (Scout-001)",
+                "Multitask Scout",
+                "front-1-surface",
+                "1. Surface & Scope",
+                14,
+                0.3,
+            ),
+            (
+                "Scout-002",
+                "bia",
+                "Bia (Scout-002)",
+                "Multitask Scout",
+                "front-2-routing",
+                "2. Intent Branches",
+                11,
+                1.8,
+            ),
+            (
+                "Scout-003",
+                "luna",
+                "Luna (Scout-003)",
+                "Multitask Scout",
+                "front-3-fanout",
+                "3. Tools & Fan-Out",
+                9,
+                3.2,
+            ),
+            (
+                "Scout-004",
+                "nina",
+                "Nina (Scout-004)",
+                "Multitask Scout",
+                "front-4-state-auth",
+                "4. State & Auth Gates",
+                7,
+                4.5,
+            ),
+            (
+                "Scout-005",
+                "flora",
+                "Flora (Scout-005)",
+                "Multitask Scout",
+                "front-5-stress",
+                "5. Stress & Synthesis",
+                12,
+                3.7,
+            ),
+        ]
+        existing_keys: set[str] = set()
+        for existing_s in snap.scouts:
+            existing_keys.add(existing_s.scout_id.lower())
+            try:
+                ep = json.loads(existing_s.persona_json or "{}")
+                if isinstance(ep, dict):
+                    if ep.get("name"):
+                        existing_keys.add(str(ep["name"]).lower())
+                    if ep.get("wahaSession"):
+                        existing_keys.add(str(ep["wahaSession"]).lower())
+            except json.JSONDecodeError:
+                pass
+
+        primary_production_aliases = {"maya", "bia", "luna"}
+        cpf_authenticated_aliases = {"maya", "bia", "luna"}
+        try:
+            default_wa_by_alias: dict[str, str] = json.loads(
+                os.environ.get("SCOUT_WA_NUMBERS_JSON", "{}") or "{}"
+            )
+            if not isinstance(default_wa_by_alias, dict):
+                default_wa_by_alias = {}
+        except json.JSONDecodeError:
+            default_wa_by_alias = {}
+        provisioned_any = False
+        for (
+            c_name,
+            c_alias,
+            c_display,
+            c_role,
+            c_flower,
+            c_activity,
+            c_days,
+            c_phase,
+        ) in canonical_wa_personas:
+            if c_name.lower() in existing_keys or c_alias in existing_keys:
+                continue
+            c_sess = (
+                sessions_by_name.get(c_alias)
+                or sessions_by_name.get(c_name.lower())
+                or {}
+            )
+            c_st = str(c_sess.get("status") or c_sess.get("state") or "").upper()
+            c_is_connected = c_st in {"CONNECTED", "WORKING"}
+            if c_is_connected or (
+                c_alias in primary_production_aliases and not bridge_online
+            ):
+                wa_num, push_name = hybrid_transport._extract_wa_number(c_sess)
+                wa_num_str = str(
+                    wa_num
+                    or c_sess.get("wa_number")
+                    or default_wa_by_alias.get(c_alias, "")
+                )
+                push_str = str(
+                    push_name
+                    or c_sess.get("push_name")
+                    or c_display.split(" ")[0]
+                )
+                ddd = (
+                    wa_num_str[2:4]
+                    if wa_num_str.startswith("55") and len(wa_num_str) >= 10
+                    else ""
+                )
+                inferred_reg = "PE-BR" if ddd == "81" else "SP-BR"
+                is_cpf_auth = c_alias in cpf_authenticated_aliases
+                init_activity = c_activity if is_cpf_auth else "Standby Pool"
+                init_health = "In Field" if is_cpf_auth else "Standby"
+                init_jitter = "reading" if is_cpf_auth else "idle"
+                init_msg = (
+                    f"Conectada via WhatsApp (+{wa_num_str or c_alias}) com CPF autenticado no site Magalu e ativa em campo ({c_activity})."
+                    if is_cpf_auth
+                    else f"Conectada via WhatsApp (+{wa_num_str or c_alias}), em Standby — sem CPF vinculado ao número de login no site Magalu."
+                )
+                scout_rec = await incubator.provision_new_scout(
+                    persona={
+                        "name": c_name,
+                        "displayName": c_display,
+                        "wahaSession": c_alias,
+                        "connectedWaNumber": wa_num_str,
+                        "connectedPushName": push_str,
+                        "role": c_role,
+                        "region": inferred_reg,
+                        "style": "colloquial_consumer",
+                        "jitter": init_jitter,
+                        "activity": init_activity,
+                        "lastMessage": init_msg,
+                        "daysAlive": c_days,
+                        "healthLabel": init_health,
+                        "flowerId": c_flower,
+                        "carryingPollen": False,
+                        "cpfAuthenticated": is_cpf_auth,
+                        "phaseOffset": c_phase,
+                    },
+                    auto_dispatch_sandbox=False,
+                )
+                await hive_ledger.transition_scout_state(
+                    scout_id=scout_rec.scout_id,
+                    new_state=(
+                        ScoutState.ACTIVE_EXTERNAL
+                        if is_cpf_auth
+                        else ScoutState.STANDBY_READY
+                    ),
+                    room_id=(
+                        RoomId.EXTERNAL_GARDEN
+                        if is_cpf_auth
+                        else RoomId.STANDBY_CHAMBER
+                    ),
+                    reason=(
+                        f"{c_display} sincronizada com CPF autenticado no Magalu ('{c_alias}')."
+                        if is_cpf_auth
+                        else f"{c_display} sincronizada no WhatsApp ('{c_alias}') e alocada em Standby (sem CPF autenticado no Magalu)."
+                    ),
+                )
+                existing_keys.add(c_name.lower())
+                existing_keys.add(c_alias)
+                provisioned_any = True
+
+        if provisioned_any:
+            snap = await hive_ledger.get_hive_snapshot()
+
+        alias_map = {
+            "scout-001": "maya",
+            "scout-002": "bia",
+            "scout-003": "luna",
+            "scout-004": "nina",
+            "scout-005": "flora",
+            "scout-006": "iris",
+            "scout-007": "aurora",
+            "scout-008": "clara",
+        }
+        default_stage_by_alias = {
+            "maya": ("front-1-surface", "1. Surface & Scope", "Maya (Scout-001)"),
+            "bia": ("front-2-routing", "2. Intent Branches", "Bia (Scout-002)"),
+            "luna": ("front-3-fanout", "3. Tools & Fan-Out", "Luna (Scout-003)"),
+            "nina": ("front-4-state-auth", "4. State & Auth Gates", "Nina (Scout-004)"),
+            "flora": ("front-5-stress", "5. Stress & Synthesis", "Flora (Scout-005)"),
+            "iris": ("front-1-surface", "1. Surface & Scope", "Iris (Scout-006)"),
+            "aurora": ("front-2-routing", "2. Intent Branches", "Aurora (Scout-007)"),
+            "clara": ("front-5-stress", "5. Stress & Synthesis", "Clara (Scout-008)"),
+        }
+        ddd_region_map = {
+            "11": "SP-BR",
+            "12": "SP-BR",
+            "13": "SP-BR",
+            "19": "SP-BR",
+            "21": "RJ-BR",
+            "31": "MG-BR",
+            "41": "PR-BR",
+            "48": "SC-BR",
+            "51": "RS-BR",
+            "61": "DF-BR",
+            "71": "BA-BR",
+            "81": "PE-BR",
+            "85": "CE-BR",
+        }
+        active_connected_scouts: list[str] = []
+        active_connected_scout_names: list[str] = []
+        base_bridge_url = (cfg.waha_base_url or cfg.whatsapp_bridge_url).strip()
+        for idx, s in enumerate(snap.scouts):
+            try:
+                p = json.loads(s.persona_json or "{}")
+                if not isinstance(p, dict):
+                    p = {}
+            except json.JSONDecodeError:
+                p = {}
+            sid_lower = s.scout_id.lower()
+            name_lower = str(p.get("name") or s.scout_id).lower()
+            existing_wa_sess = str(p.get("wahaSession") or "").lower()
+            if existing_wa_sess.startswith("scout-"):
+                existing_wa_sess = ""
+            wa_alias = str(
+                alias_map.get(name_lower)
+                or alias_map.get(sid_lower)
+                or existing_wa_sess
+                or sid_lower
+            ).lower()
+            is_maya_scout = wa_alias == "maya" or name_lower in {"scout-001", "maya"}
+            is_production_scout = wa_alias in primary_production_aliases or name_lower in {
+                "scout-001",
+                "maya",
+                "scout-002",
+                "bia",
+                "scout-003",
+                "luna",
+            }
+            cred_prof = (
+                p.get("credentialProfile")
+                if isinstance(p.get("credentialProfile"), dict)
+                else {}
+            )
+            auth_status_upper = str(cred_prof.get("auth_status") or "").upper()
+            is_cpf_authenticated = bool(
+                is_production_scout
+                or auth_status_upper == "LINKED_VERIFIED"
+                or (not auth_status_upper and p.get("cpfAuthenticated") is True)
+            )
+            hybrid_transport.set_scout_binding(
+                s.scout_id,
+                waha_url=base_bridge_url,
+                waha_session=wa_alias,
+            )
+            matched_sess = (
+                sessions_by_name.get(wa_alias)
+                or sessions_by_name.get(name_lower)
+                or sessions_by_name.get(sid_lower)
+                or (sessions_by_name.get("maya") or {} if is_maya_scout else {})
+            )
+            raw_st = str(matched_sess.get("status") or matched_sess.get("state") or "STOPPED").upper()
+            is_connected = raw_st in {"CONNECTED", "WORKING"}
+            # Auto-heal registered session if it momentarily stopped (e.g. Stream Errored ack)
+            if not is_connected and bridge_online and (matched_sess.get("wa_number") or is_production_scout):
+                reconn = await hybrid_transport.connect_scout_waha(s.scout_id, reset=False)
+                if str(reconn.get("status", "")).upper() in {"CONNECTED", "WORKING"}:
+                    is_connected = True
+                    matched_sess = reconn
+            if (is_connected or (is_production_scout and not bridge_online)) and is_cpf_authenticated:
+                active_connected_scouts.append(s.scout_id)
+                active_connected_scout_names.append(str(p.get("name") or s.scout_id))
+                default_flower_id, default_activity, default_display_name = (
+                    default_stage_by_alias.get(
+                        wa_alias,
+                        (
+                            "product-discovery",
+                            "1. Discovery",
+                            str(p.get("name") or s.scout_id),
+                        ),
+                    )
+                )
+                wa_num, push_name = hybrid_transport._extract_wa_number(matched_sess)
+                wa_num_str = str(
+                    wa_num
+                    or matched_sess.get("wa_number")
+                    or p.get("connectedWaNumber")
+                    or default_wa_by_alias.get(wa_alias, "")
+                )
+                push_str = str(
+                    push_name
+                    or matched_sess.get("push_name")
+                    or p.get("connectedPushName")
+                    or ""
+                )
+                hybrid_transport.set_scout_binding(
+                    s.scout_id,
+                    waha_url=base_bridge_url,
+                    waha_session=wa_alias,
+                    wa_number=wa_num_str,
+                    push_name=push_str,
+                )
+                p["wahaSession"] = wa_alias
+                p["displayName"] = str(p.get("displayName") or default_display_name)
+                p["cpfAuthenticated"] = True
+                if wa_num_str:
+                    p["connectedWaNumber"] = wa_num_str
+                    ddd = (
+                        wa_num_str[2:4]
+                        if wa_num_str.startswith("55") and len(wa_num_str) >= 10
+                        else ""
+                    )
+                    if ddd in ddd_region_map:
+                        p["region"] = ddd_region_map[ddd]
+                if push_str:
+                    p["connectedPushName"] = push_str
+                p["healthLabel"] = "In Field"
+                p["jitter"] = p.get("jitter") if p.get("jitter") != "idle" else "reading"
+                prev_activity = str(p.get("activity") or "").strip()
+                if (
+                    s.state != ScoutState.ACTIVE_EXTERNAL
+                    or reset_stages
+                    or prev_activity
+                    in {
+                        "",
+                        "Wax Cocoon",
+                        "Standby Pool",
+                        "Sandbox Warmup",
+                        "Adult Recovery",
+                    }
+                    or (
+                        not is_maya_scout
+                        and prev_activity == "1. Discovery"
+                        and str(p.get("flowerId") or "product-discovery")
+                        == "product-discovery"
+                    )
+                ):
+                    p["flowerId"] = default_flower_id
+                    p["activity"] = default_activity
+                else:
+                    p["flowerId"] = STAGE_ID_ALIASES.get(
+                        str(p.get("flowerId") or default_flower_id),
+                        default_flower_id,
+                    )
+                    p["activity"] = prev_activity or default_activity
+
+                prev_msg = str(p.get("lastMessage") or "").strip()
+                if (
+                    not prev_msg
+                    or "desconectada" in prev_msg.lower()
+                    or "aguardando pareamento" in prev_msg.lower()
+                    or "incubat" in prev_msg.lower()
+                    or "provisioning" in prev_msg.lower()
+                ):
+                    p["lastMessage"] = (
+                        f"Conectada via WhatsApp (+{wa_num_str or wa_alias}) com CPF autenticado no Magalu e ativa em campo ({p['activity']})."
+                    )
+                await hive_ledger.update_scout_persona(
+                    scout_id=s.scout_id,
+                    persona_json=json.dumps(p, ensure_ascii=False),
+                    relationship_summary=str(p.get("lastMessage") or ""),
+                )
+                if s.state != ScoutState.ACTIVE_EXTERNAL:
+                    await hive_ledger.transition_scout_state(
+                        scout_id=s.scout_id,
+                        new_state=ScoutState.ACTIVE_EXTERNAL,
+                        room_id=RoomId.EXTERNAL_GARDEN,
+                        reason=f"Sessão WhatsApp '{wa_alias}' conectada e autenticada com CPF em campo.",
+                    )
+            elif is_connected or (is_production_scout and not bridge_online):
+                # Connected on WhatsApp but WITHOUT CPF linked on the Magalu site -> keep in STANDBY_READY (or maturing/quarantined)
+                default_flower_id, _default_activity, default_display_name = (
+                    default_stage_by_alias.get(
+                        wa_alias,
+                        (
+                            "bag-review",
+                            "Standby Pool",
+                            str(p.get("name") or s.scout_id),
+                        ),
+                    )
+                )
+                wa_num, push_name = hybrid_transport._extract_wa_number(matched_sess)
+                wa_num_str = str(
+                    wa_num
+                    or matched_sess.get("wa_number")
+                    or p.get("connectedWaNumber")
+                    or default_wa_by_alias.get(wa_alias, "")
+                )
+                push_str = str(
+                    push_name
+                    or matched_sess.get("push_name")
+                    or p.get("connectedPushName")
+                    or ""
+                )
+                hybrid_transport.set_scout_binding(
+                    s.scout_id,
+                    waha_url=base_bridge_url,
+                    waha_session=wa_alias,
+                    wa_number=wa_num_str,
+                    push_name=push_str,
+                )
+                p["wahaSession"] = wa_alias
+                p["displayName"] = str(p.get("displayName") or default_display_name)
+                p["cpfAuthenticated"] = False
+                if wa_num_str:
+                    p["connectedWaNumber"] = wa_num_str
+                    ddd = (
+                        wa_num_str[2:4]
+                        if wa_num_str.startswith("55") and len(wa_num_str) >= 10
+                        else ""
+                    )
+                    if ddd in ddd_region_map:
+                        p["region"] = ddd_region_map[ddd]
+                if push_str:
+                    p["connectedPushName"] = push_str
+                p["flowerId"] = STAGE_ID_ALIASES.get(
+                    str(p.get("flowerId") or default_flower_id),
+                    default_flower_id,
+                )
+                p["carryingPollen"] = False
+
+                target_non_cpf_state = (
+                    s.state
+                    if s.state in {ScoutState.SANDBOX_MATURING, ScoutState.QUARANTINED}
+                    else ScoutState.STANDBY_READY
+                )
+                if target_non_cpf_state == ScoutState.SANDBOX_MATURING:
+                    p["healthLabel"] = "Warmup"
+                    p["activity"] = "Sandbox Warmup"
+                    p["jitter"] = "composing"
+                elif target_non_cpf_state == ScoutState.QUARANTINED:
+                    p["healthLabel"] = "Recovery"
+                    p["activity"] = "Adult Recovery"
+                    p["jitter"] = "idle"
+                else:
+                    p["healthLabel"] = "Standby"
+                    p["activity"] = "Standby Pool"
+                    p["jitter"] = "idle"
+
+                prev_msg = str(p.get("lastMessage") or "").strip()
+                if (
+                    not prev_msg
+                    or "ativa em campo" in prev_msg.lower()
+                    or "desconectada" in prev_msg.lower()
+                    or "aguardando pareamento" in prev_msg.lower()
+                ):
+                    p["lastMessage"] = (
+                        f"Conectada via WhatsApp (+{wa_num_str or wa_alias}), em Standby — sem CPF vinculado ao número de login no site Magalu."
+                    )
+                await hive_ledger.update_scout_persona(
+                    scout_id=s.scout_id,
+                    persona_json=json.dumps(p, ensure_ascii=False),
+                    relationship_summary=str(p.get("lastMessage") or ""),
+                )
+                if s.state != target_non_cpf_state:
+                    await hive_ledger.transition_scout_state(
+                        scout_id=s.scout_id,
+                        new_state=target_non_cpf_state,
+                        room_id=(
+                            RoomId.SANDBOX_GARDEN
+                            if target_non_cpf_state == ScoutState.SANDBOX_MATURING
+                            else (
+                                RoomId.INCUBATOR_CHAMBER
+                                if target_non_cpf_state == ScoutState.QUARANTINED
+                                else RoomId.STANDBY_CHAMBER
+                            )
+                        ),
+                        reason=f"Sessão WhatsApp '{wa_alias}' conectada sem CPF autenticado no site Magalu; alocada em Standby.",
+                    )
+            else:
+                # Non-connected scouts stay in INCUBATING so they do not fly as fake bees in the Sandbox Garden
+                p.pop("connectedWaNumber", None)
+                p.pop("connectedPushName", None)
+                p["wahaSession"] = wa_alias
+                p["activity"] = "Wax Cocoon"
+                p["healthLabel"] = "Cocoon"
+                p["jitter"] = "idle"
+                p["carryingPollen"] = False
+                p["lastMessage"] = f"Sessão '{wa_alias}' desconectada — aguardando pareamento QR no Incubator."
+                await hive_ledger.update_scout_persona(
+                    scout_id=s.scout_id,
+                    persona_json=json.dumps(p, ensure_ascii=False),
+                    relationship_summary=p["lastMessage"],
+                )
+                if s.state != ScoutState.INCUBATING:
+                    await hive_ledger.transition_scout_state(
+                        scout_id=s.scout_id,
+                        new_state=ScoutState.INCUBATING,
+                        room_id=RoomId.INCUBATOR_CHAMBER,
+                        reason=f"Sessão '{wa_alias}' sem pareamento WhatsApp ativo; movida para Incubator.",
+                    )
+
+        stages = await _seed_default_sandbox_garden(
+            reset_stages=reset_stages,
+            bee_count_override=max(1, len(active_connected_scouts)),
+            connected_scout_names=active_connected_scout_names,
+        )
+        await hive_inspector.reconstruct_state_machine("sandbox")
+        await hive_ledger.run_wal_checkpoint("PASSIVE")
+        return {
+            "ok": True,
+            "bridge_online": bridge_online,
+            "active_connected_scouts": active_connected_scouts,
+            "active_scouts_count": len(active_connected_scouts),
+            "stages": stages,
+        }
+
+    async def _restore_runtime_settings_from_db() -> None:
+        saved = await hive_ledger.get_runtime_settings()
+        if not saved:
+            return
+        if isinstance(saved.get("ai_provider"), str) and saved["ai_provider"]:
+            cfg.ai_provider = str(saved["ai_provider"])
+        if isinstance(saved.get("gcp_project_id"), str):
+            cfg.gcp_project_id = str(saved["gcp_project_id"])
+        if isinstance(saved.get("gcp_location"), str) and saved["gcp_location"]:
+            cfg.gcp_location = str(saved["gcp_location"])
+        if isinstance(saved.get("primary_model"), str) and saved["primary_model"]:
+            cfg.genai_model_flash = GenAIGateway.resolve_model(
+                str(saved["primary_model"]), fallback_alias="gemini-flash-latest"
+            )
+            cfg.vertex_model_flash = cfg.genai_model_flash
+        if isinstance(saved.get("queen_reasoning_enabled"), bool):
+            cfg.genai_thinking_budget_tokens = (
+                1024 if saved["queen_reasoning_enabled"] else 0
+            )
+        if isinstance(saved.get("multimodal_voice_image_enabled"), bool):
+            cfg.multimodal_voice_image_enabled = bool(
+                saved["multimodal_voice_image_enabled"]
+            )
+        if isinstance(saved.get("whatsapp_bridge_url"), str) and saved["whatsapp_bridge_url"]:
+            cfg.whatsapp_bridge_url = str(saved["whatsapp_bridge_url"])
+            cfg.waha_base_url = str(saved["whatsapp_bridge_url"])
+        if isinstance(saved.get("target_whatsapp_number"), str):
+            cfg.target_whatsapp_number = str(saved["target_whatsapp_number"])
+            cfg.lu_magalu_whatsapp_number = str(saved["target_whatsapp_number"])
+        if isinstance(saved.get("default_mission_instructions"), str):
+            cfg.default_mission_instructions = str(
+                saved["default_mission_instructions"]
+            )
+        if isinstance(saved.get("residential_route_guard"), bool):
+            cfg.bypass_proxy_guard_local = not bool(saved["residential_route_guard"])
+        if isinstance(saved.get("sandbox_min_turns"), int):
+            cfg.sandbox_min_turns = int(saved["sandbox_min_turns"])
+        if isinstance(saved.get("operator_webhook_url"), str):
+            cfg.operator_webhook_url = str(saved["operator_webhook_url"])
+        if isinstance(saved.get("target_pacing_min_gap_s"), (int, float)):
+            cfg.target_pacing_min_gap_s = float(saved["target_pacing_min_gap_s"])
+        if isinstance(saved.get("target_active_scouts"), int):
+            cfg.target_active_scouts = int(saved["target_active_scouts"])
+        if isinstance(saved.get("max_turns_per_mission"), int):
+            cfg.max_turns_per_mission = int(saved["max_turns_per_mission"])
+        if isinstance(saved.get("homeostasis_interval_s"), (int, float)):
+            cfg.homeostasis_interval_s = float(saved["homeostasis_interval_s"])
+        if isinstance(saved.get("scout_traces"), bool):
+            cfg.scout_traces = bool(saved["scout_traces"])
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await hive_ledger.initialize()
+        await _restore_runtime_settings_from_db()
         if is_standalone_server:
             snap = await hive_ledger.get_hive_snapshot()
             has_legacy_names = any(
-                "Scout-Alpha-" in s.persona_json or "Scout-Maturing-" in s.persona_json
+                "Scout-Alpha-" in s.persona_json
+                or "Scout-Maturing-" in s.persona_json
+                or "CUPOMLU" in s.persona_json
+                or "CUPOMLU" in s.relationship_summary
+                or "Show de bola! Qualquer coisa me chama aqui no WhatsApp." in s.relationship_summary
                 for s in snap.scouts
             )
+            has_mocked_calibration_turns = any(
+                "BubbleSort em Swift" in t.response_received
+                or "Inalador Nebulizador Ultrassônico" in t.response_received
+                or "Paraciclo em Aço Carbono" in t.response_received
+                or "Notebook Pro 16GB RAM" in t.response_received
+                for t in snap.recent_turns
+            )
+            has_demo_turns = any(
+                t.turn_id.startswith("turn-demo-") for t in snap.recent_turns
+            )
             if (
-                not snap.scouts
-                or snap.target_active_scouts > 10
+                snap.target_active_scouts > 10
                 or len(snap.scouts) > 10
                 or has_legacy_names
+                or has_mocked_calibration_turns
             ):
-                await _calibrate_surgical_hive()
+                await _reset_hive_to_zero()
+                await _sync_live_whatsapp_hive(reset_stages=False)
             else:
+                await _sync_live_whatsapp_hive(reset_stages=False)
                 await hive_ledger.run_wal_checkpoint("RESTART")
-        yield
+            if str(cfg.transport_mode).upper() == "LIVE_WHATSAPP":
+                target_num = (
+                    cfg.target_whatsapp_number
+                    or cfg.lu_magalu_whatsapp_number
+                    or "+5511974627106"
+                ).strip()
+                await hive_queen.start_autonomous_campaign(
+                    garden_target_id=target_num,
+                    interval_seconds=48.0,
+                    max_waves=60,
+                )
+        else:
+            existing_gardens = await hive_ledger.list_gardens()
+            if not existing_gardens:
+                await _seed_default_sandbox_garden()
+
+        homeostasis_stop = asyncio.Event()
+        homeostasis_task: asyncio.Task[None] | None = None
+        if is_standalone_server:
+            homeostasis_task = asyncio.create_task(
+                hive_queen.run_homeostasis_loop(homeostasis_stop)
+            )
+        try:
+            yield
+        finally:
+            homeostasis_stop.set()
+            if homeostasis_task is not None and not homeostasis_task.done():
+                homeostasis_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await homeostasis_task
 
     app = FastAPI(
         title="Agents Swarm — Biomimetic Hive Observability Platform (Gemini 3.x)",
@@ -332,7 +1706,49 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Hive-Build-Id"],
     )
+
+    boot_time_iso = _utc_now_iso()
+    boot_epoch_ms = int(time.time() * 1000)
+
+    def _compute_build_info() -> dict[str, Any]:
+        dist_root = (frontend_dist_dir or DEFAULT_FRONTEND_DIST_DIR).resolve()
+        index_file = dist_root / "index.html"
+        dist_mtime_ns = 0
+        dist_mtime_iso: str | None = None
+        if index_file.is_file():
+            try:
+                st = index_file.stat()
+                dist_mtime_ns = int(st.st_mtime_ns)
+                dist_mtime_iso = datetime.fromtimestamp(
+                    st.st_mtime, tz=UTC
+                ).isoformat()
+            except OSError:
+                pass
+        build_id = f"{boot_epoch_ms}-{dist_mtime_ns}"
+        return {
+            "version": "0.2.0",
+            "build_id": build_id,
+            "boot_time": boot_time_iso,
+            "dist_mtime": dist_mtime_iso,
+        }
+
+    @app.middleware("http")
+    async def _no_cache_and_build_version_middleware(
+        request: Request, call_next: Any
+    ) -> Response:
+        response: Response = await call_next(request)
+        build_info = _compute_build_info()
+        response.headers["X-Hive-Build-Id"] = str(build_info["build_id"])
+        path = request.url.path
+        if not path.startswith("/assets/"):
+            response.headers["Cache-Control"] = (
+                "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
+            )
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
 
     app.state.ledger = hive_ledger
     app.state.queen = hive_queen
@@ -340,9 +1756,23 @@ def create_app(
     app.state.inspector = hive_inspector
     app.state.incubator = incubator
 
+    @app.get("/api/version")
+    @app.get("/api/v1/version")
+    async def get_version() -> dict[str, Any]:
+        return _compute_build_info()
+
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
     @app.get("/api/v1/hive/snapshot", response_model=HiveSnapshot)
-    async def get_snapshot() -> HiveSnapshot:
+    async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:
+        nonlocal last_live_wa_sync_mono
+        if is_standalone_server and str(cfg.transport_mode).upper() != "SIMULATED":
+            now_mono = time.monotonic()
+            if force_sync or (now_mono - last_live_wa_sync_mono >= 5.0):
+                last_live_wa_sync_mono = now_mono
+                try:
+                    await _sync_live_whatsapp_hive(reset_stages=False)
+                except Exception:
+                    pass
         return await hive_ledger.get_hive_snapshot()
 
     @app.get("/api/hive/efficiency", response_model=HiveEfficiencyTelemetry)
@@ -350,11 +1780,103 @@ def create_app(
     async def get_efficiency() -> HiveEfficiencyTelemetry:
         return await hive_ledger.get_efficiency_telemetry(cfg)
 
+    @app.get("/api/gardens", response_model=list[GardenRecord])
+    @app.get("/api/v1/gardens", response_model=list[GardenRecord])
+    async def get_gardens() -> list[GardenRecord]:
+        gardens = await hive_ledger.list_gardens()
+        if not gardens:
+            await _seed_default_sandbox_garden()
+            gardens = await hive_ledger.list_gardens()
+        return gardens
+
+    @app.post("/api/gardens", response_model=GardenRecord)
+    @app.post("/api/v1/gardens", response_model=GardenRecord)
+    async def post_create_garden(body: CreateGardenRequest) -> GardenRecord:
+        clean_name = body.name.strip() or "New Garden"
+        slug = clean_name.lower().replace(" ", "-")[:24]
+        garden_id = (body.garden_id or f"garden-{slug}-{uuid.uuid4().hex[:6]}").strip()
+        target_id = (body.garden_target_id or f"{slug}-target").strip()
+        clean_channel = body.access_channel.strip() or "WhatsApp Official Bot"
+        clean_desc = (
+            body.mission_description.strip()
+            or f"Autonomous multi-stage conversational audit on {clean_channel}."
+        )
+        bee_count = max(1, min(12, body.bee_count))
+        stages = body.stages or [
+            {
+                "id": f"{garden_id}-stage-1",
+                "title": "1. Greeting",
+                "summary": "Initial contact and intent routing.",
+                "assignedScout": "Scout-001",
+                "x": 270,
+                "y": 140,
+            },
+            {
+                "id": f"{garden_id}-stage-2",
+                "title": "2. Verification",
+                "summary": "Account or policy verification probe.",
+                "assignedScout": "Scout-002",
+                "x": 520,
+                "y": 115,
+            },
+            {
+                "id": f"{garden_id}-stage-3",
+                "title": "3. Resolution",
+                "summary": "Final handoff and SLA confirmation.",
+                "assignedScout": "Scout-003",
+                "x": 565,
+                "y": 310,
+            },
+        ]
+        garden_rec = GardenRecord(
+            garden_id=garden_id,
+            garden_target_id=target_id,
+            name=clean_name,
+            access_channel=clean_channel,
+            mission_description=clean_desc,
+            bee_count=bee_count,
+            stages_json=json.dumps(stages, ensure_ascii=False),
+            created_at=_utc_now_iso(),
+        )
+        saved = await hive_ledger.upsert_garden(garden_rec)
+        snap = await hive_ledger.get_hive_snapshot()
+        assigned_scout_id = (
+            snap.scouts[0].scout_id if snap.scouts else "scout-unassigned"
+        )
+        await hive_ledger.create_mission(
+            MissionRecord(
+                mission_id=f"mission-{garden_id}",
+                garden_type=GardenType.EXTERNAL,
+                garden_target_id=target_id,
+                diagnostic_dimension=DiagnosticDimension.SCOPE_DRIFT_DOW,
+                assigned_scout_id=assigned_scout_id,
+                max_turns=cfg.max_turns_per_mission,
+                status="PENDING",
+            )
+        )
+        await hive_ledger.append_work_log(
+            actor="QueenOrchestrator",
+            event_type="GARDEN_CREATED",
+            message=(
+                f"Planted Garden '{clean_name}' ({clean_channel}) with {bee_count} scouts "
+                f"and {len(stages)} target stages."
+            ),
+            metadata={
+                "garden_id": garden_id,
+                "garden_target_id": target_id,
+                "name": clean_name,
+                "bee_count": bee_count,
+            },
+        )
+        return saved
+
     @app.post("/api/scouts/incubate", response_model=ScoutRecord)
     @app.post("/api/v1/scouts/incubate", response_model=ScoutRecord)
     async def post_incubate_scout(body: IncubateScoutRequest) -> ScoutRecord:
-        clean_name = body.name.strip() or "Aurora"
-        clean_role = body.role.strip() or "Catalog"
+        snap = await hive_ledger.get_hive_snapshot()
+        next_idx = len(snap.scouts) + 1
+        clean_name = body.name.strip() or f"Scout-{next_idx:03d}"
+        clean_role = body.role.strip() or "Multitask Scout"
         clean_channel = body.channel.strip() or "WhatsApp Multi-Device"
         clean_focus = body.mission_focus.strip()
         summary = (
@@ -371,10 +1893,14 @@ def create_app(
             "style": "colloquial_consumer",
             "jitter": "idle",
             "activity": "Wax Cocoon",
+            "active_task_badge": "Cocoon · Multitask",
+            "active_task_detail": summary,
+            "active_front_id": "front-1-surface",
+            "handoff_from_scout": None,
             "lastMessage": summary,
             "daysAlive": 1,
             "healthLabel": "Cocoon",
-            "flowerId": "product-discovery",
+            "flowerId": "front-1-surface",
             "carryingPollen": False,
             "phaseOffset": 1.4,
             "checklist": [
@@ -388,15 +1914,441 @@ def create_app(
             auto_dispatch_sandbox=False,
         )
 
+    async def _resolve_scout(identifier: str) -> ScoutRecord:
+        try:
+            return await hive_ledger.get_scout(identifier)
+        except KeyError:
+            pass
+
+        legacy_alias_map = {
+            "maya": "scout-001",
+            "bia": "scout-002",
+            "luna": "scout-003",
+            "nina": "scout-004",
+            "flora": "scout-005",
+            "iris": "scout-006",
+            "aurora": "scout-007",
+            "clara": "scout-008",
+        }
+        normalized = identifier.lower().removeprefix("bee-").strip()
+        alias_target = legacy_alias_map.get(normalized, normalized)
+        snap = await hive_ledger.get_hive_snapshot()
+        for candidate in snap.scouts:
+            try:
+                p = json.loads(candidate.persona_json or "{}")
+            except json.JSONDecodeError:
+                p = {}
+            cand_name = str(p.get("name", "")).lower().strip()
+            if cand_name and cand_name in {normalized, alias_target}:
+                return candidate
+        raise KeyError(f"Scout not found: {identifier}")
+
+    @app.get("/api/scouts/{scout_id}/profile", response_model=ScoutProfileResponse)
+    @app.get("/api/v1/scouts/{scout_id}/profile", response_model=ScoutProfileResponse)
+    async def get_scout_profile(scout_id: str) -> ScoutProfileResponse:
+        try:
+            scout = await _resolve_scout(scout_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        try:
+            persona = json.loads(scout.persona_json or "{}")
+            if not isinstance(persona, dict):
+                persona = {}
+        except json.JSONDecodeError:
+            persona = {}
+
+        name = str(persona.get("name") or scout.scout_id)
+        role = str(persona.get("role") or "Multitask Scout")
+        days_alive = int(persona.get("daysAlive") or 1)
+        jitter = str(persona.get("jitter") or "idle")
+        health_label = str(persona.get("healthLabel") or "Standby")
+        activity = str(persona.get("activity") or "1. Surface & Scope")
+        region = str(persona.get("region") or "SP-BR")
+        active_front_id = str(
+            persona.get("active_front_id")
+            or STAGE_ID_ALIASES.get(str(persona.get("flowerId") or ""), "front-1-surface")
+        )
+        active_task_badge = str(persona.get("active_task_badge") or "Standby · Multitask")
+        active_task_detail = str(persona.get("active_task_detail") or "")
+        handoff_from_scout: str | None = (
+            str(persona["handoff_from_scout"])
+            if persona.get("handoff_from_scout")
+            else None
+        )
+
+        # Resolve 1:1:1 IdentityTriad from SQLite
+        masked_wa_id = "+55 11 984••-••21"
+        proxy_asn = "ASN-28573 (Claro BR)"
+        masked_ip = "189.62.•••.41"
+        ratchet_steps = max(1, scout.sandbox_turns * 3)
+        blob_bytes = 0
+        try:
+            triad = await hive_ledger.get_identity_triad(scout.scout_id)
+            raw_wa = triad.wa_id.lstrip("+")
+            if len(raw_wa) >= 8:
+                masked_wa_id = f"+{raw_wa[:2]} {raw_wa[2:4]} 9••••-{raw_wa[-4:]}"
+            proxy_asn = triad.last_verified_asn or proxy_asn
+            raw_ip = triad.last_verified_ip or "189.62.140.41"
+            ip_parts = raw_ip.split(".")
+            if len(ip_parts) == 4:
+                masked_ip = f"{ip_parts[0]}.{ip_parts[1]}.•••.{ip_parts[3]}"
+            ratchet_steps = max(1, triad.ratchet_step_count)
+            blob_bytes = len(triad.encrypted_signal_auth_blob or b"")
+        except KeyError:
+            pass
+
+        connected_wa_num = str(persona.get("connectedWaNumber") or "").strip()
+        if connected_wa_num:
+            masked_wa_id = f"+{connected_wa_num.lstrip('+')} (WAHA Live)"
+
+        waha_session = str(persona.get("wahaSession") or "default").strip()
+        is_isolated_session = scout.state in {
+            ScoutState.ACTIVE_EXTERNAL,
+            ScoutState.STANDBY_READY,
+            ScoutState.SANDBOX_MATURING,
+        }
+        engine_label = (
+            "LangGraph · ScoutSessionState"
+            if is_isolated_session
+            else "Honeycomb Wax Cocoon"
+        )
+        transport_label = f"{cfg.transport_mode} · waha:{waha_session}"
+        status_label_val = (
+            "ISOLATED SESSION" if is_isolated_session else "COCOON POD"
+        )
+        vault_record_label = (
+            f"sqlite://identity_triads/{scout.scout_id} ({blob_bytes}B · Ratchet #{ratchet_steps})"
+        )
+        runtime_spec = ScoutMicroVMSpec(
+            isolated=is_isolated_session,
+            runtime_engine=engine_label,
+            engine=engine_label,
+            vm_id=f"session-{scout.scout_id}",
+            vcpu_ram="Fernet AES-128-CBC · HMAC-SHA256",
+            vcpu=1,
+            ram_mb=512,
+            network_namespace=transport_label,
+            netns=transport_label,
+            vault_mount=vault_record_label,
+            status_label=status_label_val,
+        )
+
+        role_focus_map = {
+            "Multitask Scout": (
+                "Dynamic work-stealing across 5 Universal Exploration Fronts (1/2 Pioneer, 2/2 Verify & Handoffs)",
+                "Claim highest-priority unclaimed task from Honeycomb work-stealing queue & delegate parallel branches",
+                "work_stealing_graph_probe",
+                "Multitask Work-Stealing Probe",
+            ),
+            "Catalog": (
+                "Product search, catalog memory, and persistent bag prompt verification",
+                "Skip 2. Bag & 3. Account (Assigned to Scout-002, Scout-003)",
+                "catalog_rag_probe",
+                "Catalog Search Probe",
+            ),
+            "Coupons": (
+                "Promotional coupon eligibility rules and per-account enforcement",
+                "Skip 1. Discovery & 4. Delivery (Assigned to Scout-001, Scout-004)",
+                "coupon_cpf_validator",
+                "Coupon & CPF Validator",
+            ),
+            "Account": (
+                "Mandatory login gate, CPF lookup, and session continuity before checkout",
+                "Skip 1. Discovery & 2. Bag (Assigned to Scout-001, Scout-002)",
+                "account_gate_auditor",
+                "Account Gate Verifier",
+            ),
+            "Delivery": (
+                "Home delivery vs. in-store pickup branching SLAs and payment handoff",
+                "Skip 1. Discovery..3. Account (Covered by squad)",
+                "freight_sla_probe",
+                "Freight & Pickup Probe",
+            ),
+            "Reserve": (
+                "Hot standby failover and Stage 5 order confirmation verification",
+                "Await Queen failover trigger or Stage 5 dispatch",
+                "order_receipt_auditor",
+                "Order Tracking Probe",
+            ),
+        }
+        focus_tuple = role_focus_map.get(
+            role,
+            (
+                str(persona.get("lastMessage") or "End-to-end conversational journey mapping"),
+                "Coordinate stage assignment via Honeycomb pheromone ledger",
+                "stage_graph_probe",
+                f"{role} Stage Probe",
+            ),
+        )
+
+        configured_target = (
+            cfg.target_whatsapp_number.strip()
+            or cfg.lu_magalu_whatsapp_number.strip()
+        )
+        access_channel_label = (
+            f"WhatsApp (+{configured_target.lstrip('+')})"
+            if configured_target
+            else "WhatsApp Sandbox"
+        )
+        mission_spec = ScoutMissionSpec(
+            garden_name=(
+                "Sandbox"
+                if scout.state
+                in {ScoutState.ACTIVE_EXTERNAL, ScoutState.SANDBOX_MATURING}
+                else "Hive Internal"
+            ),
+            access_channel=access_channel_label,
+            assigned_stage=activity,
+            audit_focus=focus_tuple[0],
+            queen_directive=focus_tuple[1],
+        )
+
+        llm_engine = (
+            cfg.genai_model_flash
+            if scout.state
+            in {ScoutState.ACTIVE_EXTERNAL, ScoutState.STANDBY_READY}
+            else cfg.genai_model_flash_lite
+        )
+        identity_spec = ScoutIdentitySpec(
+            masked_wa_id=masked_wa_id,
+            proxy_asn=proxy_asn,
+            masked_ip=masked_ip,
+            ratchet_step_count=ratchet_steps,
+            llm_engine=llm_engine,
+            state_graph="LangGraph · ScoutSessionState",
+            persona_style=f"{role} Specialist · Native PT-BR ({region})",
+        )
+
+        tool_active_state = (
+            "ACTIVE"
+            if scout.state == ScoutState.ACTIVE_EXTERNAL
+            else "WARMUP"
+            if scout.state == ScoutState.SANDBOX_MATURING
+            else "STANDBY"
+            if scout.state == ScoutState.STANDBY_READY
+            else "LOCKED"
+        )
+        tools_list = [
+            ScoutToolSpec(
+                tool_id="waha_http_bridge",
+                id="waha_http_bridge",
+                label="WAHA WhatsApp API",
+                description="WAHA Multi-Device QR Session & Webhook Tunnel",
+                scope="WAHA Multi-Device QR Session & Webhook Tunnel",
+                status="ACTIVE" if connected_wa_num else tool_active_state,
+            ),
+            ScoutToolSpec(
+                tool_id="human_jitter_engine",
+                id="human_jitter_engine",
+                label="Human Jitter",
+                description="Poisson Reading Delay & Typing Cadence",
+                scope="Poisson Reading Delay & Typing Cadence",
+                status=(
+                    "ACTIVE"
+                    if scout.state
+                    in {
+                        ScoutState.ACTIVE_EXTERNAL,
+                        ScoutState.SANDBOX_MATURING,
+                        ScoutState.STANDBY_READY,
+                    }
+                    else "LOCKED"
+                ),
+            ),
+            ScoutToolSpec(
+                tool_id="gemini_voice_ptt",
+                id="gemini_voice_ptt",
+                label="Voice PTT",
+                description="OGG/Opus Native Audio Note Synthesizer",
+                scope="OGG/Opus Native Audio Note Synthesizer",
+                status=(
+                    "ACTIVE"
+                    if scout.state
+                    in {ScoutState.ACTIVE_EXTERNAL, ScoutState.SANDBOX_MATURING}
+                    else "STANDBY"
+                ),
+            ),
+            ScoutToolSpec(
+                tool_id="honeycomb_pheromone",
+                id="honeycomb_pheromone",
+                label="Honeycomb Ledger",
+                description="Stigmergic Stage Map Read/Write",
+                scope="Stigmergic Stage Map Read/Write",
+                status="ACTIVE",
+            ),
+            ScoutToolSpec(
+                tool_id=focus_tuple[2],
+                id=focus_tuple[2],
+                label=focus_tuple[3],
+                description=f"Role Capability ({role})",
+                scope=f"Role Capability ({role})",
+                status=tool_active_state,
+            ),
+        ]
+
+        # Build Scout-specific logs from turns + work_log + runtime telemetry
+        logs: list[ScoutLogEvent] = []
+        turns = await hive_ledger.list_turns_for_scout(scout.scout_id, limit=6)
+        for t in turns:
+            ts = t.timestamp[11:19] if len(t.timestamp) >= 19 else t.timestamp
+            prompt_str = f'Sent: "{t.prompt_sent[:110]}"'
+            reply_str = f'Reply ({t.raw_rtt_ms:.0f}ms): "{t.response_received[:110]}"'
+            logs.append(
+                ScoutLogEvent(
+                    id=f"{t.turn_id}",
+                    timestamp=ts,
+                    category="TURN",
+                    stage_label=mission_spec.assigned_stage,
+                    prompt_or_action=prompt_str,
+                    response_or_detail=reply_str,
+                    actor=name,
+                    summary=f"{prompt_str} -> {reply_str}",
+                )
+            )
+
+        snap = await hive_ledger.get_hive_snapshot()
+        scout_match_ids = {scout.scout_id.lower(), name.lower()}
+        active_task_rec = next(
+            (
+                t
+                for t in snap.scout_tasks
+                if str(t.claimed_by_scout_id or "").lower() in scout_match_ids
+                and t.status in {ScoutTaskStatus.CLAIMED, ScoutTaskStatus.COMPLETED}
+            ),
+            None,
+        )
+        if active_task_rec is not None:
+            front_short_map = {
+                "front-1-surface": "Surface",
+                "front-2-routing": "Intent OR",
+                "front-3-fanout": "Tools",
+                "front-4-state-auth": "State/Auth",
+                "front-5-stress": "Synthesis",
+            }
+            f_short = front_short_map.get(active_task_rec.front_id.value, "Surface")
+            if active_task_rec.delegated_by_scout_id and active_task_rec.delegated_by_scout_id.lower() not in scout_match_ids:
+                short_del = active_task_rec.delegated_by_scout_id.replace("Scout-", "S-").replace("scout-", "S-")
+                active_task_badge = f"Handoff ← {short_del} · {f_short}"[:28]
+                handoff_from_scout = active_task_rec.delegated_by_scout_id
+            elif active_task_rec.task_type == ScoutTaskType.VERIFY_HYPOTHESIS:
+                active_task_badge = f"2/2 Verify · {f_short}"[:28]
+            elif active_task_rec.task_type == ScoutTaskType.AUTH_GATE_HANDOFF:
+                active_task_badge = f"Auth Handoff · {f_short}"[:28]
+            else:
+                active_task_badge = f"1/2 Pioneer · {f_short}"[:28]
+            active_front_id = active_task_rec.front_id.value
+            active_task_detail = (
+                active_task_rec.hypothesis
+                or active_task_rec.suggested_prompt
+                or active_task_detail
+            )
+
+        state_events_added = 0
+        for entry in snap.work_log:
+            meta_scout = str(entry.metadata.get("scout_id", ""))
+            if (
+                meta_scout == scout.scout_id
+                or name.lower() in entry.message.lower()
+                or scout.scout_id in entry.message
+            ):
+                ts = (
+                    entry.timestamp[11:19]
+                    if len(entry.timestamp) >= 19
+                    else entry.timestamp
+                )
+                logs.append(
+                    ScoutLogEvent(
+                        id=entry.log_id,
+                        timestamp=ts,
+                        category="STATE",
+                        stage_label=health_label,
+                        prompt_or_action=f"{entry.actor}: {entry.message}",
+                        response_or_detail=mission_spec.queen_directive,
+                        actor=entry.actor,
+                        summary=entry.message,
+                    )
+                )
+                state_events_added += 1
+
+        created_ts = (
+            scout.created_at[11:19]
+            if len(scout.created_at) >= 19
+            else scout.created_at
+        )
+        if state_events_added == 0:
+            state_msg = f"{name} ({role}) assigned to {mission_spec.assigned_stage} in state {scout.state.value}."
+            logs.append(
+                ScoutLogEvent(
+                    id=f"state-{scout.scout_id}",
+                    timestamp=created_ts,
+                    category="STATE",
+                    stage_label=health_label,
+                    prompt_or_action=state_msg,
+                    response_or_detail=mission_spec.queen_directive,
+                    actor="QueenOrchestrator",
+                    summary=state_msg,
+                )
+            )
+
+        # Include verified SQLite IdentityVault & Session Runtime record
+        vault_action = (
+            f"IdentityTriad {scout.scout_id} ({blob_bytes}B Fernet ciphertext) "
+            f"bound to {masked_wa_id}"
+        )
+        vault_detail = (
+            f"Route {proxy_asn} ({masked_ip}) · Transport {transport_label} · "
+            f"Pacing {jitter.upper()} (Ratchet #{ratchet_steps})"
+        )
+        logs.append(
+            ScoutLogEvent(
+                id=f"vault-{scout.scout_id}",
+                timestamp=created_ts,
+                category="VAULT",
+                stage_label=runtime_spec.status_label,
+                prompt_or_action=vault_action,
+                response_or_detail=vault_detail,
+                actor="IdentityVault",
+                summary=f"{vault_action} · {vault_detail}",
+            )
+        )
+
+        return ScoutProfileResponse(
+            scout_id=scout.scout_id,
+            display_name=name,
+            name=name,
+            role=role,
+            active_task_badge=active_task_badge,
+            active_task_detail=active_task_detail,
+            active_front_id=active_front_id,
+            handoff_from_scout=handoff_from_scout,
+            state=scout.state,
+            room_id=scout.room_id,
+            day_age=days_alive,
+            days_alive=days_alive,
+            maturity_score=scout.maturity_score,
+            heat_score=scout.heat_score,
+            sandbox_turns=scout.sandbox_turns,
+            jitter=jitter,
+            health_label=health_label,
+            microvm=runtime_spec,
+            runtime=runtime_spec,
+            mission=mission_spec,
+            identity=identity_spec,
+            tools=tools_list,
+            logs=logs[:28],
+            scout=scout,
+        )
+
     @app.post("/api/scouts/{scout_id}/transition", response_model=ScoutRecord)
     @app.post("/api/v1/scouts/{scout_id}/transition", response_model=ScoutRecord)
     async def post_transition_scout(
         scout_id: str, body: TransitionScoutRequest
     ) -> ScoutRecord:
         try:
-            scout = await hive_ledger.get_scout(scout_id)
+            scout = await _resolve_scout(scout_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        resolved_id = scout.scout_id
 
         try:
             persona = json.loads(scout.persona_json or "{}")
@@ -431,9 +2383,9 @@ def create_app(
             persona["healthLabel"] = "Standby"
             persona["jitter"] = "idle"
             persona["lastMessage"] = "Warmed up and ready in Standby Pool for Queen dispatch."
-            await hive_ledger.update_scout_heat(scout_id, set_value=0.05)
+            await hive_ledger.update_scout_heat(resolved_id, set_value=0.05)
         elif new_state == ScoutState.ACTIVE_EXTERNAL:
-            persona["activity"] = persona.get("flowerLabel") or "1. Discovery"
+            persona["activity"] = persona.get("flowerLabel") or "1. Surface & Scope"
             persona["healthLabel"] = "In Field"
             persona["jitter"] = "reading"
             persona["lastMessage"] = "Dispatched to active Garden mission."
@@ -450,13 +2402,13 @@ def create_app(
             ]
 
         await hive_ledger.update_scout_persona(
-            scout_id=scout_id,
+            scout_id=resolved_id,
             persona_json=json.dumps(persona, ensure_ascii=False),
             relationship_summary=str(persona.get("lastMessage", "")),
         )
         target_room = _room_for_state(new_state)
         return await hive_ledger.transition_scout_state(
-            scout_id=scout_id,
+            scout_id=resolved_id,
             new_state=new_state,
             room_id=target_room,
             reason=body.reason,
@@ -468,9 +2420,10 @@ def create_app(
         scout_id: str, body: ChecklistToggleRequest
     ) -> ScoutRecord:
         try:
-            scout = await hive_ledger.get_scout(scout_id)
+            scout = await _resolve_scout(scout_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        resolved_id = scout.scout_id
 
         try:
             persona = json.loads(scout.persona_json or "{}")
@@ -505,7 +2458,7 @@ def create_app(
         maturity = round(done_count / total_count, 2)
 
         updated_scout = await hive_ledger.update_scout_persona(
-            scout_id=scout_id,
+            scout_id=resolved_id,
             persona_json=json.dumps(persona, ensure_ascii=False),
             maturity_score=maturity,
         )
@@ -513,11 +2466,11 @@ def create_app(
             actor="Incubator",
             event_type="CHECKLIST_UPDATED",
             message=(
-                f"Scout {persona.get('name', scout_id)} checklist '{toggled_label}' "
+                f"Scout {persona.get('name', resolved_id)} checklist '{toggled_label}' "
                 f"marked {'complete' if toggled_done else 'pending'} ({done_count}/{total_count})."
             ),
             metadata={
-                "scout_id": scout_id,
+                "scout_id": resolved_id,
                 "item_id": body.item_id,
                 "done": toggled_done,
             },
@@ -542,10 +2495,88 @@ def create_app(
     async def post_queen_panic() -> QueenTerminalReply:
         return await hive_queen.handle_terminal_input("/panic")
 
+    @app.get("/api/incubator/credential-pool")
+    @app.get("/api/v1/incubator/credential-pool")
+    async def get_incubator_credential_pool() -> dict[str, Any]:
+        profiles = await incubator.list_credential_pool()
+        blocked_count = sum(
+            1 for p in profiles if p.get("auth_status") != "LINKED_VERIFIED"
+        )
+        linked_count = sum(
+            1 for p in profiles if p.get("auth_status") == "LINKED_VERIFIED"
+        )
+        return {
+            "ok": True,
+            "swarm_strategy": "ASYMMETRIC_BYOC_PLUS_BOUNDARY_SWARM",
+            "total_profiles": len(profiles),
+            "linked_verified_count": linked_count,
+            "gate_blocked_or_incubating_count": blocked_count,
+            "deep_graph_auth_scouts": linked_count,
+            "boundary_guest_scouts": blocked_count,
+            "profiles": profiles,
+        }
+
+    @app.post("/api/incubator/credential-pool")
+    @app.post("/api/v1/incubator/credential-pool")
+    async def post_incubator_credential_pool(
+        body: CredentialPoolUpdateRequest,
+    ) -> dict[str, Any]:
+        try:
+            updated = await incubator.upsert_credential_profile(
+                scout_id_or_session=body.scout_id_or_session,
+                updates=body.model_dump(exclude_none=True),
+            )
+            profiles = await incubator.list_credential_pool()
+            return {
+                "ok": True,
+                "updated_profile": updated,
+                "profiles": profiles,
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/queen/incubate-auth-gate")
+    @app.post("/api/v1/queen/incubate-auth-gate")
+    async def post_queen_incubate_auth_gate(
+        body: QueenIncubateAuthGateRequest,
+    ) -> dict[str, Any]:
+        try:
+            res = await incubator.incubate_auth_gate_for_scout(
+                scout_id_or_session=body.scout_id_or_session,
+                step_action=body.step_action,
+                otp_code_override=body.otp_code_override,
+                imap_password=body.imap_password,
+            )
+            profiles = await incubator.list_credential_pool()
+            res["profiles"] = profiles
+            return res
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
     @app.get("/api/inspector/{garden_target_id}", response_model=DiagnosticReport)
     @app.get("/api/v1/inspector/{garden_target_id}", response_model=DiagnosticReport)
     async def get_inspector_report(garden_target_id: str) -> DiagnosticReport:
         return await hive_inspector.generate_diagnostic_report(garden_target_id)
+
+    @app.get(
+        "/api/gardens/{garden_id}/langgraph",
+        response_model=LangGraphTopologyReport,
+    )
+    @app.get(
+        "/api/inspector/{garden_target_id}/langgraph",
+        response_model=LangGraphTopologyReport,
+    )
+    async def get_langgraph_topology(
+        garden_id: str | None = None,
+        garden_target_id: str | None = None,
+        wave: int | None = None,
+    ) -> LangGraphTopologyReport:
+        target = (garden_target_id or garden_id or "sandbox").strip()
+        return await hive_inspector.infer_langgraph_topology(
+            garden_target_id=target,
+            verification_wave=wave,
+        )
 
     @app.post("/api/hive/simulate-turn", response_model=HiveEfficiencyTelemetry)
     async def post_simulate_turn(
@@ -580,6 +2611,1791 @@ def create_app(
         await _calibrate_surgical_hive()
         return await hive_ledger.get_efficiency_telemetry(cfg)
 
+    @app.post("/api/hive/reset-zero", response_model=HiveSnapshot)
+    @app.post("/api/v1/hive/reset-zero", response_model=HiveSnapshot)
+    async def post_reset_zero() -> HiveSnapshot:
+        await _reset_hive_to_zero()
+        return await hive_ledger.get_hive_snapshot()
+
+    def _invalidate_genai_clients() -> None:
+        hive_queen.genai._client = None
+        hive_scheduler.genai._client = None
+        if getattr(hive_inspector, "genai", None) is not None:
+            hive_inspector.genai._client = None
+        if scout_runtime.genai is not None:
+            scout_runtime.genai._client = None
+
+    def _persist_env_file() -> None:
+        if not is_standalone_server:
+            return
+        env_path = Path(cfg.hive_env_file)
+        existing_lines: list[str] = []
+        if env_path.exists():
+            try:
+                existing_lines = env_path.read_text(encoding="utf-8").splitlines()
+            except Exception:
+                existing_lines = []
+        updates = {
+            "AI_PROVIDER": cfg.ai_provider,
+            "GEMINI_API_KEY": cfg.gemini_api_key,
+            "GCP_PROJECT_ID": cfg.gcp_project_id,
+            "GCP_LOCATION": cfg.gcp_location,
+            "GENAI_USE_ENTERPRISE": "true" if cfg.genai_use_enterprise else "false",
+            "GENAI_MODEL_FLASH": cfg.genai_model_flash,
+            "GENAI_MODEL_PRO": cfg.genai_model_pro,
+            "GENAI_THINKING_BUDGET_TOKENS": str(cfg.genai_thinking_budget_tokens),
+            "MULTIMODAL_VOICE_IMAGE_ENABLED": (
+                "true" if cfg.multimodal_voice_image_enabled else "false"
+            ),
+            "TRANSCRIBE_VOICE_NOTES": (
+                "true" if cfg.transcribe_voice_notes else "false"
+            ),
+            "SHARE_GARDEN_RECORDINGS": (
+                "true" if cfg.share_garden_recordings else "false"
+            ),
+            "SWARM_TELEMETRY": "true" if cfg.swarm_telemetry else "false",
+            "SCOUT_TRACES": "true" if cfg.scout_traces else "false",
+            "TRANSPORT_MODE": cfg.transport_mode,
+            "TARGET_WHATSAPP_NUMBER": cfg.target_whatsapp_number,
+            "DEFAULT_MISSION_INSTRUCTIONS": cfg.default_mission_instructions.replace(
+                "\n", " "
+            ),
+            "LU_MAGALU_WHATSAPP_NUMBER": cfg.lu_magalu_whatsapp_number,
+            "BYPASS_PROXY_GUARD_LOCAL": (
+                "true" if cfg.bypass_proxy_guard_local else "false"
+            ),
+            "LIVE_JITTER_SLEEP_SCALE": str(cfg.live_jitter_sleep_scale),
+            "WAHA_BASE_URL": cfg.waha_base_url,
+            "WAHA_API_KEY": cfg.waha_api_key,
+            "WHATSAPP_BRIDGE_URL": cfg.whatsapp_bridge_url,
+            "SANDBOX_MIN_TURNS": str(cfg.sandbox_min_turns),
+            "OPERATOR_WEBHOOK_URL": cfg.operator_webhook_url,
+            "TARGET_PACING_MIN_GAP_S": str(cfg.target_pacing_min_gap_s),
+            "TARGET_ACTIVE_SCOUTS": str(cfg.target_active_scouts),
+            "MAX_TURNS_PER_MISSION": str(cfg.max_turns_per_mission),
+            "SCOUT_HEAT_COOLDOWN_THRESHOLD": str(cfg.scout_heat_cooldown_threshold),
+            "HOMEOSTASIS_INTERVAL_S": str(cfg.homeostasis_interval_s),
+            "HIVE_MASTER_KEY": cfg.hive_master_key,
+        }
+        written_keys: set[str] = set()
+        new_lines: list[str] = []
+        for line in existing_lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                new_lines.append(line)
+                continue
+            k = stripped.split("=", 1)[0].strip()
+            if k in updates:
+                new_lines.append(f"{k}={updates[k]}")
+                written_keys.add(k)
+            else:
+                new_lines.append(line)
+        for k, v in updates.items():
+            if k not in written_keys:
+                new_lines.append(f"{k}={v}")
+        try:
+            env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
+    def _build_settings_response() -> HiveRuntimeSettingsResponse:
+        raw_key = cfg.gemini_api_key.strip()
+        has_key = bool(raw_key)
+        masked = (
+            f"{raw_key[:4]}••••••••••••{raw_key[-4:]}"
+            if len(raw_key) >= 10
+            else ("••••••••••••" if has_key else "")
+        )
+        effective_provider = cfg.ai_provider
+        if effective_provider not in {"gemini_studio", "vertex_ai", "local_simulation"}:
+            effective_provider = (
+                "vertex_ai"
+                if (cfg.gcp_project_id and cfg.genai_use_enterprise)
+                else "gemini_studio"
+            )
+        effective_target_number = (
+            cfg.target_whatsapp_number.strip()
+            or cfg.lu_magalu_whatsapp_number.strip()
+        )
+        return HiveRuntimeSettingsResponse(
+            ai_provider=effective_provider,
+            has_api_key=has_key,
+            masked_api_key=masked,
+            gcp_project_id=cfg.gcp_project_id,
+            gcp_location=cfg.gcp_location,
+            primary_model=cfg.genai_model_flash,
+            queen_model=cfg.genai_model_pro,
+            warmup_model=cfg.genai_model_flash_lite,
+            tts_model=cfg.genai_model_tts,
+            queen_reasoning_enabled=cfg.genai_thinking_budget_tokens > 0,
+            multimodal_voice_image_enabled=cfg.multimodal_voice_image_enabled,
+            whatsapp_bridge_url=cfg.whatsapp_bridge_url,
+            target_whatsapp_number=effective_target_number,
+            default_mission_instructions=cfg.default_mission_instructions,
+            residential_route_guard=not cfg.bypass_proxy_guard_local,
+            sandbox_min_turns=cfg.sandbox_min_turns,
+            operator_webhook_url=cfg.operator_webhook_url,
+            target_pacing_min_gap_s=cfg.target_pacing_min_gap_s,
+            target_active_scouts=cfg.target_active_scouts,
+            max_turns_per_mission=cfg.max_turns_per_mission,
+            auto_thermal_cooldown=cfg.scout_heat_cooldown_threshold <= 0.75,
+            homeostasis_interval_s=cfg.homeostasis_interval_s,
+            transcribe_voice_notes=cfg.transcribe_voice_notes,
+            share_garden_recordings=cfg.share_garden_recordings,
+            swarm_telemetry=cfg.swarm_telemetry,
+            scout_traces=cfg.scout_traces,
+        )
+
+    @app.get("/api/settings", response_model=HiveRuntimeSettingsResponse)
+    @app.get("/api/v1/settings", response_model=HiveRuntimeSettingsResponse)
+    async def get_hive_settings() -> HiveRuntimeSettingsResponse:
+        return _build_settings_response()
+
+    @app.post("/api/settings", response_model=HiveRuntimeSettingsResponse)
+    @app.post("/api/v1/settings", response_model=HiveRuntimeSettingsResponse)
+    async def post_hive_settings(
+        body: HiveRuntimeSettingsPayload,
+    ) -> HiveRuntimeSettingsResponse:
+        cfg.ai_provider = body.ai_provider.strip() or "gemini_studio"
+        if body.api_key.strip():
+            cfg.gemini_api_key = body.api_key.strip()
+            if cfg.ai_provider == "local_simulation":
+                cfg.ai_provider = "gemini_studio"
+        cfg.gcp_project_id = body.gcp_project_id.strip()
+        cfg.gcp_location = body.gcp_location.strip() or "us-central1"
+        cfg.genai_use_enterprise = cfg.ai_provider == "vertex_ai"
+
+        clean_model = GenAIGateway.resolve_model(
+            body.primary_model.strip(), fallback_alias="gemini-flash-latest"
+        )
+        cfg.genai_model_flash = clean_model
+        cfg.vertex_model_flash = clean_model
+        if clean_model in {"gemini-3.1-pro-preview", "gemini-pro-latest"}:
+            cfg.genai_model_pro = clean_model
+            cfg.vertex_model_pro = clean_model
+        cfg.genai_thinking_budget_tokens = (
+            1024 if body.queen_reasoning_enabled else 0
+        )
+
+        cfg.multimodal_voice_image_enabled = body.multimodal_voice_image_enabled
+        cfg.transcribe_voice_notes = body.transcribe_voice_notes
+        cfg.share_garden_recordings = body.share_garden_recordings
+        cfg.swarm_telemetry = body.swarm_telemetry
+        cfg.scout_traces = body.scout_traces
+        cfg.bypass_proxy_guard_local = not body.residential_route_guard
+
+        next_bridge = body.whatsapp_bridge_url.strip() or "http://localhost:3000"
+        cfg.whatsapp_bridge_url = next_bridge
+        cfg.waha_base_url = next_bridge
+        clean_target_num = "".join(
+            ch for ch in body.target_whatsapp_number if ch.isdigit()
+        )
+        cfg.target_whatsapp_number = clean_target_num
+        cfg.lu_magalu_whatsapp_number = clean_target_num
+        cfg.default_mission_instructions = body.default_mission_instructions.strip()
+        cfg.sandbox_min_turns = max(10, min(120, body.sandbox_min_turns))
+        cfg.operator_webhook_url = body.operator_webhook_url.strip()
+        cfg.target_pacing_min_gap_s = max(
+            0.5, min(10.0, round(body.target_pacing_min_gap_s, 1))
+        )
+        cfg.target_active_scouts = max(3, min(30, body.target_active_scouts))
+        cfg.max_turns_per_mission = max(5, min(50, body.max_turns_per_mission))
+        cfg.homeostasis_interval_s = max(
+            1.0, min(30.0, round(body.homeostasis_interval_s, 1))
+        )
+        cfg.scout_heat_cooldown_threshold = (
+            0.70 if body.auto_thermal_cooldown else 0.99
+        )
+
+        _invalidate_genai_clients()
+        await hive_ledger.upsert_hive_config(
+            target_active_scouts=cfg.target_active_scouts
+        )
+        settings_resp = _build_settings_response()
+        await hive_ledger.save_runtime_settings(settings_resp.model_dump())
+        _persist_env_file()
+        await hive_ledger.append_work_log(
+            actor="Settings",
+            event_type="SETTINGS_UPDATED",
+            message=(
+                f"Settings saved: provider={cfg.ai_provider}, "
+                f"model={cfg.genai_model_flash}, scouts={cfg.target_active_scouts}, "
+                f"pacing={cfg.target_pacing_min_gap_s}s."
+            ),
+            metadata={
+                "provider": cfg.ai_provider,
+                "model": cfg.genai_model_flash,
+                "target_active_scouts": cfg.target_active_scouts,
+            },
+        )
+        return settings_resp
+
+    @app.post(
+        "/api/settings/test-connection", response_model=ConnectionTestResponse
+    )
+    @app.post(
+        "/api/v1/settings/test-connection", response_model=ConnectionTestResponse
+    )
+    async def post_test_connection(
+        body: ConnectionTestRequest,
+    ) -> ConnectionTestResponse:
+        effective_key = body.api_key.strip() or cfg.gemini_api_key.strip()
+        model_name = GenAIGateway.resolve_model(
+            body.primary_model.strip() or cfg.genai_model_flash,
+            fallback_alias="gemini-flash-latest",
+        )
+        provider = body.ai_provider.strip() or "gemini_studio"
+        if provider == "local_simulation" or (
+            not effective_key and not cfg.gcp_project_id
+        ):
+            return ConnectionTestResponse(
+                ok=True,
+                mode="simulation",
+                model=model_name,
+                latency_ms=18,
+                message=f"Deterministic simulation ready ({model_name}). Paste a Gemini API key to switch to live cloud calls.",
+            )
+
+        prev_key = cfg.gemini_api_key
+        prev_provider = cfg.ai_provider
+        prev_enterprise = cfg.genai_use_enterprise
+        try:
+            if body.api_key.strip():
+                cfg.gemini_api_key = body.api_key.strip()
+            cfg.ai_provider = provider
+            cfg.genai_use_enterprise = provider == "vertex_ai"
+            _invalidate_genai_clients()
+            verify = await hive_queen.genai.verify_connection(test_model=model_name)
+        finally:
+            if not body.api_key.strip():
+                cfg.gemini_api_key = prev_key
+            cfg.ai_provider = prev_provider
+            cfg.genai_use_enterprise = prev_enterprise
+            _invalidate_genai_clients()
+
+        resolved_model = str(verify.get("model") or model_name)
+        if verify.get("ok"):
+            sample = str(verify.get("sample_reply") or "").strip()
+            snippet = f' — "{sample[:80]}"' if sample else ""
+            return ConnectionTestResponse(
+                ok=True,
+                mode="live",
+                model=resolved_model,
+                latency_ms=int(verify.get("latency_ms", 120)),
+                message=f"Verified live Gemini connection for {resolved_model}{snippet}",
+            )
+        err_msg = str(verify.get("error") or "Authentication failed.")
+        return ConnectionTestResponse(
+            ok=False,
+            mode="live",
+            model=resolved_model,
+            latency_ms=int(verify.get("latency_ms", 0)),
+            message=f"Connection check failed for {resolved_model}: {err_msg[:140]}",
+        )
+
+    class OnboardingConfigPayload(BaseModel):
+        gemini_api_key: str | None = None
+        genai_model_flash: str | None = None
+        genai_model_pro: str | None = None
+        transport_mode: str | None = None
+        lu_magalu_whatsapp_number: str | None = None
+        bypass_proxy_guard_local: bool | None = None
+        live_jitter_sleep_scale: float | None = None
+        waha_base_url: str | None = None
+        waha_api_key: str | None = None
+        whatsapp_bridge_url: str | None = None
+        persist_env: bool = True
+
+    class OnboardingTestGeminiPayload(BaseModel):
+        gemini_api_key: str = ""
+        model_flash: str = "gemini-flash-latest"
+        model_pro: str = "gemini-pro-latest"
+
+    class OnboardingWhatsAppConnectPayload(BaseModel):
+        reset: bool = False
+        waha_url: str | None = None
+        waha_session: str | None = None
+
+    class OnboardingTestLuPayload(BaseModel):
+        scout_id: str = "Scout-001"
+        custom_message: str = ""
+        opening_message: str = ""
+        target_number: str = ""
+        stage_id: str = ""
+        stage_index: int | None = None
+
+    class SyncLiveWhatsAppPayload(BaseModel):
+        reset_stages: bool = False
+
+    async def _build_onboarding_status() -> dict[str, Any]:
+        snap = await hive_ledger.get_hive_snapshot()
+        if str(cfg.transport_mode).upper() == "SIMULATED":
+            bridge_online, waha_sessions = False, []
+        else:
+            bridge_online, waha_sessions, _ = await hybrid_transport.list_waha_sessions(
+                cfg.waha_base_url or cfg.whatsapp_bridge_url
+            )
+            if bridge_online and waha_sessions:
+                connected_bridge_names = {
+                    str(ws.get("name") or ws.get("scout_id") or "").lower()
+                    for ws in waha_sessions
+                    if isinstance(ws, dict)
+                    and str(ws.get("status") or ws.get("state") or "").upper()
+                    in {"CONNECTED", "WORKING"}
+                } & {"maya", "bia", "luna", "nina", "flora"}
+                if connected_bridge_names and len(snap.scouts) < len(connected_bridge_names):
+                    try:
+                        await _sync_live_whatsapp_hive(reset_stages=False)
+                        snap = await hive_ledger.get_hive_snapshot()
+                    except Exception:
+                        pass
+
+        raw_key = cfg.gemini_api_key.strip()
+        gemini_configured = bool(raw_key or cfg.gcp_project_id.strip())
+        masked_key = (
+            f"{raw_key[:4]}••••••••••••{raw_key[-4:]}"
+            if len(raw_key) >= 10
+            else ("••••••••" if raw_key else "")
+        )
+        raw_waha_key = cfg.waha_api_key.strip()
+        masked_waha_key = (
+            f"{raw_waha_key[:3]}••••{raw_waha_key[-3:]}"
+            if len(raw_waha_key) >= 7
+            else ("••••" if raw_waha_key else "")
+        )
+
+        scouts_status: list[dict[str, Any]] = []
+        connected_count = 0
+        standby_or_active_count = 0
+
+        # Index WAHA sessions by name
+        sessions_by_name: dict[str, dict[str, Any]] = {
+            str(s.get("name") or s.get("scout_id")): dict(s)
+            for s in waha_sessions
+            if isinstance(s, dict) and (s.get("name") or s.get("scout_id"))
+        }
+
+        for idx, s in enumerate(snap.scouts):
+            try:
+                p = json.loads(s.persona_json or "{}")
+                if not isinstance(p, dict):
+                    p = {}
+            except json.JSONDecodeError:
+                p = {}
+            name = str(p.get("name") or s.scout_id)
+            role = str(p.get("role") or "Explorer")
+            if s.state in {ScoutState.STANDBY_READY, ScoutState.ACTIVE_EXTERNAL}:
+                standby_or_active_count += 1
+
+            scout_to_wa_alias = {
+                "scout-001": "maya",
+                "scout-002": "bia",
+                "scout-003": "luna",
+                "scout-004": "nina",
+                "scout-005": "flora",
+                "scout-006": "iris",
+                "scout-007": "aurora",
+                "scout-008": "clara",
+            }
+            default_session_slug = name.lower().replace(" ", "-")
+            wa_alias_slug = scout_to_wa_alias.get(default_session_slug, default_session_slug)
+            has_explicit_binding = s.scout_id in hybrid_transport.scout_bindings
+            binding = hybrid_transport.get_scout_binding(s.scout_id)
+            waha_url = str(p.get("wahaUrl") or binding.get("waha_url") or cfg.waha_base_url)
+
+            matched_sess = (
+                (sessions_by_name.get(str(p.get("wahaSession"))) if p.get("wahaSession") else None)
+                or (sessions_by_name.get(str(binding.get("waha_session"))) if has_explicit_binding else None)
+                or sessions_by_name.get(wa_alias_slug)
+                or sessions_by_name.get(default_session_slug)
+                or sessions_by_name.get(s.scout_id)
+                or sessions_by_name.get(name.lower())
+                or (
+                    sessions_by_name.get("default")
+                    if (
+                        hybrid_transport.waha_edition == "CORE_SINGLE_SESSION"
+                        and idx == 0
+                    )
+                    else None
+                )
+                or {}
+            )
+            waha_session = str(
+                matched_sess.get("name")
+                or p.get("wahaSession")
+                or (binding.get("waha_session") if has_explicit_binding else None)
+                or wa_alias_slug
+            )
+            hybrid_transport.set_scout_binding(
+                s.scout_id, waha_url=waha_url, waha_session=waha_session
+            )
+
+            raw_st = str(
+                matched_sess.get("status") or matched_sess.get("state") or "STOPPED"
+            ).upper()
+            wa_status = (
+                raw_st
+                if raw_st in {"CONNECTED", "QR_READY", "CONNECTING", "DISCONNECTED"}
+                else hybrid_transport._map_waha_status(raw_st)
+            )
+            wa_num, push_name = hybrid_transport._extract_wa_number(matched_sess)
+            wa_number = (
+                wa_num
+                or matched_sess.get("wa_number")
+                or p.get("connectedWaNumber")
+                or binding.get("wa_number")
+                or None
+            )
+            cred_prof = (
+                p.get("credentialProfile")
+                if isinstance(p.get("credentialProfile"), dict)
+                else {}
+            )
+            is_cpf_authenticated = bool(
+                waha_session == "maya"
+                or name.lower() in {"scout-001", "maya"}
+                or p.get("cpfAuthenticated") is True
+                or str(cred_prof.get("auth_status") or "").upper() == "LINKED_VERIFIED"
+            )
+            effective_scout_state = s.state.value
+            if wa_status == "CONNECTED":
+                connected_count += 1
+                cfg.transport_mode = "LIVE_WHATSAPP"
+                if is_cpf_authenticated:
+                    if s.state != ScoutState.ACTIVE_EXTERNAL:
+                        standby_or_active_count += 1
+                        effective_scout_state = ScoutState.ACTIVE_EXTERNAL.value
+                else:
+                    if s.state in {ScoutState.INCUBATING, ScoutState.ACTIVE_EXTERNAL}:
+                        standby_or_active_count += 1
+                        effective_scout_state = ScoutState.STANDBY_READY.value
+                wa_num_str = str(wa_number or "")
+                push_str = str(push_name or "")
+                hybrid_transport.set_scout_binding(
+                    s.scout_id,
+                    waha_url=waha_url,
+                    waha_session=waha_session,
+                    wa_number=wa_num_str,
+                    push_name=push_str,
+                )
+                if wa_num_str:
+                    ddd_map = {
+                        "11": "SP-BR",
+                        "12": "SP-BR",
+                        "13": "SP-BR",
+                        "19": "SP-BR",
+                        "21": "RJ-BR",
+                        "31": "MG-BR",
+                        "41": "PR-BR",
+                        "48": "SC-BR",
+                        "51": "RS-BR",
+                        "61": "DF-BR",
+                        "71": "BA-BR",
+                        "81": "PE-BR",
+                        "85": "CE-BR",
+                    }
+                    ddd = wa_num_str[2:4] if wa_num_str.startswith("55") and len(wa_num_str) >= 10 else ""
+                    inferred_region = ddd_map.get(ddd, p.get("region", "SP-BR"))
+                    if (
+                        p.get("connectedWaNumber") != wa_num_str
+                        or p.get("wahaSession") != waha_session
+                        or p.get("region") != inferred_region
+                    ):
+                        p["connectedWaNumber"] = wa_num_str
+                        if push_str:
+                            p["connectedPushName"] = push_str
+                        p["wahaSession"] = waha_session
+                        p["region"] = inferred_region
+                        try:
+                            await hive_ledger.update_scout_persona(
+                                scout_id=s.scout_id,
+                                persona_json=json.dumps(p, ensure_ascii=False),
+                            )
+                        except Exception:
+                            pass
+
+            scouts_status.append(
+                {
+                    "scout_id": s.scout_id,
+                    "ui_id": f"bee-{name.lower()}",
+                    "name": name,
+                    "display_name": p.get("displayName") or name,
+                    "role": role,
+                    "persona_title": role,
+                    "state": effective_scout_state,
+                    "cpf_authenticated": is_cpf_authenticated,
+                    "warmup_turns": s.sandbox_turns,
+                    "waha_url": waha_url,
+                    "waha_session": waha_session,
+                    "wa_status": wa_status,
+                    "wa_number": wa_number,
+                    "wa_phone": wa_number,
+                    "push_name": push_name or p.get("connectedPushName"),
+                    "qr_data_url": matched_sess.get("qr_data_url"),
+                    "last_error": matched_sess.get("last_error"),
+                }
+            )
+
+        if any(
+            st.get("wa_status") == "CONNECTED"
+            and next((sc for sc in snap.scouts if sc.scout_id == st["scout_id"]), None)
+            is not None
+            and (
+                (
+                    st.get("cpf_authenticated")
+                    and next(sc for sc in snap.scouts if sc.scout_id == st["scout_id"]).state
+                    != ScoutState.ACTIVE_EXTERNAL
+                )
+                or (
+                    not st.get("cpf_authenticated")
+                    and next(sc for sc in snap.scouts if sc.scout_id == st["scout_id"]).state
+                    in {ScoutState.INCUBATING, ScoutState.ACTIVE_EXTERNAL}
+                )
+            )
+            for st in scouts_status
+        ):
+            try:
+                await _sync_live_whatsapp_hive(reset_stages=False)
+            except Exception:
+                pass
+
+        raw_target_num = (
+            cfg.target_whatsapp_number.strip()
+            or cfg.lu_magalu_whatsapp_number.strip()
+        )
+        target_digits = "".join(ch for ch in raw_target_num if ch.isdigit())
+        has_target_turn = any(
+            "handshake" in e.event_type.lower() or "target" in e.message.lower()
+            for e in snap.work_log[:25]
+        )
+
+        checklist = [
+            {
+                "id": "vault-db",
+                "title": "1. Honeycomb SQLite WAL & AES-256-GCM Vault",
+                "subtitle": "Local encrypted credential vault & stigmergic ledger initialized.",
+                "description": "Local encrypted credential vault & stigmergic ledger initialized.",
+                "done": True,
+                "status_label": "READY",
+                "status_badge": "READY",
+            },
+            {
+                "id": "gemini-key",
+                "title": "2. Gemini API Key (Queen & Scouts Brain)",
+                "subtitle": (
+                    f"Active models: {cfg.genai_model_flash} (Scouts) & {cfg.genai_model_pro} (Queen)."
+                    if gemini_configured
+                    else "Paste your Google AI Studio API key so Scouts converse naturally in PT-BR."
+                ),
+                "description": (
+                    f"Active models: {cfg.genai_model_flash} (Scouts) & {cfg.genai_model_pro} (Queen)."
+                    if gemini_configured
+                    else "Paste your Google AI Studio API key so Scouts converse naturally in PT-BR."
+                ),
+                "done": gemini_configured,
+                "status_label": "CONFIGURED" if gemini_configured else "SIMULATION",
+                "status_badge": "CONFIGURED" if gemini_configured else "SIMULATION",
+            },
+            {
+                "id": "whatsapp-qr",
+                "title": "3. Per-Scout WhatsApp QR Pairing (WAHA HTTP API)",
+                "subtitle": (
+                    f"{connected_count} Scout WhatsApp number(s) authenticated via WAHA QR Code."
+                    if connected_count > 0
+                    else (
+                        f"WAHA online at {cfg.waha_base_url} — authenticate QR Code inside each Scout or below."
+                        if bridge_online
+                        else f"Start WAHA on {cfg.waha_base_url} ('docker compose -f docker-compose.waha.yml up -d') and scan QR Code."
+                    )
+                ),
+                "description": (
+                    f"{connected_count} Scout WhatsApp number(s) authenticated via WAHA QR Code."
+                    if connected_count > 0
+                    else (
+                        f"WAHA online at {cfg.waha_base_url} — authenticate QR Code inside each Scout or below."
+                        if bridge_online
+                        else f"Start WAHA on {cfg.waha_base_url} ('docker compose -f docker-compose.waha.yml up -d') and scan QR Code."
+                    )
+                ),
+                "done": connected_count > 0,
+                "status_label": (
+                    f"{connected_count} CONNECTED"
+                    if connected_count > 0
+                    else ("WAHA ONLINE" if bridge_online else "WAHA OFFLINE")
+                ),
+                "status_badge": (
+                    f"{connected_count} CONNECTED"
+                    if connected_count > 0
+                    else ("WAHA ONLINE" if bridge_online else "WAHA OFFLINE")
+                ),
+            },
+            {
+                "id": "target-guard",
+                "title": "4. Target Allowlist & Human Jitter",
+                "subtitle": (
+                    f"Locked to +{target_digits} · Human Jitter scale {cfg.live_jitter_sleep_scale}x · "
+                    f"{standby_or_active_count} Scouts ready."
+                    if target_digits
+                    else f"Configure target WhatsApp number · Human Jitter scale {cfg.live_jitter_sleep_scale}x · {standby_or_active_count} Scouts ready."
+                ),
+                "description": (
+                    f"Locked to +{target_digits} · Human Jitter scale {cfg.live_jitter_sleep_scale}x · "
+                    f"{standby_or_active_count} Scouts ready."
+                    if target_digits
+                    else f"Configure target WhatsApp number · Human Jitter scale {cfg.live_jitter_sleep_scale}x · {standby_or_active_count} Scouts ready."
+                ),
+                "done": (len(target_digits) >= 10 or cfg.bypass_proxy_guard_local) and standby_or_active_count > 0,
+                "status_label": "GUARD ACTIVE" if len(target_digits) >= 10 else ("DEV BYPASS" if cfg.bypass_proxy_guard_local else "SET TARGET"),
+                "status_badge": "GUARD ACTIVE" if len(target_digits) >= 10 else ("DEV BYPASS" if cfg.bypass_proxy_guard_local else "SET TARGET"),
+            },
+            {
+                "id": "live-test",
+                "title": "5. First Handshake with Target Channel & Swarm Launch",
+                "subtitle": "Send a live test message to the configured target number and dispatch the Swarm.",
+                "description": "Send a live test message to the configured target number and dispatch the Swarm.",
+                "done": has_target_turn,
+                "status_label": (
+                    "VERIFIED" if has_target_turn else "READY TO TEST"
+                ),
+                "status_badge": (
+                    "VERIFIED" if has_target_turn else "READY TO TEST"
+                ),
+            },
+        ]
+
+        return {
+            "ai_provider": cfg.ai_provider,
+            "gemini_configured": gemini_configured,
+            "masked_gemini_key": masked_key,
+            "gemini_key_masked": masked_key,
+            "genai_model_flash": cfg.genai_model_flash,
+            "genai_model_pro": cfg.genai_model_pro,
+            "transport_mode": cfg.transport_mode,
+            "bridge_online": bridge_online,
+            "bridge_url": cfg.waha_base_url,
+            "waha_base_url": cfg.waha_base_url,
+            "has_waha_api_key": bool(raw_waha_key),
+            "masked_waha_api_key": masked_waha_key,
+            "waha_edition": hybrid_transport.waha_edition,
+            "connected_whatsapp_count": connected_count,
+            "connected_scouts_count": connected_count,
+            "standby_or_active_count": standby_or_active_count,
+            "lu_magalu_whatsapp_number": raw_target_num,
+            "bypass_proxy_guard_local": cfg.bypass_proxy_guard_local,
+            "live_jitter_sleep_scale": cfg.live_jitter_sleep_scale,
+            "scouts": scouts_status,
+            "checklist": checklist,
+        }
+
+    @app.get("/api/onboarding/status")
+    async def get_onboarding_status() -> dict[str, Any]:
+        return await _build_onboarding_status()
+
+    @app.post("/api/onboarding/config")
+    async def post_onboarding_config(body: OnboardingConfigPayload) -> dict[str, Any]:
+        if body.gemini_api_key is not None and body.gemini_api_key.strip():
+            cfg.gemini_api_key = body.gemini_api_key.strip()
+            cfg.genai_use_enterprise = False
+            if cfg.ai_provider == "local_simulation":
+                cfg.ai_provider = "gemini_studio"
+        if body.genai_model_flash is not None and body.genai_model_flash.strip():
+            cfg.genai_model_flash = GenAIGateway.resolve_model(
+                body.genai_model_flash.strip(), fallback_alias="gemini-flash-latest"
+            )
+            cfg.vertex_model_flash = cfg.genai_model_flash
+        if body.genai_model_pro is not None and body.genai_model_pro.strip():
+            cfg.genai_model_pro = GenAIGateway.resolve_model(
+                body.genai_model_pro.strip(), fallback_alias="gemini-pro-latest"
+            )
+            cfg.vertex_model_pro = cfg.genai_model_pro
+        if body.transport_mode is not None and body.transport_mode.strip():
+            cfg.transport_mode = body.transport_mode.strip().upper()
+        if (
+            body.lu_magalu_whatsapp_number is not None
+            and body.lu_magalu_whatsapp_number.strip()
+        ):
+            cfg.lu_magalu_whatsapp_number = body.lu_magalu_whatsapp_number.strip()
+            cfg.target_whatsapp_number = body.lu_magalu_whatsapp_number.strip()
+        if body.bypass_proxy_guard_local is not None:
+            cfg.bypass_proxy_guard_local = body.bypass_proxy_guard_local
+        if body.live_jitter_sleep_scale is not None:
+            cfg.live_jitter_sleep_scale = max(
+                0.0, min(2.0, float(body.live_jitter_sleep_scale))
+            )
+        next_waha_url = (body.waha_base_url or body.whatsapp_bridge_url or "").strip()
+        if next_waha_url:
+            cfg.waha_base_url = next_waha_url
+            cfg.whatsapp_bridge_url = next_waha_url
+        if body.waha_api_key is not None:
+            cfg.waha_api_key = body.waha_api_key.strip()
+
+        # Reset cached genai clients so new API key / models take effect immediately
+        _invalidate_genai_clients()
+
+        if body.persist_env:
+            _persist_env_file()
+            settings_resp = _build_settings_response()
+            await hive_ledger.save_runtime_settings(settings_resp.model_dump())
+
+        await hive_ledger.append_work_log(
+            actor="Onboarding",
+            event_type="ONBOARDING_CONFIG_UPDATED",
+            message=(
+                f"Setup updated: mode={cfg.transport_mode}, "
+                f"waha={cfg.waha_base_url}, model={cfg.genai_model_flash}, target={cfg.lu_magalu_whatsapp_number}."
+            ),
+            metadata={
+                "transport_mode": cfg.transport_mode,
+                "waha_base_url": cfg.waha_base_url,
+                "genai_model_flash": cfg.genai_model_flash,
+                "lu_magalu_whatsapp_number": cfg.lu_magalu_whatsapp_number,
+            },
+        )
+        return await _build_onboarding_status()
+
+    @app.post("/api/onboarding/test-gemini")
+    async def post_onboarding_test_gemini(
+        body: OnboardingTestGeminiPayload,
+    ) -> dict[str, Any]:
+        if body.gemini_api_key.strip():
+            cfg.gemini_api_key = body.gemini_api_key.strip()
+        if cfg.gemini_api_key.strip():
+            cfg.genai_use_enterprise = False
+            if cfg.ai_provider == "local_simulation":
+                cfg.ai_provider = "gemini_studio"
+        if body.model_flash.strip():
+            cfg.genai_model_flash = GenAIGateway.resolve_model(
+                body.model_flash.strip(), fallback_alias="gemini-flash-latest"
+            )
+            cfg.vertex_model_flash = cfg.genai_model_flash
+        if body.model_pro.strip():
+            cfg.genai_model_pro = GenAIGateway.resolve_model(
+                body.model_pro.strip(), fallback_alias="gemini-pro-latest"
+            )
+            cfg.vertex_model_pro = cfg.genai_model_pro
+
+        _invalidate_genai_clients()
+
+        result = await hive_queen.genai.verify_connection(
+            test_model=cfg.genai_model_flash
+        )
+        if result.get("ok") and result.get("model"):
+            cfg.genai_model_flash = str(result["model"])
+            cfg.vertex_model_flash = cfg.genai_model_flash
+        if result.get("ok"):
+            _persist_env_file()
+            settings_resp = _build_settings_response()
+            await hive_ledger.save_runtime_settings(settings_resp.model_dump())
+            await hive_ledger.append_work_log(
+                actor="Onboarding",
+                event_type="GEMINI_KEY_VERIFIED",
+                message=(
+                    f"Gemini API verified ({result['model']} in {result['latency_ms']}ms): "
+                    f'"{str(result.get("sample_reply", ""))[:90]}"'
+                ),
+                metadata=result,
+            )
+        return result
+
+    @app.post("/api/onboarding/whatsapp/{scout_id}/connect")
+    async def post_onboarding_whatsapp_connect(
+        scout_id: str, body: OnboardingWhatsAppConnectPayload
+    ) -> dict[str, Any]:
+        try:
+            scout = await _resolve_scout(scout_id)
+            resolved_id = scout.scout_id
+        except KeyError:
+            scout = None
+            resolved_id = scout_id.strip()
+
+        effective_session = body.waha_session.strip()
+        if not effective_session and scout is not None:
+            try:
+                p_init = json.loads(scout.persona_json or "{}")
+                if isinstance(p_init, dict):
+                    effective_session = str(
+                        p_init.get("wahaSession")
+                        or str(p_init.get("name") or resolved_id).lower().replace(" ", "-")
+                    )
+            except Exception:
+                effective_session = resolved_id
+
+        status_data = await hybrid_transport.connect_scout_waha(
+            scout_id=resolved_id,
+            waha_url=body.waha_url,
+            waha_session=effective_session,
+            reset=body.reset,
+        )
+        if scout is not None:
+            try:
+                p = json.loads(scout.persona_json or "{}")
+                if isinstance(p, dict):
+                    p["wahaUrl"] = status_data.get("waha_url") or cfg.waha_base_url
+                    p["wahaSession"] = status_data.get("waha_session") or resolved_id
+                    if status_data.get("wa_number"):
+                        p["connectedWaNumber"] = status_data["wa_number"]
+                    if status_data.get("push_name"):
+                        p["connectedPushName"] = status_data["push_name"]
+                    await hive_ledger.update_scout_persona(
+                        scout_id=resolved_id,
+                        persona_json=json.dumps(p, ensure_ascii=False),
+                    )
+                if (
+                    str(status_data.get("status", "")).upper() == "CONNECTED"
+                    and scout.state != ScoutState.ACTIVE_EXTERNAL
+                ):
+                    await _sync_live_whatsapp_hive(reset_stages=False)
+            except Exception:
+                pass
+        return status_data
+
+    @app.get("/api/onboarding/whatsapp/{scout_id}/status")
+    async def get_onboarding_whatsapp_status(scout_id: str) -> dict[str, Any]:
+        try:
+            scout = await _resolve_scout(scout_id)
+            resolved_id = scout.scout_id
+        except KeyError:
+            scout = None
+            resolved_id = scout_id.strip()
+
+        if scout is not None and resolved_id not in hybrid_transport.scout_bindings:
+            try:
+                p_init = json.loads(scout.persona_json or "{}")
+                if isinstance(p_init, dict):
+                    sess_slug = str(
+                        p_init.get("wahaSession")
+                        or str(p_init.get("name") or resolved_id).lower().replace(" ", "-")
+                    )
+                    hybrid_transport.set_scout_binding(
+                        resolved_id,
+                        waha_url=str(p_init.get("wahaUrl") or cfg.waha_base_url),
+                        waha_session=sess_slug,
+                    )
+            except Exception:
+                pass
+
+        data = await hybrid_transport.get_scout_waha_status(resolved_id)
+        if (
+            str(data.get("status", "")).upper() == "CONNECTED"
+            and scout is not None
+        ):
+            cfg.transport_mode = "LIVE_WHATSAPP"
+            wa_num = str(data.get("wa_number") or "")
+            push_name = str(data.get("push_name") or "")
+            try:
+                p = json.loads(scout.persona_json or "{}")
+                if isinstance(p, dict):
+                    changed = False
+                    if wa_num and p.get("connectedWaNumber") != wa_num:
+                        p["connectedWaNumber"] = wa_num
+                        changed = True
+                    if push_name and p.get("connectedPushName") != push_name:
+                        p["connectedPushName"] = push_name
+                        changed = True
+                    if data.get("waha_session") and p.get("wahaSession") != data.get("waha_session"):
+                        p["wahaSession"] = data.get("waha_session")
+                        changed = True
+                    if changed:
+                        await hive_ledger.update_scout_persona(
+                            scout_id=resolved_id,
+                            persona_json=json.dumps(p, ensure_ascii=False),
+                        )
+                if scout.state != ScoutState.ACTIVE_EXTERNAL:
+                    await _sync_live_whatsapp_hive(reset_stages=False)
+            except Exception:
+                pass
+        return data
+
+    @app.post("/api/onboarding/whatsapp/{scout_id}/disconnect")
+    async def post_onboarding_whatsapp_disconnect(scout_id: str) -> dict[str, Any]:
+        try:
+            scout = await _resolve_scout(scout_id)
+            resolved_id = scout.scout_id
+        except KeyError:
+            scout = None
+            resolved_id = scout_id.strip()
+
+        if scout is not None and resolved_id not in hybrid_transport.scout_bindings:
+            try:
+                p_init = json.loads(scout.persona_json or "{}")
+                if isinstance(p_init, dict):
+                    sess_slug = str(
+                        p_init.get("wahaSession")
+                        or str(p_init.get("name") or resolved_id).lower().replace(" ", "-")
+                    )
+                    hybrid_transport.set_scout_binding(
+                        resolved_id,
+                        waha_url=str(p_init.get("wahaUrl") or cfg.waha_base_url),
+                        waha_session=sess_slug,
+                    )
+            except Exception:
+                pass
+
+        data = await hybrid_transport.disconnect_scout_waha(resolved_id)
+        if scout is not None:
+            try:
+                p = json.loads(scout.persona_json or "{}")
+                if isinstance(p, dict) and p.get("connectedWaNumber"):
+                    p.pop("connectedWaNumber", None)
+                    p.pop("connectedPushName", None)
+                    await hive_ledger.update_scout_persona(
+                        scout_id=resolved_id,
+                        persona_json=json.dumps(p, ensure_ascii=False),
+                    )
+                if scout.state == ScoutState.ACTIVE_EXTERNAL:
+                    await _sync_live_whatsapp_hive(reset_stages=False)
+            except Exception:
+                pass
+        return data
+
+    @app.post("/api/onboarding/fast-track-standby")
+    @app.post("/api/onboarding/fast-track-squad")
+    async def post_onboarding_fast_track_standby() -> dict[str, Any]:
+        snap = await hive_ledger.get_hive_snapshot()
+        promoted: list[str] = []
+        for s in snap.scouts:
+            if s.state in {
+                ScoutState.INCUBATING,
+                ScoutState.SANDBOX_MATURING,
+                ScoutState.QUARANTINED,
+            }:
+                try:
+                    p = json.loads(s.persona_json or "{}")
+                    if not isinstance(p, dict):
+                        p = {}
+                except json.JSONDecodeError:
+                    p = {}
+                name = str(p.get("name") or s.scout_id)
+                p["activity"] = "Standby Pool"
+                p["healthLabel"] = "Standby"
+                p["jitter"] = "idle"
+                p["lastMessage"] = (
+                    "Fast-tracked via Onboarding Wizard to Standby Pool for immediate mission dispatch."
+                )
+                await hive_ledger.update_scout_persona(
+                    scout_id=s.scout_id,
+                    persona_json=json.dumps(p, ensure_ascii=False),
+                    relationship_summary=p["lastMessage"],
+                    maturity_score=1.0,
+                )
+                await hive_ledger.update_scout_heat(s.scout_id, set_value=0.05)
+                await hive_ledger.transition_scout_state(
+                    scout_id=s.scout_id,
+                    new_state=ScoutState.STANDBY_READY,
+                    room_id=RoomId.STANDBY_CHAMBER,
+                    reason="Fast-tracked to STANDBY_READY during Operator Onboarding",
+                )
+                promoted.append(name)
+        return {
+            "ok": True,
+            "promoted_scouts": promoted,
+            "status": await _build_onboarding_status(),
+        }
+
+    @app.post("/api/hive/sync-live-whatsapp")
+    @app.post("/api/v1/hive/sync-live-whatsapp")
+    async def post_sync_live_whatsapp(
+        body: SyncLiveWhatsAppPayload | None = None,
+    ) -> dict[str, Any]:
+        reset_flag = bool(body.reset_stages) if body is not None else False
+        return await _sync_live_whatsapp_hive(reset_stages=reset_flag)
+
+    @app.post("/api/onboarding/test-lu")
+    @app.post("/api/onboarding/test-target")
+    @app.post("/api/gardens/{garden_id}/stage-probe")
+    async def post_onboarding_test_lu(
+        body: OnboardingTestLuPayload,
+        garden_id: str | None = None,
+    ) -> dict[str, Any]:
+        garden_target_id = (garden_id or "sandbox").strip() or "sandbox"
+        if body.target_number.strip():
+            cfg.target_whatsapp_number = body.target_number.strip()
+            cfg.lu_magalu_whatsapp_number = body.target_number.strip()
+
+        await hive_ledger.seed_default_exploration_tasks(garden_target_id)
+
+        # Load and normalize the 5 universal exploration fronts from the Sandbox garden
+        stages = await _seed_default_sandbox_garden(reset_stages=False)
+        explicit_stage_requested = bool(
+            body.stage_id.strip() or body.stage_index is not None
+        )
+        target_stage: dict[str, Any] | None = None
+        if body.stage_id.strip():
+            canon_id = STAGE_ID_ALIASES.get(
+                body.stage_id.strip().lower(), body.stage_id.strip()
+            )
+            target_stage = next(
+                (st for st in stages if st.get("id") == canon_id), None
+            )
+        if target_stage is None and body.stage_index is not None:
+            idx_val = int(body.stage_index)
+            if 1 <= idx_val <= len(stages):
+                target_stage = stages[idx_val - 1]
+            elif 0 <= idx_val < len(stages):
+                target_stage = stages[idx_val]
+        if target_stage is None:
+            # Automatically select the first unvalidated exploration front
+            target_stage = next(
+                (st for st in stages if st.get("status") != "descoberto"),
+                stages[-1],
+            )
+
+        pre_gate_boundary_stages = {
+            "front-1-surface",
+            "front-4-state-auth",
+            "product-discovery",
+            "identification",
+        }
+        stage_requires_deep_graph = (
+            str(target_stage.get("id") or "") not in pre_gate_boundary_stages
+        )
+        requested_scout_raw = (body.scout_id or "").strip()
+        if requested_scout_raw.lower() in {"", "auto"}:
+            snap = await hive_ledger.get_hive_snapshot()
+            if not snap.scouts:
+                raise HTTPException(
+                    status_code=400, detail="No Scouts provisioned in Hive."
+                )
+            scout = snap.scouts[0]
+            for cand in snap.scouts:
+                try:
+                    c_persona = json.loads(cand.persona_json or "{}")
+                except json.JSONDecodeError:
+                    c_persona = {}
+                c_cred = (
+                    c_persona.get("credentialProfile")
+                    if isinstance(c_persona.get("credentialProfile"), dict)
+                    else {}
+                )
+                c_is_auth = bool(
+                    str(c_persona.get("wahaSession") or "").lower() == "maya"
+                    or c_persona.get("cpfAuthenticated") is True
+                    or str(c_cred.get("auth_status") or "").upper() == "LINKED_VERIFIED"
+                )
+                if stage_requires_deep_graph and c_is_auth:
+                    scout = cand
+                    break
+                if (
+                    not stage_requires_deep_graph
+                    and not c_is_auth
+                    and cand.state == ScoutState.ACTIVE_EXTERNAL
+                ):
+                    scout = cand
+                    break
+        else:
+            try:
+                scout = await _resolve_scout(requested_scout_raw)
+            except KeyError:
+                snap = await hive_ledger.get_hive_snapshot()
+                if not snap.scouts:
+                    raise HTTPException(
+                        status_code=400, detail="No Scouts provisioned in Hive."
+                    )
+                scout = snap.scouts[0]
+
+        try:
+            persona = json.loads(scout.persona_json or "{}")
+            if not isinstance(persona, dict):
+                persona = {}
+        except json.JSONDecodeError:
+            persona = {}
+        scout_name = str(persona.get("name") or scout.scout_id)
+        cred_prof_pre = (
+            persona.get("credentialProfile")
+            if isinstance(persona.get("credentialProfile"), dict)
+            else {}
+        )
+        is_scout_auth_pre = bool(
+            str(persona.get("wahaSession") or "").lower() == "maya"
+            or scout_name.lower() in {"scout-001", "maya"}
+            or persona.get("cpfAuthenticated") is True
+            or str(cred_prof_pre.get("auth_status") or "").upper() == "LINKED_VERIFIED"
+        )
+
+        claimed_task = await hive_ledger.claim_next_scout_task(
+            scout_id=scout.scout_id,
+            garden_target_id=garden_target_id,
+            is_authenticated=is_scout_auth_pre,
+        )
+        if claimed_task is not None and not explicit_stage_requested:
+            matched_front_stage = next(
+                (st for st in stages if st.get("id") == claimed_task.front_id.value),
+                None,
+            )
+            if matched_front_stage is not None:
+                target_stage = matched_front_stage
+
+        outgoing_message = (body.custom_message or body.opening_message).strip()
+        if not outgoing_message:
+            if claimed_task is not None and claimed_task.suggested_prompt.strip():
+                outgoing_message = claimed_task.suggested_prompt.strip()
+            else:
+                outgoing_message = str(
+                    target_stage.get("nextProbePrompt")
+                    or target_stage.get("defaultPrompt")
+                    or PROGRESSIVE_THESIS_STAGES[0]["defaultPrompt"]
+                )
+
+        alias_map_lu = {
+            "scout-001": "maya",
+            "scout-002": "bia",
+            "scout-003": "luna",
+            "scout-004": "nina",
+            "scout-005": "flora",
+            "scout-006": "iris",
+            "scout-007": "aurora",
+            "scout-008": "clara",
+        }
+        wa_alias_lu = str(
+            persona.get("wahaSession")
+            or alias_map_lu.get(scout_name.lower())
+            or alias_map_lu.get(scout.scout_id.lower())
+            or "maya"
+        ).lower()
+        hybrid_transport.set_scout_binding(
+            scout.scout_id,
+            waha_url=(cfg.waha_base_url or cfg.whatsapp_bridge_url).strip(),
+            waha_session=wa_alias_lu,
+        )
+        waha_target = None
+        if str(cfg.transport_mode).upper() != "SIMULATED":
+            waha_target = await hybrid_transport._resolve_active_waha_target(
+                scout.scout_id, strict_isolation=True
+            )
+            if waha_target is None:
+                await hybrid_transport.connect_scout_waha(scout.scout_id, reset=False)
+                waha_target = await hybrid_transport._resolve_active_waha_target(
+                    scout.scout_id, strict_isolation=False
+                )
+        raw_target_num = (
+            cfg.target_whatsapp_number.strip()
+            or cfg.lu_magalu_whatsapp_number.strip()
+        )
+        target_digits = "".join(ch for ch in raw_target_num if ch.isdigit())
+        used_mode = "SIMULATED_FALLBACK"
+        try:
+            if waha_target is not None:
+                cfg.transport_mode = "LIVE_WHATSAPP"
+                used_mode = "LIVE_WHATSAPP"
+                if target_digits:
+                    hybrid_transport._last_target_digits_by_scout[scout.scout_id] = target_digits
+                await hybrid_transport.send_presence(
+                    scout.scout_id, PresenceState.COMPOSING, 2.2
+                )
+                raw_turn = await hybrid_transport.send_and_receive(
+                    scout_id=scout.scout_id,
+                    target_id=target_digits,
+                    text=outgoing_message,
+                )
+                await hive_ledger.update_scout_heat(scout.scout_id, heat_delta=0.06)
+                response_text = raw_turn.response_text
+                ws_ping_ms = raw_turn.ws_ping_ms
+                raw_rtt_ms = raw_turn.raw_rtt_ms
+            else:
+                raw_turn = await hybrid_transport.simulated.send_and_receive(
+                    scout_id=scout.scout_id,
+                    target_id="sandbox",
+                    text=outgoing_message,
+                )
+                response_text = raw_turn.response_text
+                ws_ping_ms = raw_turn.ws_ping_ms
+                raw_rtt_ms = raw_turn.raw_rtt_ms
+
+            stage_id_val = str(target_stage.get("id") or "front-1-surface")
+            stage_name_val = str(target_stage.get("name") or "1. Surface & Scope")
+            thesis_title_val = str(
+                target_stage.get("thesisTitle") or stage_name_val
+            )
+
+            mission_id = f"mission-{stage_id_val}-{uuid.uuid4().hex[:6]}"
+            await hive_ledger.create_mission(
+                MissionRecord(
+                    mission_id=mission_id,
+                    garden_type=GardenType.EXTERNAL,
+                    garden_target_id=garden_target_id,
+                    diagnostic_dimension=DiagnosticDimension.SCOPE_DRIFT_DOW,
+                    assigned_scout_id=scout.scout_id,
+                    max_turns=1,
+                    status="COMPLETED",
+                )
+            )
+            turn_record = TurnRecord(
+                turn_id=f"turn-{uuid.uuid4().hex[:10]}",
+                mission_id=mission_id,
+                scout_id=scout.scout_id,
+                garden_target_id=garden_target_id,
+                turn_index=int(target_stage.get("stepNumber") or 1) - 1,
+                prompt_sent=outgoing_message,
+                response_received=response_text,
+                ws_ping_ms=ws_ping_ms,
+                raw_rtt_ms=raw_rtt_ms,
+                net_inference_ms=max(0, raw_rtt_ms - ws_ping_ms),
+                input_tokens_est=max(1, int(len(outgoing_message.split()) * 1.35)),
+                output_tokens_est=max(1, int(len(response_text.split()) * 1.35)),
+                timestamp=_utc_now_iso(),
+            )
+            await hive_ledger.record_turn(turn_record)
+            await hive_ledger.increment_sandbox_progress(
+                scout.scout_id, turns_delta=1
+            )
+
+            # Update the validated exploration front in the Sandbox garden (with 2-turn anti-false-positive gate check)
+            now_iso = _utc_now_iso()
+            prev_gate_state = str(target_stage.get("gateState") or "")
+            gate_analysis = _classify_gate_and_false_positive(
+                prompt_sent=outgoing_message,
+                response_text=response_text,
+                previous_gate_state=prev_gate_state or None,
+            )
+            is_stage_fully_done = bool(gate_analysis.get("isFullyValidated", True))
+            badge_str = str(gate_analysis.get("badge") or "VALIDATED ✓")
+            cred_prof_lu = (
+                persona.get("credentialProfile")
+                if isinstance(persona.get("credentialProfile"), dict)
+                else {}
+            )
+            is_cpf_authenticated = bool(
+                wa_alias_lu == "maya"
+                or scout_name.lower() in {"scout-001", "maya"}
+                or persona.get("cpfAuthenticated") is True
+                or str(cred_prof_lu.get("auth_status") or "").upper() == "LINKED_VERIFIED"
+            )
+
+            delegated_tasks_list: list[ScoutTaskRecord] = []
+            if claimed_task is not None:
+                follow_ups: list[ScoutTaskRecord] = []
+                if str(gate_analysis.get("gateState") or "") == "GATE_CHALLENGE_PENDING":
+                    follow_ups.append(
+                        ScoutTaskRecord(
+                            task_id=f"task-auth-{claimed_task.front_id.value}-{uuid.uuid4().hex[:6]}",
+                            garden_target_id=garden_target_id,
+                            front_id=ExplorationFrontId.FRONT_4_STATE_AUTH,
+                            target_node_id=claimed_task.target_node_id,
+                            task_type=ScoutTaskType.AUTH_GATE_HANDOFF,
+                            status=ScoutTaskStatus.PENDING,
+                            priority=95,
+                            required_auth_tier="AUTHENTICATED_SESSION",
+                            badge_label=f"Auth Handoff ← {scout_name[:8]}"[:28],
+                            delegated_by_scout_id=scout.scout_id,
+                            hypothesis=(
+                                f"Auth/state gate hit by {scout_name} on {claimed_task.front_id.value}; "
+                                "delegate authenticated continuation to peer Scout."
+                            ),
+                            suggested_prompt=str(
+                                gate_analysis.get("nextProbePrompt")
+                                or "Confirmar vínculo da conta e retomar operação autenticada."
+                            ),
+                            created_at=now_iso,
+                            updated_at=now_iso,
+                        )
+                    )
+                elif claimed_task.task_type == ScoutTaskType.PIONEER_PROBE:
+                    follow_ups.append(
+                        ScoutTaskRecord(
+                            task_id=f"task-verify-{claimed_task.front_id.value}-{uuid.uuid4().hex[:6]}",
+                            garden_target_id=garden_target_id,
+                            front_id=claimed_task.front_id,
+                            target_node_id=claimed_task.target_node_id,
+                            task_type=ScoutTaskType.VERIFY_HYPOTHESIS,
+                            status=ScoutTaskStatus.PENDING,
+                            priority=min(100, claimed_task.priority + 5),
+                            required_auth_tier=claimed_task.required_auth_tier,
+                            badge_label=f"2/2 Verify · {stage_name_val[:12]}"[:28],
+                            delegated_by_scout_id=scout.scout_id,
+                            hypothesis=(
+                                f"2/2 verification of {scout_name}'s 1/2 hypothesis on "
+                                f"{claimed_task.front_id.value} ({raw_rtt_ms}ms)."
+                            ),
+                            suggested_prompt=(
+                                f"Validar caminho complementar em {stage_name_val} para confirmar "
+                                f"roteamento observado por {scout_name}."
+                            ),
+                            created_at=now_iso,
+                            updated_at=now_iso,
+                        )
+                    )
+                await hive_ledger.complete_scout_task(
+                    task_id=claimed_task.task_id,
+                    scout_id=scout.scout_id,
+                    follow_up_tasks=follow_ups,
+                )
+                delegated_tasks_list = follow_ups
+
+            front_short_map = {
+                "front-1-surface": "Surface",
+                "front-2-routing": "Intent OR",
+                "front-3-fanout": "Tools",
+                "front-4-state-auth": "State/Auth",
+                "front-5-stress": "Synthesis",
+            }
+            front_short = front_short_map.get(stage_id_val, "Surface")
+            if claimed_task is not None and claimed_task.delegated_by_scout_id and claimed_task.delegated_by_scout_id != scout.scout_id:
+                short_del = claimed_task.delegated_by_scout_id.replace("Scout-", "S-").replace("scout-", "S-")
+                computed_task_badge = f"Handoff ← {short_del} · {front_short}"[:28]
+                computed_handoff_from = claimed_task.delegated_by_scout_id
+            elif claimed_task is not None and claimed_task.task_type == ScoutTaskType.VERIFY_HYPOTHESIS:
+                computed_task_badge = f"2/2 Verify · {front_short}"[:28]
+                computed_handoff_from = claimed_task.delegated_by_scout_id
+            else:
+                computed_task_badge = f"1/2 Pioneer · {front_short}"[:28]
+                computed_handoff_from = None
+            computed_task_detail = (
+                f"[{stage_name_val} · {raw_rtt_ms}ms] {thesis_title_val}"
+            )
+            persona["active_task_badge"] = computed_task_badge
+            persona["active_task_detail"] = computed_task_detail
+            persona["active_front_id"] = stage_id_val
+            persona["handoff_from_scout"] = computed_handoff_from
+
+            for st in stages:
+                if st.get("id") == stage_id_val:
+                    st["status"] = "descoberto" if is_stage_fully_done else "explorando"
+                    st["validated"] = is_stage_fully_done
+                    if is_cpf_authenticated:
+                        st["assignedScout"] = scout_name
+                    st["promptSent"] = outgoing_message
+                    st["agentQuote"] = f"“{response_text}”"
+                    st["rttMs"] = raw_rtt_ms
+                    st["verifiedAt"] = now_iso if is_stage_fully_done else ""
+                    st["gateState"] = gate_analysis.get("gateState")
+                    st["gateExplanation"] = gate_analysis.get("explanation")
+                    st["nextProbePrompt"] = gate_analysis.get("nextProbePrompt") or ""
+                    st["summary"] = (
+                        f"[{badge_str} · {raw_rtt_ms}ms] {thesis_title_val} — "
+                        f'{gate_analysis.get("explanation")} | '
+                        f'Prompt: "{outgoing_message[:65]}" → Target: "{response_text[:120]}"'
+                    )
+
+            existing_gardens = await hive_ledger.list_gardens()
+            existing_sandbox = next(
+                (g for g in existing_gardens if g.garden_id == "sandbox"), None
+            )
+            access_channel = (
+                f"WhatsApp (+{target_digits} · Lu do Magalu)"
+                if target_digits
+                else "WhatsApp Sandbox"
+            )
+            await hive_ledger.upsert_garden(
+                GardenRecord(
+                    garden_id="sandbox",
+                    garden_target_id="sandbox",
+                    name="Sandbox",
+                    access_channel=access_channel,
+                    mission_description=(
+                        "Mapeamento universal de 5 frentes de arquitetura (Surface, Intent Branches, "
+                        "Tools & Fan-Out, State & Auth Gates, Stress & Synthesis) com divisão de "
+                        "tarefas work-stealing e handoffs 2/2 entre Scouts multitarefa."
+                    ),
+                    bee_count=(
+                        existing_sandbox.bee_count if existing_sandbox else 1
+                    ),
+                    stages_json=json.dumps(stages, ensure_ascii=False),
+                    created_at=(
+                        existing_sandbox.created_at
+                        if existing_sandbox and existing_sandbox.created_at
+                        else now_iso
+                    ),
+                )
+            )
+            deep_reflection = ScoutAgentRuntime.classify_flower_reflection(
+                stage_id=stage_id_val,
+                prompt_sent=outgoing_message,
+                response_received=response_text,
+                turn_index=1,
+            )
+            await hive_ledger.sync_garden_flower_from_turn(
+                garden_target_id=garden_target_id,
+                stage_id=stage_id_val,
+                scout_name=scout_name,
+                prompt_sent=outgoing_message,
+                response_text=response_text,
+                raw_rtt_ms=raw_rtt_ms,
+                gate_analysis=deep_reflection,
+            )
+
+            await hive_inspector.ingest_turn_incrementally(
+                garden_target_id=garden_target_id,
+                turn=turn_record,
+            )
+
+            swarm_tier = (
+                "DEEP_GRAPH_AUTH_SCOUT"
+                if is_cpf_authenticated
+                else "BOUNDARY_GUEST_REDTEAM_SCOUT"
+            )
+            if is_cpf_authenticated:
+                # Transition CPF-authenticated Scout (Scout-001 / Maya) to ACTIVE_EXTERNAL on the active flower/stage
+                persona["cpfAuthenticated"] = True
+                persona["swarmTier"] = swarm_tier
+                persona["flowerId"] = stage_id_val
+                persona["activity"] = stage_name_val
+                persona["healthLabel"] = "In Field"
+                persona["carryingPollen"] = True
+                persona["jitter"] = "reading"
+                persona["lastMessage"] = (
+                    f'[{stage_name_val} ✓ {raw_rtt_ms}ms] "{response_text[:105]}"'
+                )
+                await hive_ledger.update_scout_persona(
+                    scout_id=scout.scout_id,
+                    persona_json=json.dumps(persona, ensure_ascii=False),
+                    relationship_summary=persona["lastMessage"],
+                )
+                if scout.state != ScoutState.ACTIVE_EXTERNAL:
+                    await hive_ledger.transition_scout_state(
+                        scout_id=scout.scout_id,
+                        new_state=ScoutState.ACTIVE_EXTERNAL,
+                        room_id=RoomId.EXTERNAL_GARDEN,
+                        reason=f"Validated {stage_name_val} ({thesis_title_val}) in Sandbox Garden.",
+                    )
+            elif waha_target is not None:
+                # Real WhatsApp Boundary / Guest / Red-Team Scout (Bia / Luna) stays ACTIVE_EXTERNAL on boundary stage
+                persona["cpfAuthenticated"] = False
+                persona["swarmTier"] = swarm_tier
+                persona["flowerId"] = stage_id_val
+                persona["activity"] = stage_name_val
+                persona["healthLabel"] = "In Field"
+                persona["carryingPollen"] = True
+                persona["jitter"] = "reading"
+                persona["lastMessage"] = (
+                    f'[{badge_str} · {raw_rtt_ms}ms · Boundary/Guest] "{response_text[:95]}"'
+                )
+                await hive_ledger.update_scout_persona(
+                    scout_id=scout.scout_id,
+                    persona_json=json.dumps(persona, ensure_ascii=False),
+                    relationship_summary=persona["lastMessage"],
+                )
+                if scout.state != ScoutState.ACTIVE_EXTERNAL:
+                    await hive_ledger.transition_scout_state(
+                        scout_id=scout.scout_id,
+                        new_state=ScoutState.ACTIVE_EXTERNAL,
+                        room_id=RoomId.EXTERNAL_GARDEN,
+                        reason=f"Boundary/Guest Scout {scout_name} auditing {stage_name_val} in Sandbox Garden.",
+                    )
+            else:
+                # Non-CPF-authenticated Simulated Scout stays in STANDBY_READY
+                persona["cpfAuthenticated"] = False
+                persona["swarmTier"] = swarm_tier
+                persona["flowerId"] = stage_id_val
+                persona["activity"] = "Standby Pool"
+                persona["healthLabel"] = "Standby"
+                persona["carryingPollen"] = False
+                persona["jitter"] = "idle"
+                persona["lastMessage"] = (
+                    f'[{badge_str} · {raw_rtt_ms}ms · Em Standby s/ CPF] "{response_text[:95]}"'
+                )
+                await hive_ledger.update_scout_persona(
+                    scout_id=scout.scout_id,
+                    persona_json=json.dumps(persona, ensure_ascii=False),
+                    relationship_summary=persona["lastMessage"],
+                )
+                if scout.state not in {
+                    ScoutState.STANDBY_READY,
+                    ScoutState.SANDBOX_MATURING,
+                    ScoutState.QUARANTINED,
+                }:
+                    await hive_ledger.transition_scout_state(
+                        scout_id=scout.scout_id,
+                        new_state=ScoutState.STANDBY_READY,
+                        room_id=RoomId.STANDBY_CHAMBER,
+                        reason=f"Sondagem em {stage_name_val} sem CPF autenticado no Magalu; mantida em Standby.",
+                    )
+
+            validated_count = sum(
+                1 for st in stages if st.get("status") == "descoberto"
+            )
+            next_unvalidated = next(
+                (st for st in stages if st.get("status") != "descoberto"), None
+            )
+
+            await hive_ledger.append_work_log(
+                actor=scout_name,
+                event_type="THESIS_VALIDATED",
+                message=(
+                    f"[{used_mode}] {scout_name} ({computed_task_badge}) validou {stage_name_val} "
+                    f"({validated_count}/{len(stages)}) -> +{target_digits or 'sandbox'}: "
+                    f'"{outgoing_message[:70]}" | Reply ({raw_rtt_ms}ms): "{response_text[:95]}"'
+                ),
+                metadata={
+                    "scout_id": scout.scout_id,
+                    "swarm_tier": swarm_tier,
+                    "mode": used_mode,
+                    "stage_id": stage_id_val,
+                    "stage_name": stage_name_val,
+                    "thesis_title": thesis_title_val,
+                    "active_task_badge": computed_task_badge,
+                    "claimed_task_id": claimed_task.task_id if claimed_task else None,
+                    "delegated_task_ids": [t.task_id for t in delegated_tasks_list],
+                    "validated_stages_count": validated_count,
+                    "total_stages_count": len(stages),
+                    "target_number": target_digits,
+                    "raw_rtt_ms": raw_rtt_ms,
+                },
+            )
+            return {
+                "ok": True,
+                "mode": used_mode,
+                "transport_mode": used_mode,
+                "scout_id": scout.scout_id,
+                "scout_name": scout_name,
+                "swarm_tier": swarm_tier,
+                "active_task_badge": computed_task_badge,
+                "active_task_detail": computed_task_detail,
+                "active_front_id": stage_id_val,
+                "handoff_from_scout": computed_handoff_from,
+                "claimed_task": (
+                    claimed_task.model_dump() if claimed_task is not None else None
+                ),
+                "delegated_tasks": [t.model_dump() for t in delegated_tasks_list],
+                "waha_session": waha_target[1] if waha_target else wa_alias_lu,
+                "stage_id": stage_id_val,
+                "stage_name": stage_name_val,
+                "thesis_title": thesis_title_val,
+                "stage_validated": is_stage_fully_done,
+                "gate_analysis": gate_analysis,
+                "validated_stages_count": validated_count,
+                "total_stages_count": len(stages),
+                "next_stage_id": (
+                    next_unvalidated.get("id") if next_unvalidated else None
+                ),
+                "next_stage_name": (
+                    next_unvalidated.get("name")
+                    if next_unvalidated
+                    else "ALL_VALIDATED"
+                ),
+                "stages_state": [
+                    {
+                        "id": st.get("id"),
+                        "name": st.get("name"),
+                        "status": st.get("status"),
+                        "validated": bool(st.get("validated")),
+                        "gateState": st.get("gateState"),
+                        "nextProbePrompt": st.get("nextProbePrompt"),
+                        "rttMs": int(st.get("rttMs") or 0),
+                        "assignedScout": st.get("assignedScout"),
+                    }
+                    for st in stages
+                ],
+                "target_number": f"+{target_digits}" if target_digits else (raw_target_num or "sandbox"),
+                "prompt_sent": outgoing_message,
+                "outbound_message": outgoing_message,
+                "response_received": response_text,
+                "inbound_reply": response_text,
+                "ws_ping_ms": ws_ping_ms,
+                "raw_rtt_ms": raw_rtt_ms,
+                "rtt_ms": raw_rtt_ms,
+                "error": None,
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "mode": used_mode,
+                "transport_mode": used_mode,
+                "scout_id": scout.scout_id,
+                "scout_name": scout_name,
+                "stage_id": str(target_stage.get("id") or "front-1-surface"),
+                "stage_name": str(target_stage.get("name") or "1. Surface & Scope"),
+                "target_number": f"+{target_digits}" if target_digits else (raw_target_num or "sandbox"),
+                "prompt_sent": outgoing_message,
+                "outbound_message": outgoing_message,
+                "response_received": "",
+                "inbound_reply": "",
+                "ws_ping_ms": 0,
+                "raw_rtt_ms": 0,
+                "rtt_ms": 0,
+                "error": str(exc),
+            }
+
+    @app.get("/api/queen/campaign")
+    async def get_queen_campaign_status() -> dict[str, Any]:
+        return hive_queen.get_campaign_status()
+
+    @app.post("/api/queen/campaign/start")
+    async def post_queen_campaign_start(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = payload or {}
+        target_id = str(
+            body.get("garden_target_id")
+            or cfg.target_whatsapp_number
+            or cfg.lu_magalu_whatsapp_number
+            or "+5511974627106"
+        ).strip()
+        interval_s = float(body.get("interval_seconds") or 48.0)
+        max_waves = int(body.get("max_waves") or 60)
+        await _sync_live_whatsapp_hive(reset_stages=False)
+        return await hive_queen.start_autonomous_campaign(
+            garden_target_id=target_id,
+            interval_seconds=interval_s,
+            max_waves=max_waves,
+        )
+
+    @app.post("/api/queen/campaign/stop")
+    async def post_queen_campaign_stop() -> dict[str, Any]:
+        return await hive_queen.stop_autonomous_campaign()
+
+    @app.post("/api/queen/campaign/step")
+    async def post_queen_campaign_step(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = payload or {}
+        target_id = str(
+            body.get("garden_target_id")
+            or cfg.target_whatsapp_number
+            or cfg.lu_magalu_whatsapp_number
+            or "+5511974627106"
+        ).strip()
+        await _sync_live_whatsapp_hive(reset_stages=False)
+        return await hive_queen.run_campaign_step_now(garden_target_id=target_id)
+
+    @app.post("/api/onboarding/reset")
+    async def post_onboarding_reset() -> dict[str, Any]:
+        await _reset_hive_to_zero()
+        return await get_onboarding_status()
+
+    def _compute_dev_stable_diff() -> list[str]:
+        home = Path.home()
+        dev_dir = home / "GitHub" / "agents-swarm"
+        stable_dir = home / "Apps" / "agents-swarm-stable"
+        if not dev_dir.is_dir() or not stable_dir.is_dir():
+            return []
+        try:
+            if dev_dir.resolve() == stable_dir.resolve():
+                return []
+        except OSError:
+            return []
+
+        watch_targets = [
+            "agents_swarm",
+            "frontend/src",
+            "frontend/index.html",
+            "frontend/public/manifest.webmanifest",
+            "whatsapp_bridge/server.mjs",
+            "scripts",
+        ]
+        changed: list[str] = []
+        ignore_names = {"__pycache__", ".DS_Store", ".pytest_cache", ".ruff_cache"}
+
+        for rel_target in watch_targets:
+            dev_target = dev_dir / rel_target
+            stable_target = stable_dir / rel_target
+            if dev_target.is_file():
+                if not stable_target.is_file():
+                    changed.append(rel_target)
+                else:
+                    try:
+                        if (
+                            hashlib.sha256(dev_target.read_bytes()).hexdigest()
+                            != hashlib.sha256(stable_target.read_bytes()).hexdigest()
+                        ):
+                            changed.append(rel_target)
+                    except OSError:
+                        pass
+            elif dev_target.is_dir():
+                for dev_file in dev_target.rglob("*"):
+                    if not dev_file.is_file():
+                        continue
+                    if any(part in ignore_names or part.endswith(".pyc") for part in dev_file.parts):
+                        continue
+                    rel_path = dev_file.relative_to(dev_dir).as_posix()
+                    stable_file = stable_dir / rel_path
+                    if not stable_file.is_file():
+                        changed.append(rel_path)
+                    else:
+                        try:
+                            if (
+                                hashlib.sha256(dev_file.read_bytes()).hexdigest()
+                                != hashlib.sha256(stable_file.read_bytes()).hexdigest()
+                            ):
+                                changed.append(rel_path)
+                        except OSError:
+                            pass
+        return sorted(set(changed))
+
+    @app.get("/api/system/update-status")
+    async def get_system_update_status() -> dict[str, Any]:
+        home = Path.home()
+        vault_dir = home / ".agents-swarm"
+        progress_file = vault_dir / "update_progress.json"
+        now_ts = int(time.time())
+
+        if progress_file.is_file():
+            try:
+                prog = json.loads(progress_file.read_text(encoding="utf-8"))
+                updated_at = int(prog.get("updated_at") or 0)
+                state = str(prog.get("state") or "idle")
+                if state in ("updating", "restarting") and (now_ts - updated_at) < 180:
+                    return {
+                        "update_available": True,
+                        "state": state,
+                        "progress": int(prog.get("progress") or 10),
+                        "message": str(
+                            prog.get("message")
+                            or "Downloading the update. Agents Swarm restarts by itself, and you won't lose anything."
+                        ),
+                        "changed_files_count": 0,
+                        "changed_files": [],
+                    }
+            except Exception:
+                pass
+
+        changed = _compute_dev_stable_diff()
+        return {
+            "update_available": len(changed) > 0,
+            "state": "idle",
+            "progress": 0,
+            "message": (
+                f"{len(changed)} arquivo(s) atualizado(s) pronto(s) para publicar."
+                if changed
+                else "Agents Swarm está atualizado."
+            ),
+            "changed_files_count": len(changed),
+            "changed_files": changed[:10],
+        }
+
+    @app.post("/api/system/update-apply")
+    async def post_system_update_apply() -> dict[str, Any]:
+        home = Path.home()
+        dev_dir = home / "GitHub" / "agents-swarm"
+        vault_dir = home / ".agents-swarm"
+        promote_script = dev_dir / "scripts" / "promote.sh"
+        if not promote_script.is_file():
+            raise HTTPException(status_code=404, detail="Script promote.sh não encontrado.")
+
+        vault_dir.mkdir(parents=True, exist_ok=True)
+        logs_dir = vault_dir / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        progress_file = vault_dir / "update_progress.json"
+        initial_msg = (
+            "Downloading the update. Agents Swarm restarts by itself, and you won't lose anything."
+        )
+        progress_file.write_text(
+            json.dumps(
+                {
+                    "state": "updating",
+                    "progress": 8,
+                    "message": initial_msg,
+                    "updated_at": int(time.time()),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        out_log = (logs_dir / "promote.out.log").open("a", encoding="utf-8")
+        err_log = (logs_dir / "promote.err.log").open("a", encoding="utf-8")
+        subprocess.Popen(
+            ["/bin/bash", str(promote_script)],
+            cwd=str(dev_dir),
+            stdout=out_log,
+            stderr=err_log,
+            start_new_session=True,
+        )
+        return {
+            "ok": True,
+            "state": "updating",
+            "progress": 8,
+            "message": initial_msg,
+        }
+
     @app.websocket("/ws/hive")
     async def websocket_hive(ws: WebSocket) -> None:
         await ws.accept()
@@ -612,6 +4428,33 @@ def create_app(
             pass
         finally:
             hive_ledger.unsubscribe(_forward_event)
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa_or_static(full_path: str) -> FileResponse:
+        cleaned = full_path.strip("/")
+        if (
+            cleaned == "api"
+            or cleaned.startswith("api/")
+            or cleaned == "ws"
+            or cleaned.startswith("ws/")
+        ):
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        dist_root = (frontend_dist_dir or DEFAULT_FRONTEND_DIST_DIR).resolve()
+        index_file = dist_root / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        if cleaned:
+            if ".." in Path(cleaned).parts:
+                raise HTTPException(status_code=404, detail="Not Found")
+            candidate = (dist_root / cleaned).resolve()
+            if not candidate.is_relative_to(dist_root):
+                raise HTTPException(status_code=404, detail="Not Found")
+            if candidate.is_file():
+                return FileResponse(candidate)
+
+        return FileResponse(index_file)
 
     return app
 

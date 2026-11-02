@@ -12,13 +12,33 @@ from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.incubator.provisioner import IncubatorService
 
 
+@pytest.fixture(autouse=True)
+def isolate_test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ensure every test runs deterministically offline without leaking workspace .env settings."""
+    env_file = tmp_path / ".env.test"
+    monkeypatch.setenv("HIVE_ENV_FILE", str(env_file))
+    monkeypatch.setenv("AI_PROVIDER", "local_simulation")
+    monkeypatch.setenv("TRANSPORT_MODE", "SIMULATED")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GCP_PROJECT_ID", "")
+    monkeypatch.setenv("TARGET_WHATSAPP_NUMBER", "")
+    monkeypatch.setenv("LU_MAGALU_WHATSAPP_NUMBER", "")
+
+
 @pytest.fixture
 def hive_settings(tmp_path: Path) -> HiveSettings:
     """Return deterministic offline HiveSettings backed by a temporary SQLite path."""
     db_file = tmp_path / "test_honeycomb.sqlite3"
+    env_file = tmp_path / ".env.test"
     return HiveSettings(
+        _env_file=str(env_file),
+        hive_env_file=str(env_file),
         hive_master_key="test-master-passphrase-for-fernet",
         honeycomb_db_path=str(db_file),
+        ai_provider="local_simulation",
+        transport_mode="SIMULATED",
+        target_whatsapp_number="",
+        lu_magalu_whatsapp_number="",
         gcp_project_id="",
         gemini_api_key="",
         target_active_scouts=25,

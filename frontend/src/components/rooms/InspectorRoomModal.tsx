@@ -8,7 +8,7 @@ interface InspectorRoomModalProps {
 
 export const InspectorRoomModal: React.FC<InspectorRoomModalProps> = ({
   apiBaseUrl,
-  defaultTargetId = "lu-magalu-wa",
+  defaultTargetId = "sandbox",
 }) => {
   const [targetId, setTargetId] = useState(defaultTargetId);
   const [report, setReport] = useState<DiagnosticReport | null>(null);

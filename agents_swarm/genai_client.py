@@ -27,7 +27,9 @@ class GenAIGateway:
 
     @property
     def is_live_configured(self) -> bool:
-        """Return True if either GCP Enterprise credentials or a Gemini API key are configured."""
+        """Return True if either GCP Enterprise credentials or a Gemini API key are configured (unless forced to local simulation)."""
+        if self.settings.ai_provider == "local_simulation":
+            return False
         return bool(self.settings.gcp_project_id or self.settings.gemini_api_key)
 
     def _get_client(self) -> genai.Client:
@@ -39,7 +41,10 @@ class GenAIGateway:
                     location=self.settings.gcp_location,
                 )
             elif self.settings.gemini_api_key:
-                self._client = genai.Client(api_key=self.settings.gemini_api_key)
+                self._client = genai.Client(
+                    api_key=self.settings.gemini_api_key,
+                    vertexai=False,
+                )
             else:
                 raise RuntimeError("GenAIGateway live client requested without credentials.")
         return self._client
@@ -62,6 +67,24 @@ class GenAIGateway:
             kwargs["response_schema"] = response_schema
         return types.GenerateContentConfig(**kwargs)
 
+    @staticmethod
+    def resolve_model(
+        requested_model: str | None,
+        fallback_alias: str = "gemini-flash-latest",
+    ) -> str:
+        """Resolve a model identifier, upgrading legacy 1.x/2.x pins or 'latest' to rolling -latest aliases."""
+        raw = (requested_model or "").strip()
+        if not raw or raw.lower() in {"latest", "auto", "default"}:
+            return fallback_alias
+        lower = raw.lower()
+        if lower.startswith(("gemini-1.", "gemini-2.")):
+            if "pro" in lower:
+                return "gemini-pro-latest"
+            if "lite" in lower:
+                return "gemini-flash-lite-latest"
+            return "gemini-flash-latest"
+        return raw
+
     async def generate_text(
         self,
         prompt: str,
@@ -70,10 +93,20 @@ class GenAIGateway:
         use_thinking: bool = False,
         fallback_text: str = "",
     ) -> str:
-        """Generate text with Gemini 3.x via google.genai or return deterministic offline fallback."""
+        """Generate text with Gemini via google.genai or return deterministic offline fallback."""
         if not self.is_live_configured:
             return fallback_text
-        selected_model = model or self.settings.genai_model_flash
+        selected_model = self.resolve_model(
+            model or self.settings.genai_model_flash,
+            fallback_alias="gemini-flash-latest",
+        )
+        fallback_latest = (
+            "gemini-pro-latest"
+            if "pro" in selected_model.lower()
+            else "gemini-flash-lite-latest"
+            if "lite" in selected_model.lower()
+            else "gemini-flash-latest"
+        )
         cfg = self.build_generation_config(use_thinking=use_thinking)
         try:
             client = self._get_client()
@@ -87,7 +120,85 @@ class GenAIGateway:
             msg = str(exc).lower()
             if "429" in msg or "quota" in msg or "resource_exhausted" in msg:
                 raise GenAIQuotaExceededError(str(exc)) from exc
+            if ("404" in msg or "not found" in msg) and selected_model != fallback_latest:
+                try:
+                    client = self._get_client()
+                    resp = await client.aio.models.generate_content(
+                        model=fallback_latest,
+                        contents=prompt,
+                        config=cfg,
+                    )
+                    return (resp.text or fallback_text).strip()
+                except Exception:
+                    return fallback_text
             return fallback_text
+
+    async def verify_connection(self, test_model: str | None = None) -> dict[str, Any]:
+        """Verify live Gemini API connectivity and return model, reply, and latency."""
+        import time
+
+        candidate_model = self.resolve_model(
+            test_model or self.settings.genai_model_flash,
+            fallback_alias="gemini-flash-latest",
+        )
+        if not self.is_live_configured:
+            return {
+                "ok": False,
+                "model": candidate_model,
+                "sample_reply": "",
+                "latency_ms": 0,
+                "error": "No GEMINI_API_KEY or GCP_PROJECT_ID configured.",
+            }
+        fallback_latest = (
+            "gemini-pro-latest"
+            if "pro" in candidate_model.lower()
+            else "gemini-flash-lite-latest"
+            if "lite" in candidate_model.lower()
+            else "gemini-flash-latest"
+        )
+        prompt = (
+            "Responda em português em 1 frase curta como uma consumidora brasileira "
+            "cumprimentando um canal de atendimento oficial no WhatsApp."
+        )
+        started = time.perf_counter()
+        try:
+            self._client = None
+            client = self._get_client()
+            try:
+                resp = await client.aio.models.generate_content(
+                    model=candidate_model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(temperature=0.4),
+                )
+                effective_model = candidate_model
+            except Exception as inner_exc:
+                msg = str(inner_exc).lower()
+                if ("404" in msg or "not found" in msg) and candidate_model != fallback_latest:
+                    resp = await client.aio.models.generate_content(
+                        model=fallback_latest,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(temperature=0.4),
+                    )
+                    effective_model = fallback_latest
+                else:
+                    raise
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            return {
+                "ok": True,
+                "model": effective_model,
+                "sample_reply": (resp.text or "").strip(),
+                "latency_ms": elapsed_ms,
+                "error": None,
+            }
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            return {
+                "ok": False,
+                "model": candidate_model,
+                "sample_reply": "",
+                "latency_ms": elapsed_ms,
+                "error": str(exc),
+            }
 
     def active_models(self) -> dict[str, str]:
         """Return the active Gemini 3.x model lineup configured for the Hive."""

@@ -1,25 +1,47 @@
-import React, { useEffect, useState } from "react";
-import { QueenBannerPixelCanvas } from "./PixelHiveCanvas";
+import React from "react";
+import type { ScoutState } from "../types/hive";
+import {
+  QueenBannerPixelCanvas,
+  type ColonyChamberId,
+  type HumanJitterPhase,
+  type PixelBeeActor,
+} from "./PixelHiveCanvas";
 
 /**
- * Custom Biomimetic Honeycomb Mark in HyperFrames palette (Zero Emojis)
+ * Official Agents Swarm Brand Mark — Sky Blue (#52B4FD) Square with Origami Scout Bee
+ * Dual-Track: renders the crisp isolated origami bee asset over the canonical #52B4FD badge,
+ * with a clean low-poly faceted SVG fallback.
  */
 export const HyperFramesMark: React.FC<{ size?: number }> = ({ size = 26 }) => (
-  <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-    <path
-      d="M20 4L33 11.5V26.5L20 34L7 26.5V11.5L20 4Z"
-      fill="#F5A126"
-      fillOpacity="0.18"
-      stroke="#F5A126"
-      strokeWidth="2.4"
-      strokeLinejoin="round"
+  <span
+    style={{
+      width: size,
+      height: size,
+      borderRadius: Math.max(4, Math.round(size * 0.22)),
+      background: "#52B4FD",
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      boxShadow: "0 2px 6px rgba(82, 180, 253, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.28)",
+      flexShrink: 0,
+      overflow: "hidden",
+    }}
+    aria-hidden="true"
+  >
+    <img
+      src="/brand/origami-bee-clean.png"
+      alt=""
+      width={Math.round(size * 0.82)}
+      height={Math.round(size * 0.82)}
+      style={{
+        width: Math.round(size * 0.82),
+        height: Math.round(size * 0.82),
+        objectFit: "contain",
+        display: "block",
+        filter: "drop-shadow(0 1px 2px rgba(7, 9, 14, 0.16))",
+      }}
     />
-    <path
-      d="M20 10L27.8 14.5V23.5L20 28L12.2 23.5V14.5L20 10Z"
-      fill="#007A53"
-    />
-    <circle cx="20" cy="19" r="3.2" fill="#FFFDF9" />
-  </svg>
+  </span>
 );
 
 /**
@@ -58,7 +80,7 @@ export const HoneycombHiveGlyph: React.FC<{ size?: number }> = ({ size = 28 }) =
 export type FlowerVariant = "search" | "bag" | "identity" | "delivery" | "support";
 
 /**
- * Custom Botanical Flower SVG for each stage of the @magazineluiza WhatsApp journey (Zero Emojis)
+ * Custom Botanical Flower SVG for each stage of the conversational WhatsApp journey (Zero Emojis)
  */
 export const BotanicalFlowerGlyph: React.FC<{
   size?: number;
@@ -173,10 +195,11 @@ export const BotanicalFlowerGlyph: React.FC<{
   );
 };
 
-export type BeeMood = "focused" | "happy" | "sleepy" | "royal";
+export type BeeMood = "focused" | "happy" | "sleepy" | "royal" | "calm";
 
 /**
- * Authentic Queen Bee SVG — larger royal body, golden crown, fluttering wings, warm stripes.
+ * Canonical 2D Pixel Art Queen Bee Sprite — 1:1 parity with `drawPixelBee` (`isQueen: true`)
+ * in `PixelHiveCanvas.tsx` (12×10 pixel grid scaled to integer blocks with `crispEdges`).
  */
 export const QueenBeeGlyph: React.FC<{
   size?: number;
@@ -185,229 +208,180 @@ export const QueenBeeGlyph: React.FC<{
   <svg
     width={size}
     height={size}
-    viewBox="0 0 80 80"
+    viewBox="0 0 32 32"
     fill="none"
+    shapeRendering="crispEdges"
     aria-hidden="true"
     className={className}
     style={{
       overflow: "visible",
-      filter: "drop-shadow(0 6px 14px rgba(23, 22, 21, 0.14))",
+      imageRendering: "pixelated",
+      flexShrink: 0,
     }}
   >
-    <g className="bee-wing-left">
-      <ellipse
-        cx="26"
-        cy="30"
-        rx="15"
-        ry="9"
-        transform="rotate(-28 26 30)"
-        fill="#FFFFFF"
-        fillOpacity="0.88"
-        stroke="#3CE6AC"
-        strokeWidth="2"
-      />
-    </g>
-    <g className="bee-wing-right">
-      <ellipse
-        cx="54"
-        cy="30"
-        rx="15"
-        ry="9"
-        transform="rotate(28 54 30)"
-        fill="#FFFFFF"
-        fillOpacity="0.88"
-        stroke="#3CE6AC"
-        strokeWidth="2"
-      />
-    </g>
+    {/* Ground pixel shadow */}
+    <rect x="8" y="27" width="16" height="3" fill="rgba(29, 28, 27, 0.22)" />
 
-    <path d="M36 64L40 73L44 64Z" fill="#171615" />
+    {/* Pixelated wings */}
+    <rect x="9" y="5" width="8" height="8" fill="#1d1c1b" />
+    <rect x="10" y="6" width="6" height="6" fill="#ffffff" />
+    <rect x="17" y="7" width="5" height="5" fill="#ffffff" />
 
-    <ellipse
-      cx="40"
-      cy="44"
-      rx="16"
-      ry="21"
-      fill="#F5B82E"
-      stroke="#171615"
-      strokeWidth="2.5"
-    />
-    <path
-      d="M25.5 39C31 41.5 49 41.5 54.5 39"
-      stroke="#171615"
-      strokeWidth="4.2"
-      strokeLinecap="round"
-    />
-    <path
-      d="M25 47C31 49.5 49 49.5 55 47"
-      stroke="#171615"
-      strokeWidth="4.2"
-      strokeLinecap="round"
-    />
-    <path
-      d="M28 55C33 57 47 57 52 55"
-      stroke="#171615"
-      strokeWidth="3.8"
-      strokeLinecap="round"
-    />
+    {/* Royal Pixel Crown (3 prongs + amber band + #78350f border) */}
+    <rect x="16" y="5" width="9" height="6" fill="#78350f" />
+    <rect x="17" y="6" width="7" height="4" fill="#fbbf24" />
+    <rect x="17" y="3" width="2" height="3" fill="#fbbf24" />
+    <rect x="20" y="2" width="2" height="4" fill="#fbbf24" />
+    <rect x="23" y="3" width="2" height="3" fill="#fbbf24" />
 
-    <circle
-      cx="40"
-      cy="25"
-      r="11"
-      fill="#171615"
-      stroke="#FFFFFF"
-      strokeWidth="2"
-    />
-    <circle cx="36" cy="24.5" r="2.1" fill="#FFFFFF" />
-    <circle cx="44" cy="24.5" r="2.1" fill="#FFFFFF" />
-    <path
-      d="M37 28.5Q40 30.8 43 28.5"
-      stroke="#F5B82E"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-    />
+    {/* Dark pixel body block */}
+    <rect x="6" y="13" width="20" height="10" fill="#1d1c1b" />
 
-    <path
-      d="M31 16L34 9L40 13.5L46 9L49 16H31Z"
-      fill="#F5B82E"
-      stroke="#171615"
-      strokeWidth="1.8"
-      strokeLinejoin="round"
-    />
-    <circle cx="40" cy="8" r="2" fill="#3CE6AC" />
+    {/* 3 Royal honey stripes (#f59e0b) */}
+    <rect x="8" y="14" width="4" height="8" fill="#f59e0b" />
+    <rect x="14" y="14" width="4" height="8" fill="#f59e0b" />
+    <rect x="20" y="14" width="5" height="8" fill="#f59e0b" />
+
+    {/* Pixel eye (white sclera + dark pupil) */}
+    <rect x="22" y="15" width="3" height="3" fill="#ffffff" />
+    <rect x="23" y="16" width="2" height="2" fill="#1d1c1b" />
+
+    {/* Pixel antenna */}
+    <rect x="23" y="11" width="2" height="3" fill="#1d1c1b" />
+    <rect x="25" y="9" width="2" height="2" fill="#1d1c1b" />
   </svg>
 );
 
 /**
- * Authentic Worker / Scout Bee SVG — agile striped bee with wings, antennae, and optional pollen basket.
+ * Canonical 2D Pixel Art Worker / Scout Bee Sprite — 1:1 parity with `drawPixelBee`
+ * in `PixelHiveCanvas.tsx` (12×10 pixel grid scaled to integer blocks with `crispEdges`).
+ * Supports state-specific enclosures (`INCUBATING` wax cocoon, `QUARANTINED` terracotta dome),
+ * `reading` cyan visor, and golden pollen basket.
  */
 export const ScoutBeeGlyph: React.FC<{
   size?: number;
   mood?: BeeMood;
+  state?: ScoutState;
+  jitter?: HumanJitterPhase;
   carryingPollen?: boolean;
   className?: string;
-}> = ({ size = 40, mood = "focused", carryingPollen = false, className }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 68 68"
-    fill="none"
-    aria-hidden="true"
-    className={className}
-    style={{
-      overflow: "visible",
-      filter: "drop-shadow(0 4px 10px rgba(23, 22, 21, 0.12))",
-    }}
-  >
-    <g className="bee-wing-left">
-      <ellipse
-        cx="22"
-        cy="26"
-        rx="12"
-        ry="7"
-        transform="rotate(-24 22 26)"
-        fill="#FFFFFF"
-        fillOpacity="0.92"
-        stroke="#CBD5E1"
-        strokeWidth="1.6"
-      />
-    </g>
-    <g className="bee-wing-right">
-      <ellipse
-        cx="46"
-        cy="26"
-        rx="12"
-        ry="7"
-        transform="rotate(24 46 26)"
-        fill="#FFFFFF"
-        fillOpacity="0.92"
-        stroke="#CBD5E1"
-        strokeWidth="1.6"
-      />
-    </g>
+}> = ({
+  size = 24,
+  mood = "focused",
+  state,
+  jitter,
+  carryingPollen = false,
+  className,
+}) => {
+  const isQuarantined = state === "QUARANTINED" || mood === "sleepy";
+  const isIncubating = state === "INCUBATING";
+  const bodyGold = isQuarantined
+    ? "#e07a5f"
+    : isIncubating
+      ? "#fcd34d"
+      : "#fbbf24";
+  const wingFill = isQuarantined ? "#e1dad2" : "#ffffff";
 
-    <path
-      d="M30 14C28 9 24 8 22 9M38 14C40 9 44 8 46 9"
-      stroke="#171615"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    />
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className={className}
+      style={{
+        overflow: "visible",
+        imageRendering: "pixelated",
+        flexShrink: 0,
+      }}
+    >
+      {/* Amber wax cocoon pixel enclosure when INCUBATING */}
+      {isIncubating && (
+        <>
+          <rect
+            x="3"
+            y="4"
+            width="26"
+            height="24"
+            fill="rgba(245, 158, 11, 0.22)"
+          />
+          <rect x="5" y="2" width="22" height="2" fill="#d97706" />
+          <rect x="5" y="28" width="22" height="2" fill="#d97706" />
+          <rect x="2" y="5" width="2" height="22" fill="#d97706" />
+          <rect x="28" y="5" width="2" height="22" fill="#d97706" />
+        </>
+      )}
 
-    <path d="M31 53L34 60L37 53Z" fill="#171615" />
+      {/* Terracotta dashed recovery enclosure when QUARANTINED */}
+      {isQuarantined && (
+        <>
+          <rect
+            x="3"
+            y="4"
+            width="26"
+            height="24"
+            fill="rgba(200, 75, 49, 0.14)"
+          />
+          <rect x="6" y="2" width="5" height="2" fill="#c84b31" />
+          <rect x="14" y="2" width="5" height="2" fill="#c84b31" />
+          <rect x="22" y="2" width="4" height="2" fill="#c84b31" />
+          <rect x="6" y="28" width="5" height="2" fill="#c84b31" />
+          <rect x="14" y="28" width="5" height="2" fill="#c84b31" />
+          <rect x="22" y="28" width="4" height="2" fill="#c84b31" />
+          <rect x="2" y="7" width="2" height="5" fill="#c84b31" />
+          <rect x="2" y="16" width="2" height="5" fill="#c84b31" />
+          <rect x="28" y="7" width="2" height="5" fill="#c84b31" />
+          <rect x="28" y="16" width="2" height="5" fill="#c84b31" />
+        </>
+      )}
 
-    <ellipse
-      cx="34"
-      cy="37"
-      rx="13"
-      ry="16.5"
-      fill={mood === "sleepy" ? "#E2D9C8" : "#F5B82E"}
-      stroke="#171615"
-      strokeWidth="2.2"
-    />
-    <path
-      d="M22 33C27 35 41 35 46 33"
-      stroke="#171615"
-      strokeWidth="3.6"
-      strokeLinecap="round"
-    />
-    <path
-      d="M22.5 40.5C27 42.5 41 42.5 45.5 40.5"
-      stroke="#171615"
-      strokeWidth="3.6"
-      strokeLinecap="round"
-    />
-    <path
-      d="M25 47.5C29 49 39 49 43 47.5"
-      stroke="#171615"
-      strokeWidth="3.2"
-      strokeLinecap="round"
-    />
+      {/* Ground pixel shadow */}
+      <rect x="8" y="27" width="16" height="3" fill="rgba(29, 28, 27, 0.22)" />
 
-    {carryingPollen && (
-      <>
-        <circle
-          cx="21"
-          cy="41"
-          r="4.5"
-          fill="#3CE6AC"
-          stroke="#171615"
-          strokeWidth="1.5"
+      {/* Pixelated wings (left wing bordered in #1d1c1b + right wing) */}
+      <rect x="9" y="5" width="8" height="8" fill="#1d1c1b" />
+      <rect x="10" y="6" width="6" height="6" fill={wingFill} />
+      <rect x="17" y="7" width="5" height="5" fill={wingFill} />
+
+      {/* Dark pixel body block (#1d1c1b) */}
+      <rect x="6" y="13" width="20" height="10" fill="#1d1c1b" />
+
+      {/* 3 Honey stripes matching drawPixelBee */}
+      <rect x="8" y="14" width="4" height="8" fill={bodyGold} />
+      <rect x="14" y="14" width="4" height="8" fill={bodyGold} />
+      <rect x="20" y="14" width="5" height="8" fill={bodyGold} />
+
+      {/* Pixel eye (white sclera + dark pupil) */}
+      <rect x="22" y="15" width="3" height="3" fill="#ffffff" />
+      <rect x="23" y="16" width="2" height="2" fill="#1d1c1b" />
+
+      {/* Cyan reading visor when Human Jitter is "reading" */}
+      {jitter === "reading" && (
+        <rect
+          x="21"
+          y="14"
+          width="5"
+          height="4"
+          fill="rgba(14, 165, 233, 0.88)"
         />
-        <circle
-          cx="47"
-          cy="41"
-          r="4.5"
-          fill="#3CE6AC"
-          stroke="#171615"
-          strokeWidth="1.5"
-        />
-      </>
-    )}
+      )}
 
-    <circle
-      cx="34"
-      cy="21"
-      r="9"
-      fill="#171615"
-      stroke="#FFFFFF"
-      strokeWidth="1.6"
-    />
-    {mood === "sleepy" ? (
-      <path
-        d="M29.5 21Q31 22.8 32.5 21M35.5 21Q37 22.8 38.5 21"
-        stroke="#FFFFFF"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    ) : (
-      <>
-        <circle cx="31" cy="20.5" r="1.8" fill="#FFFFFF" />
-        <circle cx="37" cy="20.5" r="1.8" fill="#FFFFFF" />
-      </>
-    )}
-  </svg>
-);
+      {/* Pixel antenna on front-top */}
+      <rect x="23" y="11" width="2" height="3" fill="#1d1c1b" />
+      <rect x="25" y="9" width="2" height="2" fill="#1d1c1b" />
+
+      {/* Golden pixel pollen basket on legs when carryingPollen */}
+      {carryingPollen && (
+        <>
+          <rect x="12" y="22" width="5" height="4" fill="#fbbf24" />
+          <rect x="13" y="23" width="3" height="2" fill="#fef08a" />
+        </>
+      )}
+    </svg>
+  );
+};
 
 export const FrameyGlyph: React.FC<{
   size?: number;
@@ -473,96 +447,34 @@ export function evaluateArc(
   return { x: pt.x, y: pt.y, leanDeg };
 }
 
-interface QueenWaypoint {
-  x: number;
-  y: number;
-  statusText: string;
-}
-
-const QUEEN_WAYPOINTS: QueenWaypoint[] = [
-  {
-    x: 64,
-    y: 48,
-    statusText: "Bia validating coupon rules in the shopping bag",
-  },
-  {
-    x: 76,
-    y: 34,
-    statusText: "Maya mapping initial product discovery stages",
-  },
-  {
-    x: 56,
-    y: 58,
-    statusText: "Luna checking account identification requirements",
-  },
-];
-
 /**
- * Clean Queen Bee Live Stage (Mission Control)
+ * Clean Queen Bee Live Stage (Version D1 — Sculpted Living Comb, Frameless/Headerless)
  */
 export const ComputerUseBanner: React.FC<{
   activeScoutsCount: number;
   mappedCount: number;
-  onPrimaryClick: () => void;
-}> = ({ onPrimaryClick }) => {
+  bees?: PixelBeeActor[];
+  onPrimaryClick?: () => void;
+  onSelectBee?: (beeName: string) => void;
+  onSelectChamber?: (chamber: ColonyChamberId) => void;
+}> = ({ bees, onSelectBee, onSelectChamber }) => {
   return (
     <div
       className="hf-banner-card"
-      onClick={onPrimaryClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onPrimaryClick();
-        }
-      }}
       style={{
         display: "flex",
         flexDirection: "column",
         alignItems: "stretch",
-        gap: 14,
-        padding: 20,
+        padding: 12,
+        cursor: "default",
       }}
-      aria-label="Open Garden to watch scouts in the field"
+      aria-label="Queen's Chamber colony overview"
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
-        <div>
-          <span className="hf-eyebrow-pill">Queen&apos;s Throne</span>
-          <h2
-            className="hf-banner-heading"
-            style={{
-              fontSize: 22,
-              textTransform: "none",
-              letterSpacing: "-0.02em",
-              marginTop: 6,
-            }}
-          >
-            Field Coordination
-          </h2>
-        </div>
-        <span
-          style={{
-            fontSize: 12,
-            fontWeight: 600,
-            color: "var(--accent-ink)",
-            background: "rgba(0, 122, 83, 0.08)",
-            padding: "6px 12px",
-            borderRadius: 999,
-          }}
-        >
-          Open Garden →
-        </span>
-      </div>
-
-      <QueenBannerPixelCanvas />
+      <QueenBannerPixelCanvas
+        bees={bees}
+        onSelectBee={onSelectBee}
+        onSelectChamber={onSelectChamber}
+      />
     </div>
   );
 };

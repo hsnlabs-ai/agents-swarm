@@ -2,6 +2,9 @@
 __pycache__/
 *.py[cod]
 *$py.class
+.coverage
+.pytest_cache/
+.ruff_cache/
 
 # Virtual environments
 .venv/
@@ -16,13 +19,18 @@ ENV/
 dist/
 build/
 *.egg-info/
+*.tsbuildinfo
 frontend/node_modules/
 frontend/dist/
+whatsapp_bridge/node_modules/
 
 # Local artifacts & audit traces
 artifacts/
 reports/
 traces/
+logs/
+.waha_sessions/
+data/baileys_sessions/
 *.db
 *.sqlite3
 *.sqlite3-wal
