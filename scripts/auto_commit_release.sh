@@ -11,6 +11,7 @@
 # 3. Sincroniza VERSION, pyproject.toml, package.json e __init__.py
 # 4. Atualiza o CHANGELOG.md automaticamente com a data de hoje
 # 5. Faz git add + git commit + git tag vX.Y.Z (e git push se --push for passado)
+# 6. Promove automaticamente para a instância Stable (~/Apps/agents-swarm-stable -> :8090 / :5173)
 # ==============================================================================
 set -euo pipefail
 
@@ -19,6 +20,7 @@ cd "$ROOT_DIR"
 
 RAW_MSG="${1:-}"
 PUSH_FLAG="${2:-}"
+PROMOTE_FLAG="${3:-}"
 
 if [[ -z "$RAW_MSG" ]]; then
   RAW_MSG="feat: atualiza funcionalidades do Agents Swarm"
@@ -78,12 +80,15 @@ entry = f"## [{next_ver}] - {today}\n\n{section_title}\n- {msg}\n"
 changelog_path = root / "CHANGELOG.md"
 if changelog_path.is_file():
     existing = changelog_path.read_text(encoding="utf-8")
-    marker = "\n## ["
-    idx = existing.find(marker)
-    if idx != -1:
-        updated = existing[:idx] + "\n" + entry + "\n---\n" + existing[idx:]
+    if f"## [{next_ver}]" in existing:
+        updated = existing
     else:
-        updated = existing.rstrip() + "\n\n" + entry
+        marker = "\n## ["
+        idx = existing.find(marker)
+        if idx != -1:
+            updated = existing[:idx] + "\n" + entry + "\n---\n" + existing[idx:]
+        else:
+            updated = existing.rstrip() + "\n\n" + entry
 else:
     updated = "# Changelog\n\n" + entry
 
@@ -107,7 +112,12 @@ git tag -f -a "v${NEXT_VERSION}" -m "Release v${NEXT_VERSION}"
 
 echo "✅ Commit realizado e versão atualizada automaticamente para v${NEXT_VERSION}!"
 
-if [[ "$PUSH_FLAG" == "--push" ]]; then
+if [[ "$PUSH_FLAG" != "--no-promote" && "$PROMOTE_FLAG" != "--no-promote" && -x "$ROOT_DIR/scripts/promote.sh" ]]; then
+  echo "🔄 Promovendo v${NEXT_VERSION} automaticamente para a instância Stable (:8090 / :5173)..."
+  "$ROOT_DIR/scripts/promote.sh"
+fi
+
+if [[ "$PUSH_FLAG" == "--push" || "$PROMOTE_FLAG" == "--push" ]]; then
   git push origin HEAD --follow-tags
   echo "🚀 Código e tag v${NEXT_VERSION} enviados para o GitHub!"
 fi

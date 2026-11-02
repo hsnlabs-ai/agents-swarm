@@ -6,6 +6,13 @@ O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.
 e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/pt-BR/)
 combinado com [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/).
 
+## [1.11.1] - 2026-11-02
+
+### Maintenance (`chore` / `refactor`)
+- chore(release): promove automaticamente Dev para Stable (:5173) a cada release
+
+---
+
 ## [1.11.0] - 2026-11-02
 
 ### Added (`feat`)
