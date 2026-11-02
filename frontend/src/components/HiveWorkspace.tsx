@@ -59,7 +59,32 @@ const SCOUT_DISPLAY_ALIASES: Record<string, string> = {
   "Scout-006": "Scout-006",
   "Scout-007": "Scout-007",
   "Scout-008": "Scout-008",
+  maya: "Scout-001",
+  bia: "Scout-002",
+  luna: "Scout-003",
+  nina: "Scout-004",
+  flora: "Scout-005",
+  iris: "Scout-006",
+  aurora: "Scout-007",
+  clara: "Scout-008",
 };
+
+function formatScoutCode(rawName?: string | null): string {
+  const trimmed = String(rawName ?? "").trim();
+  if (!trimmed) return "Scout-001";
+  if (SCOUT_DISPLAY_ALIASES[trimmed]) {
+    return SCOUT_DISPLAY_ALIASES[trimmed];
+  }
+  const codeMatch = trimmed.match(/Scout-\d{3}/i);
+  if (codeMatch) {
+    return `Scout-${codeMatch[0].slice(-3)}`;
+  }
+  const lower = trimmed.toLowerCase();
+  if (SCOUT_DISPLAY_ALIASES[lower]) {
+    return SCOUT_DISPLAY_ALIASES[lower];
+  }
+  return trimmed;
+}
 
 const FOOTER_MODAL_CONTENT: Record<
   FooterModalId,
@@ -445,7 +470,7 @@ const DEFAULT_CHECKLISTS_BY_STATE: Record<
 };
 
 const GARDENS_STORAGE_KEY = "agents_swarm_gardens_en_v9";
-const BEES_STORAGE_KEY = "agents_swarm_bees_en_v9";
+const BEES_STORAGE_KEY = "agents_swarm_bees_en_v10";
 const CHECKLISTS_STORAGE_KEY = "agents_swarm_checklists_en_v9";
 
 function isMockedLegacyText(text?: string | null): boolean {
@@ -1256,7 +1281,9 @@ export const HiveWorkspace: React.FC = () => {
 
       mappedBees.push({
         id: scout.scout_id,
-        name: String(persona.name ?? fallbackBee?.name ?? scout.scout_id),
+        name: formatScoutCode(
+          String(persona.name ?? fallbackBee?.name ?? scout.scout_id)
+        ),
         role: String(persona.role ?? fallbackBee?.role ?? "Multitask Scout"),
         activeTaskBadge: activeTaskBadge || undefined,
         activeTaskDetail: activeTaskDetail || undefined,
@@ -1828,7 +1855,15 @@ export const HiveWorkspace: React.FC = () => {
               <HyperFramesMark size={24} />
               <div
                 className="hf-sidebar-brand-text"
-                style={{ display: "flex", alignItems: "center", gap: 6 }}
+                style={{
+                  display: "flex",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 6,
+                  flex: 1,
+                  minWidth: 0,
+                }}
               >
                 <span className="hf-sidebar-brand-title">Agents Swarm</span>
                 <span
@@ -1838,14 +1873,19 @@ export const HiveWorkspace: React.FC = () => {
                       : `Release v${appVersion}`
                   }
                   style={{
+                    display: "inline-flex",
+                    alignItems: "center",
                     fontSize: 10,
                     fontWeight: 700,
+                    lineHeight: 1,
                     letterSpacing: "0.02em",
-                    padding: "1px 6px",
+                    padding: "3px 6px",
                     borderRadius: 999,
                     background: "rgba(82, 180, 253, 0.14)",
                     color: "#52B4FD",
                     border: "1px solid rgba(82, 180, 253, 0.28)",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
                   }}
                 >
                   v{appVersion}
@@ -3113,47 +3153,15 @@ export const HiveWorkspace: React.FC = () => {
                     marginBottom: 10,
                   }}
                 >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "baseline",
-                      gap: 8,
-                      flexWrap: "wrap",
-                      minWidth: 0,
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 800,
-                        color: "var(--ink)",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      Pool de Credenciais &amp; Auto-Incubação
-                    </span>
-                    <span
-                      style={{
-                        fontSize: 11,
-                        color: "var(--ink2)",
-                      }}
-                    >
-                      <strong>1 BYOC</strong> (grafo pós-login) + <strong>N Guest/QA</strong> (E-mail · OTP IMAP · CPF Mod-11)
-                    </span>
-                  </div>
                   <span
                     style={{
-                      fontSize: 10,
+                      fontSize: 13,
                       fontWeight: 800,
-                      padding: "2px 8px",
-                      borderRadius: 999,
-                      background: "rgba(180, 83, 9, 0.14)",
-                      color: "#92400E",
+                      color: "var(--ink)",
                       whiteSpace: "nowrap",
-                      flexShrink: 0,
                     }}
                   >
-                    ENXAME ASSIMÉTRICO · 1 BYOC + N GUEST
+                    Pool de Credenciais &amp; Auto-Incubação
                   </span>
                 </div>
 
@@ -3275,7 +3283,7 @@ export const HiveWorkspace: React.FC = () => {
                                 textOverflow: "ellipsis",
                               }}
                             >
-                              {prof.scout_name}
+                              {formatScoutCode(prof.scout_name)}
                             </div>
                             <div
                               style={{

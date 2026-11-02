@@ -1444,8 +1444,26 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
                           const isConnected = scout.wa_status === "CONNECTED";
                           const isQrReady = scout.wa_status === "QR_READY";
                           const isBusy = connectingScoutId === scout.scout_id;
-                          const displayName =
+                          const rawDisplayName =
                             scout.display_name || scout.name || scout.scout_id;
+                          const displayName = (() => {
+                            const m = String(rawDisplayName).match(/Scout-\d{3}/i);
+                            if (m) return `Scout-${m[0].slice(-3)}`;
+                            const aliasMap: Record<string, string> = {
+                              maya: "Scout-001",
+                              bia: "Scout-002",
+                              luna: "Scout-003",
+                              nina: "Scout-004",
+                              flora: "Scout-005",
+                              iris: "Scout-006",
+                              aurora: "Scout-007",
+                              clara: "Scout-008",
+                            };
+                            return (
+                              aliasMap[String(rawDisplayName).trim().toLowerCase()] ||
+                              rawDisplayName
+                            );
+                          })();
                           const roleLabel =
                             scout.persona_title || scout.role || "Field Scout";
                           const phoneLabel =

@@ -35,7 +35,7 @@ def _utc_now_iso() -> str:
 
 DEFAULT_SCOUT_CREDENTIAL_POOL: dict[str, dict[str, str]] = {
     "maya": {
-        "full_name": "Maya Oliveira Santos",
+        "full_name": "Scout-001",
         "email_address": "maya.oliveira.sp@gmail.com",
         "birth_date": "14/05/1994",
         "cep": "01310-100",
@@ -44,7 +44,7 @@ DEFAULT_SCOUT_CREDENTIAL_POOL: dict[str, dict[str, str]] = {
         "voltage": "110v",
     },
     "bia": {
-        "full_name": "Beatriz Ferreira Lima",
+        "full_name": "Scout-002",
         "email_address": "bia.ferreira.pe@gmail.com",
         "birth_date": "22/08/1996",
         "cep": "50030-230",
@@ -53,7 +53,7 @@ DEFAULT_SCOUT_CREDENTIAL_POOL: dict[str, dict[str, str]] = {
         "voltage": "110v",
     },
     "luna": {
-        "full_name": "Luna Costa Almeida",
+        "full_name": "Scout-003",
         "email_address": "luna.costa.mg@gmail.com",
         "birth_date": "09/11/1992",
         "cep": "30130-000",
@@ -507,7 +507,7 @@ class IncubatorService:
             return {
                 "profile_id": f"cred-{waha_session}",
                 "scout_id": scout.scout_id,
-                "scout_name": str(persona.get("displayName") or "Maya (Scout-001)"),
+                "scout_name": "Scout-001",
                 "waha_session": "maya",
                 "whatsapp_number": formatted_maya_wa,
                 "region": "SP-BR",
@@ -533,7 +533,7 @@ class IncubatorService:
                 "last_otp_code": "VERIFIED",
                 "gate_detected": "NONE (Full Authenticated Graph Unlocked)",
                 "gate_evidence": (
-                    f"Maya ({formatted_maya_wa}) opera como Deep-Graph Authenticated Scout (BYOC) "
+                    f"Scout-001 ({formatted_maya_wa}) opera como Deep-Graph Authenticated Scout (BYOC) "
                     "e destravou os estágios pós-login (Catálogo Real, Cupons, Frete/Retira Loja e Pós-Venda)."
                 ),
                 "current_step": 3,
@@ -567,9 +567,9 @@ class IncubatorService:
         is_bia = waha_session == "bia"
         slot_slug = "bia" if is_bia else ("luna" if waha_session == "luna" else waha_session)
         display_label = (
-            "Bia (Scout-002)"
+            "Scout-002"
             if is_bia
-            else ("Luna (Scout-003)" if slot_slug == "luna" else str(persona.get("displayName") or name))
+            else ("Scout-003" if slot_slug == "luna" else str(persona.get("displayName") or name))
         )
         formatted_wa = (
             f"+{wa_num}"
@@ -595,7 +595,7 @@ class IncubatorService:
             "auth_badge": "GUEST / QA ✓",
             "cpf_mode": "STAGING_MOD11_OR_EMAIL_OTP",
             "cpf_value": staging_cpf,
-            "full_name": f"{slot_slug.capitalize()} QA Colmeia",
+            "full_name": f"{display_label} QA Colmeia",
             "birth_date": "14/06/1995" if is_bia else "22/09/1996",
             "email_address": f"qa.{slot_slug}@colmeia-base.dev",
             "cep": "50030-230",
@@ -651,6 +651,8 @@ class IncubatorService:
             if not isinstance(existing_cred, dict) or not existing_cred.get("profile_id"):
                 existing_cred = default_cred
             else:
+                # Always normalize scout_name to canonical Scout-XXX code
+                existing_cred["scout_name"] = default_cred.get("scout_name", existing_cred.get("scout_name"))
                 # Ensure generalist asymmetric swarm fields are always populated
                 for k in ("swarm_tier", "tier_label", "assigned_theses"):
                     if not existing_cred.get(k):
@@ -843,7 +845,7 @@ class IncubatorService:
                 "profile": cred,
                 "prepared_whatsapp_prompts": [],
                 "message": (
-                    f"Maya ({cred.get('whatsapp_number') or 'BYOC'}) já possui conta vinculada à Lu do Magalu e está "
+                    f"Scout-001 ({cred.get('whatsapp_number') or 'BYOC'}) já possui conta vinculada à Lu do Magalu e está "
                     "protegida pelo escudo anti-ban. Nenhuma re-incubação necessária."
                 ),
             }
