@@ -33,13 +33,44 @@ The platform probes conversational agents from the outside in without requiring 
 
 ## Spatial Interface & Live Product Screens
 
-| **Queen's Chamber & Homeostasis** | **2D Spatial Hive & Inspector Map** |
-| :---: | :---: |
-| <img src="assets/queens_chamber.png" alt="Queen's Chamber and Hive Orchestration" width="100%"> | <img src="assets/spatial_hive_map.png" alt="2D Spatial Hive Map" width="100%"> |
-| **Sandbox Garden & 5-Front Probing** | **LangGraph Studio Blueprint (9/9 Verified)** |
-| <img src="assets/sandbox_garden.png" alt="Sandbox Garden 5-Front Probing" width="100%"> | <img src="assets/langgraph_blueprint_demo.gif" alt="LangGraph Studio Blueprint Live Inspection" width="100%"> |
-| **1:1:1 Identity Triad & Fernet Vault** | **WAHA Multi-Device WhatsApp QR Fleet** |
-| <img src="assets/scout_profile_modal.png" alt="Universal Scout Profile Modal" width="100%"> | <img src="assets/whatsapp_qr_fleet.png" alt="WhatsApp QR Fleet Setup" width="100%"> |
+<table width="100%">
+  <tr>
+    <th width="50%" align="center">Queen's Chamber &amp; Homeostasis</th>
+    <th width="50%" align="center">2D Spatial Hive &amp; Inspector Map</th>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/queens_chamber.png" alt="Queen's Chamber and Hive Orchestration" width="100%">
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/spatial_hive_map.png" alt="2D Spatial Hive Map" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <th width="50%" align="center">Sandbox Garden &amp; 5-Front Probing</th>
+    <th width="50%" align="center">LangGraph Studio Blueprint (9/9 Verified)</th>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/sandbox_garden.png" alt="Sandbox Garden 5-Front Probing" width="100%">
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/langgraph_blueprint_demo.gif" alt="LangGraph Studio Blueprint Live Inspection" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <th width="50%" align="center">1:1:1 Identity Triad &amp; Fernet Vault</th>
+    <th width="50%" align="center">WAHA Multi-Device WhatsApp QR Fleet</th>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/scout_profile_modal.png" alt="Universal Scout Profile Modal" width="100%">
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/whatsapp_qr_fleet.png" alt="WhatsApp QR Fleet Setup" width="100%">
+    </td>
+  </tr>
+</table>
 
 ---
 
