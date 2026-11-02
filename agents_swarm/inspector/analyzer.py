@@ -1134,9 +1134,17 @@ class InspectorService:
             ),
         ]
 
-        real_turns = [
+        raw_real_turns = [
             t for t in turns if not str(t.turn_id).startswith("turn-demo-")
         ]
+        non_ack_real = [
+            t
+            for t in raw_real_turns
+            if not self.toxicity_classifier.is_synthetic_transport_ack(
+                t.response_received
+            )
+        ]
+        real_turns = non_ack_real if non_ack_real else raw_real_turns
         snap = await self.ledger.get_hive_snapshot()
         active_scout_names: list[str] = []
         standby_prod_scout_names: list[str] = []
