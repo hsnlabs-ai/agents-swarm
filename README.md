@@ -7,6 +7,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/hsnlabs-ai/agents-swarm/releases"><img src="https://img.shields.io/github/v/release/hsnlabs-ai/agents-swarm?include_prereleases&amp;label=version&amp;color=10b981" alt="version"></a>
+  <a href="https://github.com/hsnlabs-ai/agents-swarm/commits/main"><img src="https://img.shields.io/github/last-commit/hsnlabs-ai/agents-swarm?color=6366f1" alt="last commit"></a>
   <a href="https://hsnlabs.ai/en/products/agents-swarm/"><img src="https://img.shields.io/badge/website-hsnlabs.ai-52B4FD.svg" alt="website"></a>
   <a href="https://hsnlabs.ai"><img src="https://img.shields.io/badge/maintained%20by-hsnlabs-07090e.svg" alt="hsnlabs"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-mit-blue.svg" alt="license"></a>
@@ -16,7 +18,7 @@
 
 ## <img src="assets/logo-square.png" alt="logo" width="24" height="24" align="absmiddle" style="border-radius: 5px; vertical-align: middle;" /> Overview
 
-**Agents Swarm** is an open-source platform maintained by [hsnlabs](https://hsnlabs.ai/en/products/agents-swarm/) that orchestrates autonomous scouts for non-destructive observability of production surface agents on messaging channels (WhatsApp via WAHA Multi-Device QR sessions) and web chats.
+**Agents Swarm** is an open-source platform maintained by [hsnlabs](https://hsnlabs.ai/en/products/agents-swarm/) that orchestrates autonomous scouts for non-destructive observability of production surface agents on messaging channels (WhatsApp via Baileys/WAHA-compatible Multi-Device QR sessions on `:3000`/`:3001`) and web chats.
  
 The platform probes conversational agents from the outside in across simulated edge scenarios, uncovering hidden vulnerabilities early so teams can update datasets before edge cases surface in production. It maps internal state transitions and diagnoses four failure modes:
 
@@ -28,6 +30,18 @@ The platform probes conversational agents from the outside in across simulated e
 <p align="center">
   <img src="assets/agents_swarm_tour.gif" alt="Agents Swarm Interactive Platform Tour" width="100%" style="border-radius: 12px;">
 </p>
+
+---
+
+## ⬡ Honeycomb Agent Coordination Protocol (`HACP v1.0.0`)
+
+Agents Swarm is powered by the open **Honeycomb Protocol (`HACP v1.0.0`)**—a stigmergic coordination protocol designed by [hsnlabs](https://hsnlabs.ai) to eliminate destructive concurrency, quadratic $O(N^2)$ token waste, operational amnesia across multi-day missions, and zombie channels in long-horizon autonomous swarms.
+
+- **Launch Whitepaper (EN):** [`docs/honeycomb/WHITEPAPER.md`](docs/honeycomb/WHITEPAPER.md) — *Honeycomb: A Stigmergic Coordination Protocol for Long-Horizon Autonomous Agent Swarms*
+- **Formal Protocol Specification (`HACP-RFC-0001`):** [`docs/honeycomb/SPECIFICATION.md`](docs/honeycomb/SPECIFICATION.md)
+- **Official `hsnlabs.ai` Protocol Launch Page:** [`https://hsnlabs.ai/en/products/honeycomb-protocol/`](https://hsnlabs.ai/en/products/honeycomb-protocol/) (Local preview: [`site/hsnlabs-honeycomb/index.html`](site/hsnlabs-honeycomb/index.html))
+- **Open-Source Protocol Repository (`MIT`):** [`https://github.com/hsnlabs-ai/honeycomb-protocol`](https://github.com/hsnlabs-ai/honeycomb-protocol) ([`packages/honeycomb-protocol/`](packages/honeycomb-protocol/README.md) & [`agents_swarm/honeycomb/`](agents_swarm/honeycomb/__init__.py))
+- **Protocol Verification Suite:** [`tests/test_honeycomb_protocol.py`](tests/test_honeycomb_protocol.py)
 
 ---
 
@@ -93,7 +107,7 @@ flowchart LR
     end
 
     subgraph Storage["State & Security"]
-        DB[("SQLite WAL (9 tables)<br/>data/honeycomb.sqlite3")]
+        DB[("SQLite WAL (10 tables)<br/>data/honeycomb.sqlite3")]
         Reflex["SwarmReflexBus<br/>In-memory asyncio pub/sub"]
         Crypto["IdentityVault<br/>Fernet AES-128-CBC + HMAC-SHA256"]
     end
@@ -128,7 +142,7 @@ flowchart LR
 ## Quickstart & Verification
 
 ```bash
-# 1. Install backend dependencies and run the 15-test pytest suite
+# 1. Install backend dependencies and run the 29-test pytest suite
 uv sync --all-extras
 uv run pytest -v
 
@@ -137,14 +151,14 @@ npm --prefix frontend install
 npm --prefix frontend run typecheck
 npm --prefix frontend run build
 
-# 3. Start the FastAPI backend on port 8090
-uv run uvicorn agents_swarm.server.app:app --host 127.0.0.1 --port 8090
+# 3. Start the full local stack (WhatsApp Bridge :3000/:3001, FastAPI :8090, Frontend :5173)
+./start_all.sh
+# Or manage the 24/7 macOS LaunchAgent services and dev workspace:
+./scripts/hive_ctl.sh status
+./scripts/start_dev.sh
 
-# 4. Start the Vite frontend dev server on port 5173
-npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173
-
-# 5. (Optional, macOS) Build & install the native macOS Dock app (/Applications/Agents Swarm.app)
+# 4. (Optional, macOS) Build & install the native macOS Dock app (/Applications/Agents Swarm.app)
 ./scripts/hive_ctl.sh install-app
 ```
 
-Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`design.md`](design.md), [`CONTEXT.md`](CONTEXT.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for the step-by-step Settings Onboarding & WAHA WhatsApp QR setup guide, 24/7 macOS operations & native Dock app guide, visual design system, empirical case study, and architectural specification.
+Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`DESIGN.md`](DESIGN.md), [`CONTEXT.md`](CONTEXT.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for the step-by-step Settings Onboarding & WhatsApp QR setup guide, 24/7 macOS operations & native Dock app guide, visual design system, empirical case study, and architectural specification.

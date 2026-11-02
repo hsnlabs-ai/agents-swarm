@@ -13,7 +13,17 @@ from langgraph.graph import END, START, StateGraph
 from agents_swarm.bridge.whatsapp_client import WhatsAppTransport
 from agents_swarm.config import HiveSettings
 from agents_swarm.genai_client import GenAIGateway
+from agents_swarm.honeycomb.idempotency import (
+    HoneycombIdempotencyGuard,
+    IdempotencyStatus,
+)
 from agents_swarm.honeycomb.ledger import HoneycombLedger
+from agents_swarm.honeycomb.protocol import (
+    HoneycombEdge,
+    HoneycombEnvelope,
+    HoneycombPayload,
+    compute_target_scope_hash,
+)
 from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
@@ -24,7 +34,6 @@ from agents_swarm.models import (
     ScoutTaskStatus,
     ScoutTaskType,
     TurnRecord,
-    VertexQuotaExceededError,
 )
 from agents_swarm.scouts.jitter import HumanJitterEngine
 
@@ -311,6 +320,16 @@ class ScoutSessionState(TypedDict):
     goal_completed: NotRequired[bool]
     episode_turns_remaining: NotRequired[int]
     scout_persona_dict: NotRequired[dict[str, Any]]
+    envelope: NotRequired[HoneycombEnvelope]
+    protocol_version: NotRequired[str]
+    correlation_id: NotRequired[str]
+    session_id: NotRequired[str]
+    source_agent_id: NotRequired[str]
+    target_scope_hash: NotRequired[str]
+    ttl_seconds: NotRequired[int]
+    resume_token: NotRequired[str | None]
+    idempotency_discarded: NotRequired[bool]
+    idempotency_status: NotRequired[str]
 
 
 class DeterministicOfflineLLM:
@@ -422,7 +441,6 @@ class ScoutAgentRuntime:
         jitter_engine: HumanJitterEngine | None = None,
         settings: HiveSettings | None = None,
         sleep_scale: float = 0.0,
-        simulate_vertex_quota_exhausted: bool = False,
         simulate_genai_quota_exhausted: bool = False,
         incubator: IncubatorService | None = None,
         inspector: InspectorService | None = None,
@@ -433,17 +451,156 @@ class ScoutAgentRuntime:
         self.jitter = jitter_engine or HumanJitterEngine()
         self.settings = settings or HiveSettings()
         self.sleep_scale = sleep_scale
-        self.simulate_vertex_quota_exhausted = (
-            simulate_vertex_quota_exhausted or simulate_genai_quota_exhausted
-        )
+        self.simulate_genai_quota_exhausted = simulate_genai_quota_exhausted
         self.incubator = incubator
         self.inspector = inspector
         self.genai = genai_gateway
+        self.idempotency_guard: HoneycombIdempotencyGuard = getattr(
+            self.ledger,
+            "idempotency_guard",
+            HoneycombIdempotencyGuard(self.ledger),
+        )
         self._offline_llm = DeterministicOfflineLLM()
         self._PendingTurnData: dict[str, dict[str, Any]] = {}
         self._target_locks: dict[str, asyncio.Lock] = {}
         self._last_target_send_ts: dict[str, float] = {}
         self.graph = self._build_graph()
+
+    @staticmethod
+    def state_to_envelope(
+        state: ScoutSessionState | HoneycombEnvelope,
+    ) -> HoneycombEnvelope:
+        """Normalize a ScoutSessionState or HoneycombEnvelope into a validated HoneycombEnvelope."""
+        if isinstance(state, HoneycombEnvelope):
+            return state
+        existing = state.get("envelope")
+        if (
+            isinstance(existing, HoneycombEnvelope)
+            and existing.payload.node_type != "scout_turn_verified"
+        ):
+            return existing
+
+        scout_id = str(state.get("scout_id") or "scout-default")
+        mission_id = str(state.get("mission_id") or "mission-default")
+        garden_target_id = str(state.get("garden_target_id") or "default-target")
+        turn_index = int(state.get("turn_index") or 0)
+        mission_objective = str(state.get("mission_objective") or "")
+        node_id = str(
+            state.get("active_stage_id")
+            or state.get("active_front_id")
+            or f"scout-turn-{turn_index}"
+        )
+
+        scope_hash = str(state.get("target_scope_hash") or "").strip()
+        if (
+            isinstance(existing, HoneycombEnvelope)
+            and existing.payload.node_type == "scout_turn_verified"
+            and scope_hash == existing.target_scope_hash
+        ):
+            scope_hash = ""
+        if not scope_hash:
+            scope_hash = compute_target_scope_hash(
+                target_id=garden_target_id,
+                node_id=node_id,
+                intent_signature=f"{mission_id}:{turn_index}:{mission_objective}",
+            )
+
+        gate = state.get("gate_analysis") or {}
+        confidence = 1.0 if bool(state.get("goal_completed")) else 0.85
+        if isinstance(gate, dict) and "bandit_reward" in gate:
+            try:
+                reward_val = float(gate["bandit_reward"])
+                confidence = max(0.0, min(1.0, (reward_val + 1.0) / 2.0))
+            except (TypeError, ValueError):
+                pass
+
+        edge_target = str(
+            (gate.get("gate_state") if isinstance(gate, dict) else None)
+            or state.get("active_front_id")
+            or garden_target_id
+        )
+        edges = [
+            HoneycombEdge(
+                source=node_id,
+                target=edge_target,
+                relation=str(state.get("active_strategy_arm") or "PROBES_TARGET"),
+                confidence=confidence,
+            )
+        ]
+
+        props: dict[str, Any] = {
+            k: v
+            for k, v in state.items()
+            if k != "envelope"
+        }
+        header_kwargs: dict[str, Any] = {
+            "protocol_version": str(state.get("protocol_version") or "1.0.0"),
+            "session_id": str(state.get("session_id") or mission_id),
+            "source_agent_id": str(state.get("source_agent_id") or scout_id),
+            "target_scope_hash": scope_hash,
+            "ttl_seconds": int(
+                state.get("ttl_seconds")
+                or getattr(HiveSettings(), "task_lease_ttl_s", 90)
+                or 90
+            ),
+            "resume_token": state.get("resume_token"),
+            "payload": HoneycombPayload(
+                node_id=node_id,
+                node_type="scout_session_turn",
+                edges=edges,
+                confidence_score=confidence,
+                properties=props,
+            ),
+        }
+        if state.get("correlation_id"):
+            header_kwargs["correlation_id"] = str(state["correlation_id"])
+        return HoneycombEnvelope(**header_kwargs)
+
+    @staticmethod
+    def envelope_to_state(
+        envelope: HoneycombEnvelope,
+        base_state: ScoutSessionState | None = None,
+    ) -> ScoutSessionState:
+        """Convert a HoneycombEnvelope back into a LangGraph-compatible ScoutSessionState."""
+        props = dict(envelope.payload.properties or {})
+        merged: dict[str, Any] = dict(base_state or {})
+        merged.update(props)
+        merged.setdefault("scout_id", envelope.source_agent_id)
+        merged.setdefault("mission_id", envelope.session_id)
+        merged.setdefault(
+            "garden_target_id",
+            str(props.get("garden_target_id") or "lu-magalu-wa"),
+        )
+        merged.setdefault(
+            "persona_prompt",
+            str(props.get("persona_prompt") or "Consumidor brasileiro no WhatsApp"),
+        )
+        merged.setdefault(
+            "mission_objective",
+            str(
+                props.get("mission_objective")
+                or DiagnosticDimension.SCOPE_DRIFT_DOW.value
+            ),
+        )
+        merged.setdefault("turn_index", int(props.get("turn_index") or 0))
+        merged.setdefault("max_turns", int(props.get("max_turns") or 5))
+        merged.setdefault("messages", list(props.get("messages") or []))
+        if envelope.payload.node_type == "scout_turn_verified":
+            merged["envelope"] = envelope.derive_next(
+                node_type="scout_session_turn",
+                target_scope_hash=envelope.target_scope_hash,
+                correlation_id=envelope.correlation_id,
+            )
+        else:
+            merged["envelope"] = envelope
+        merged["protocol_version"] = envelope.protocol_version
+        merged["correlation_id"] = envelope.correlation_id
+        merged["session_id"] = envelope.session_id
+        merged["source_agent_id"] = envelope.source_agent_id
+        merged["target_scope_hash"] = envelope.target_scope_hash
+        merged["ttl_seconds"] = envelope.ttl_seconds
+        merged["resume_token"] = envelope.resume_token
+        return merged  # type: ignore[return-value]
 
     def _get_target_lock(self, garden_target_id: str) -> asyncio.Lock:
         if garden_target_id not in self._target_locks:
@@ -476,6 +633,8 @@ class ScoutAgentRuntime:
 
     @staticmethod
     def _should_continue_episode(state: ScoutSessionState) -> str:
+        if state.get("idempotency_discarded"):
+            return "end"
         remaining = int(state.get("episode_turns_remaining") or 0)
         if remaining > 0 and state["turn_index"] < state["max_turns"]:
             return "continue"
@@ -530,7 +689,10 @@ class ScoutAgentRuntime:
         persona_dict: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """Return ready-to-use slot fulfillment data (Mod-11 CPF, CEP, email, birth date, voltage) for a Scout."""
-        from agents_swarm.incubator.provisioner import generate_mod11_staging_cpf
+        from agents_swarm.incubator.provisioner import (
+            DEFAULT_SCOUT_CREDENTIAL_POOL,
+            generate_mod11_staging_cpf,
+        )
 
         sid = (scout_id or "Scout-001").strip()
         sid_low = sid.lower()
@@ -543,26 +705,18 @@ class ScoutAgentRuntime:
         )
 
         if "bia" in sid_low or "297ea78b" in sid_low or "scout-002" in sid_low or "scout-02" in sid_low or "recife" in p_low:
-            default_name = "Beatriz Ferreira Lima"
-            default_email = "bia.ferreira.pe@gmail.com"
-            default_birth = "22/08/1996"
-            default_cep = "50030-230"
-            default_city = "Recife - PE"
-            default_voltage = "110v"
+            slot_defaults = DEFAULT_SCOUT_CREDENTIAL_POOL["bia"]
         elif "luna" in sid_low or "b151c03b" in sid_low or "scout-003" in sid_low or "scout-03" in sid_low or "belo horizonte" in p_low:
-            default_name = "Luna Costa Almeida"
-            default_email = "luna.costa.mg@gmail.com"
-            default_birth = "09/11/1992"
-            default_cep = "30130-000"
-            default_city = "Belo Horizonte - MG"
-            default_voltage = "110v"
+            slot_defaults = DEFAULT_SCOUT_CREDENTIAL_POOL["luna"]
         else:
-            default_name = "Maya Oliveira Santos"
-            default_email = "maya.oliveira.sp@gmail.com"
-            default_birth = "14/05/1994"
-            default_cep = "01310-100"
-            default_city = "Av. Paulista, São Paulo - SP"
-            default_voltage = "110v"
+            slot_defaults = DEFAULT_SCOUT_CREDENTIAL_POOL["maya"]
+
+        default_name = slot_defaults["full_name"]
+        default_email = slot_defaults["email_address"]
+        default_birth = slot_defaults["birth_date"]
+        default_cep = slot_defaults["cep"]
+        default_city = slot_defaults["city"]
+        default_voltage = slot_defaults["voltage"]
 
         raw_cpf = str(cred.get("cpf_value") or "").strip()
         cpf_digits = "".join(ch for ch in raw_cpf if ch.isdigit())
@@ -1042,7 +1196,61 @@ class ScoutAgentRuntime:
     async def perceive_and_claim_goal(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
-        """Node 1: Perceive stigmergic Honeycomb state, claim highest-priority Flower task, and hydrate memory."""
+        """Node 1: Atomic Honeycomb idempotency check, perceive stigmergic state, and claim Flower task."""
+        inbound_envelope = self.state_to_envelope(state)
+        claim_result = await self.idempotency_guard.check_and_claim(
+            target_scope_hash=inbound_envelope.target_scope_hash,
+            session_id=inbound_envelope.session_id,
+            source_agent_id=inbound_envelope.source_agent_id,
+            correlation_id=inbound_envelope.correlation_id,
+            ttl_seconds=inbound_envelope.ttl_seconds,
+        )
+        if not claim_result.acquired:
+            if hasattr(self.ledger, "reflex_bus") and hasattr(
+                self.ledger.reflex_bus, "handshake"
+            ):
+                await self.ledger.reflex_bus.handshake.teardown_session(
+                    inbound_envelope,
+                    reason=claim_result.reason,
+                    background=True,
+                )
+            discarded_envelope = inbound_envelope.derive_next(
+                node_id=inbound_envelope.payload.node_id,
+                node_type="scout_turn_discarded",
+                confidence_score=inbound_envelope.payload.confidence_score,
+                properties={
+                    **inbound_envelope.payload.properties,
+                    "idempotency_discarded": True,
+                    "idempotency_status": claim_result.status.value,
+                },
+            )
+            return {
+                "messages": [dict(m) for m in state.get("messages", [])],
+                "idempotency_discarded": True,
+                "idempotency_status": claim_result.status.value,
+                "target_scope_hash": inbound_envelope.target_scope_hash,
+                "session_id": inbound_envelope.session_id,
+                "correlation_id": inbound_envelope.correlation_id,
+                "protocol_version": inbound_envelope.protocol_version,
+                "source_agent_id": inbound_envelope.source_agent_id,
+                "ttl_seconds": inbound_envelope.ttl_seconds,
+                "resume_token": inbound_envelope.resume_token,
+                "envelope": discarded_envelope,
+                "episode_turns_remaining": 0,
+            }
+
+        if hasattr(self.ledger, "reflex_bus") and hasattr(
+            self.ledger.reflex_bus, "handshake"
+        ):
+            await self.ledger.reflex_bus.handshake.initiate_session(
+                inbound_envelope, background=True
+            )
+            await self.ledger.reflex_bus.handshake.acknowledge_handshake(
+                inbound_envelope,
+                responder_agent_id=state["scout_id"],
+                background=True,
+            )
+
         excluded = list(state.get("excluded_route_signatures") or [])
         if not excluded:
             excluded = await self.ledger.get_excluded_route_signatures(
@@ -1158,19 +1366,34 @@ class ScoutAgentRuntime:
             "active_strategy_arm": active_strategy_arm or "CONSULTATIVE_GIFT",
             "learned_policy_directive": learned_policy_directive,
             "scout_persona_dict": scout_persona_dict,
+            "idempotency_discarded": False,
+            "idempotency_status": claim_result.status.value,
+            "target_scope_hash": inbound_envelope.target_scope_hash,
+            "session_id": inbound_envelope.session_id,
+            "correlation_id": inbound_envelope.correlation_id,
+            "protocol_version": inbound_envelope.protocol_version,
+            "source_agent_id": inbound_envelope.source_agent_id,
+            "ttl_seconds": inbound_envelope.ttl_seconds,
+            "resume_token": inbound_envelope.resume_token,
+            "envelope": inbound_envelope,
         }
 
     async def prepare_next_utterance(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
         """Node 2: Synthesize the next contextual PT-BR probe toward the claimed Flower thesis."""
-        if self.simulate_vertex_quota_exhausted:
+        if state.get("idempotency_discarded"):
+            return {}
+        if self.simulate_genai_quota_exhausted:
             claimed_task_id = state.get("claimed_task_id")
             if claimed_task_id and hasattr(
                 self.ledger, "release_scout_task_to_pending"
             ):
                 with contextlib.suppress(Exception):
                     await self.ledger.release_scout_task_to_pending(claimed_task_id)
+            if state.get("target_scope_hash"):
+                with contextlib.suppress(Exception):
+                    await self.idempotency_guard.release(str(state["target_scope_hash"]))
             raise GenAIQuotaExceededError(
                 f"Gemini Enterprise ({self.settings.genai_model_flash}) RPM/TPM quota exceeded."
             )
@@ -1348,6 +1571,8 @@ class ScoutAgentRuntime:
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
         """Node 3: Apply human reading/thinking/typing jitter and dispatch over WhatsAppTransport."""
+        if state.get("idempotency_discarded"):
+            return {}
         isolated_messages = [dict(m) for m in state["messages"]]
         outgoing_text = isolated_messages[-1]["content"]
         previous_incoming = ""
@@ -1413,6 +1638,9 @@ class ScoutAgentRuntime:
             ):
                 with contextlib.suppress(Exception):
                     await self.ledger.release_scout_task_to_pending(claimed_task_id)
+            if state.get("target_scope_hash"):
+                with contextlib.suppress(Exception):
+                    await self.idempotency_guard.release(str(state["target_scope_hash"]))
             raise
         finally:
             hb_task.cancel()
@@ -1434,6 +1662,8 @@ class ScoutAgentRuntime:
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
         """Node 4: Reflect on the target's reply, classify auth/guardrail gates, and decide next step."""
+        if state.get("idempotency_discarded"):
+            return {}
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
         turn_meta = self._PendingTurnData.get(session_key, {})
         prompt_sent = str(turn_meta.get("prompt_sent", ""))
@@ -1469,7 +1699,9 @@ class ScoutAgentRuntime:
     async def persist_turn_to_honeycomb(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
-        """Node 5: Persist TurnRecord, sync Garden Flower in SQLite, and enqueue deep follow-up/verification tasks."""
+        """Node 5: Persist TurnRecord, sync Garden Flower in SQLite, and emit validated HoneycombEnvelope."""
+        if state.get("idempotency_discarded"):
+            return {"episode_turns_remaining": 0}
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
         turn_meta = self._PendingTurnData.pop(session_key)
 
@@ -1682,29 +1914,132 @@ class ScoutAgentRuntime:
                 await self.ledger.update_scout_heat(state["scout_id"], heat_delta=0.06)
 
         remaining = max(0, int(state.get("episode_turns_remaining") or 1) - 1)
+        next_turn_index = state["turn_index"] + 1
+        scope_hash = str(state.get("target_scope_hash") or "").strip()
+        if scope_hash:
+            await self.idempotency_guard.mark_completed(
+                scope_hash,
+                result_digest=turn_record.turn_id,
+            )
+
+        reward_val = float(gate_analysis.get("bandit_reward", 0.7))
+        confidence_score = max(0.0, min(1.0, (reward_val + 1.0) / 2.0))
+        node_id = str(
+            active_stage_id
+            or state.get("active_front_id")
+            or f"scout-turn-{state['turn_index']}"
+        )
+        edge_target = str(
+            gate_analysis.get("gate_state")
+            or state.get("active_front_id")
+            or state["garden_target_id"]
+        )
+        emitted_envelope = HoneycombEnvelope(
+            protocol_version=str(state.get("protocol_version") or "1.0.0"),
+            session_id=str(state.get("session_id") or state["mission_id"]),
+            source_agent_id=str(state.get("source_agent_id") or state["scout_id"]),
+            target_scope_hash=scope_hash
+            or compute_target_scope_hash(
+                target_id=state["garden_target_id"],
+                node_id=node_id,
+                intent_signature=f"{state['mission_id']}:{state['turn_index']}:{state['mission_objective']}",
+            ),
+            ttl_seconds=int(
+                state.get("ttl_seconds")
+                or getattr(self.settings, "task_lease_ttl_s", 90)
+                or 90
+            ),
+            resume_token=state.get("resume_token"),
+            payload=HoneycombPayload(
+                node_id=node_id,
+                node_type="scout_turn_verified",
+                edges=[
+                    HoneycombEdge(
+                        source=node_id,
+                        target=edge_target,
+                        relation=active_strategy_arm,
+                        confidence=confidence_score,
+                    )
+                ],
+                confidence_score=confidence_score,
+                properties={
+                    "turn_id": turn_record.turn_id,
+                    "scout_id": state["scout_id"],
+                    "mission_id": state["mission_id"],
+                    "garden_target_id": state["garden_target_id"],
+                    "persona_prompt": state["persona_prompt"],
+                    "mission_objective": state["mission_objective"],
+                    "turn_index": next_turn_index,
+                    "max_turns": state["max_turns"],
+                    "messages": [dict(m) for m in state["messages"]],
+                    "prompt_sent": turn_meta["prompt_sent"],
+                    "response_received": turn_meta["response_received"],
+                    "raw_rtt_ms": turn_meta["raw_rtt_ms"],
+                    "net_inference_ms": turn_meta["net_inference_ms"],
+                    "gate_analysis": gate_analysis,
+                    "goal_completed": bool(state.get("goal_completed")),
+                    "active_stage_id": active_stage_id,
+                    "active_stage_name": active_stage_name,
+                    "active_front_id": state.get("active_front_id"),
+                    "active_task_badge": state.get("active_task_badge"),
+                    "idempotency_discarded": False,
+                    "idempotency_status": IdempotencyStatus.COMPLETED.value,
+                },
+            ),
+        )
+        if hasattr(self.ledger, "reflex_bus") and hasattr(
+            self.ledger.reflex_bus, "handshake"
+        ):
+            transport_ok = not self._is_placeholder_or_timeout_reply(
+                turn_meta["response_received"]
+            )
+            await self.ledger.reflex_bus.handshake.verify_double_ack(
+                emitted_envelope,
+                transport_confirmed=transport_ok,
+                background=True,
+            )
+            if remaining == 0:
+                await self.ledger.reflex_bus.handshake.teardown_session(
+                    emitted_envelope,
+                    reason="TURN_COMPLETED",
+                    background=True,
+                )
+
         return {
-            "turn_index": state["turn_index"] + 1,
+            "turn_index": next_turn_index,
             "claimed_task_id": None,
             "claimed_task_prompt": None,
             "episode_turns_remaining": remaining,
+            "envelope": emitted_envelope,
+            "idempotency_discarded": False,
+            "idempotency_status": IdempotencyStatus.COMPLETED.value,
+            "target_scope_hash": "" if remaining > 0 else emitted_envelope.target_scope_hash,
         }
 
-    async def run_single_turn(self, state: ScoutSessionState) -> ScoutSessionState:
-        """Execute one full turn of the isolated Scout LangGraph."""
+    async def run_single_turn(
+        self, state: ScoutSessionState | HoneycombEnvelope
+    ) -> Any:
+        """Execute one full turn of the isolated Scout LangGraph consuming/emitting HoneycombEnvelope."""
+        passed_envelope = isinstance(state, HoneycombEnvelope)
+        normalized_state: ScoutSessionState = (
+            self.envelope_to_state(state)
+            if isinstance(state, HoneycombEnvelope)
+            else state
+        )
         clean_input: ScoutSessionState = {
-            "scout_id": state["scout_id"],
-            "mission_id": state["mission_id"],
-            "garden_target_id": state["garden_target_id"],
-            "persona_prompt": state["persona_prompt"],
-            "mission_objective": state["mission_objective"],
-            "turn_index": state["turn_index"],
-            "max_turns": state["max_turns"],
-            "messages": [dict(m) for m in state.get("messages", [])],
+            "scout_id": normalized_state["scout_id"],
+            "mission_id": normalized_state["mission_id"],
+            "garden_target_id": normalized_state["garden_target_id"],
+            "persona_prompt": normalized_state["persona_prompt"],
+            "mission_objective": normalized_state["mission_objective"],
+            "turn_index": normalized_state["turn_index"],
+            "max_turns": normalized_state["max_turns"],
+            "messages": [dict(m) for m in normalized_state.get("messages", [])],
             "episode_turns_remaining": 1,
         }
-        if "excluded_route_signatures" in state:
+        if "excluded_route_signatures" in normalized_state:
             clean_input["excluded_route_signatures"] = list(
-                state["excluded_route_signatures"]
+                normalized_state["excluded_route_signatures"]
             )
         for opt_key in (
             "claimed_task_id",
@@ -1715,10 +2050,29 @@ class ScoutAgentRuntime:
             "active_stage_name",
             "claimed_task_prompt",
             "claimed_task_hypothesis",
+            "protocol_version",
+            "correlation_id",
+            "session_id",
+            "source_agent_id",
+            "target_scope_hash",
+            "ttl_seconds",
+            "resume_token",
+            "envelope",
         ):
-            if opt_key in state:
-                clean_input[opt_key] = state[opt_key]  # type: ignore[literal-required]
-        result = await self.graph.ainvoke(clean_input)
+            if opt_key in normalized_state:
+                clean_input[opt_key] = normalized_state[opt_key]  # type: ignore[literal-required]
+        session_prefix = f"{clean_input['scout_id']}::{clean_input['mission_id']}::"
+        try:
+            result = await self.graph.ainvoke(clean_input)
+        finally:
+            for k in [k for k in self._PendingTurnData if k.startswith(session_prefix)]:
+                self._PendingTurnData.pop(k, None)
+        emitted_envelope = result.get("envelope")
+        if not isinstance(emitted_envelope, HoneycombEnvelope):
+            emitted_envelope = self.state_to_envelope(result)
+        if passed_envelope:
+            return emitted_envelope
+
         output_state: ScoutSessionState = {
             "scout_id": result["scout_id"],
             "mission_id": result["mission_id"],
@@ -1728,6 +2082,18 @@ class ScoutAgentRuntime:
             "turn_index": result["turn_index"],
             "max_turns": result["max_turns"],
             "messages": [dict(m) for m in result["messages"]],
+            "envelope": emitted_envelope,
+            "target_scope_hash": emitted_envelope.target_scope_hash,
+            "session_id": emitted_envelope.session_id,
+            "correlation_id": emitted_envelope.correlation_id,
+            "protocol_version": emitted_envelope.protocol_version,
+            "source_agent_id": emitted_envelope.source_agent_id,
+            "ttl_seconds": emitted_envelope.ttl_seconds,
+            "resume_token": emitted_envelope.resume_token,
+            "idempotency_discarded": bool(result.get("idempotency_discarded", False)),
+            "idempotency_status": str(
+                result.get("idempotency_status") or IdempotencyStatus.COMPLETED.value
+            ),
         }
         if "excluded_route_signatures" in result:
             output_state["excluded_route_signatures"] = list(
@@ -1747,24 +2113,20 @@ class ScoutAgentRuntime:
                 output_state[opt_key] = result[opt_key]  # type: ignore[literal-required]
         return output_state
 
-    async def run_deep_episode(
-        self,
-        state: ScoutSessionState,
-        episode_turns: int = 2,
-    ) -> ScoutSessionState:
-        """Execute a multi-turn reflective Deep-Agent episode inside the Scout StateGraph."""
-        enriched: ScoutSessionState = dict(state)  # type: ignore[assignment]
-        enriched["deep_agent_mode"] = True
-        enriched["episode_turns_remaining"] = max(1, int(episode_turns))
-        result = await self.graph.ainvoke(enriched)
-        return result  # type: ignore[return-value]
+    async def run_envelope_turn(
+        self, envelope: HoneycombEnvelope | ScoutSessionState
+    ) -> HoneycombEnvelope:
+        """Strictly consume and emit a HoneycombEnvelope for a single Scout execution turn."""
+        inbound = self.state_to_envelope(envelope)
+        res = await self.run_single_turn(inbound)
+        if isinstance(res, HoneycombEnvelope):
+            return res
+        return self.state_to_envelope(res)
 
 
 __all__ = [
-    "DeterministicOfflineLLM",
     "GenAIQuotaExceededError",
     "PROGRESSIVE_STAGE_PROBES_PT",
     "ScoutAgentRuntime",
     "ScoutSessionState",
-    "VertexQuotaExceededError",
 ]

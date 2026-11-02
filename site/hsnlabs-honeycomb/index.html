@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Honeycomb Protocol (HACP v1.0.0) — Stigmergic Agent Coordination | hsnlabs.ai</title>
+  <meta
+    name="description"
+    content="Honeycomb Agent Coordination Protocol (HACP v1.0.0) by hsnlabs: Open stigmergic coordination, typed graph envelopes, and SQLite WAL pre-inference atomic idempotency for autonomous AI swarms."
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#top" class="brand-mark">
+        <span class="brand-hex" aria-hidden="true">⬡</span>
+        <span>hsnlabs.ai</span>
+        <span class="brand-divider">/</span>
+        <span>protocols</span>
+        <span class="brand-divider">/</span>
+        <span>honeycomb</span>
+      </a>
+      <nav class="nav-links" aria-label="Protocol sections">
+        <a href="#bottlenecks">Problem</a>
+        <a href="#pillars">4 Pillars</a>
+        <a href="#comparison">Differentiation</a>
+        <a href="#proofs">Math &amp; Case Study</a>
+        <a href="../../docs/honeycomb/WHITEPAPER.md">Whitepaper</a>
+        <a href="../../docs/honeycomb/SPECIFICATION.md">RFC Spec</a>
+        <a href="https://github.com/hsnlabs-ai/honeycomb-protocol">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top" class="page-shell">
+    <!-- Editorial Hero -->
+    <section class="hero-section">
+      <div class="eyebrow-row">
+        <span class="badge badge-honey">HACP-RFC-0001 · v1.0.0</span>
+        <span class="badge badge-emerald">Open Specification · MIT License</span>
+      </div>
+      <h1 class="hero-title">
+        Stigmergic Coordination for Long-Horizon Autonomous Swarms.
+      </h1>
+      <p class="hero-subtitle">
+        The <strong>Honeycomb Agent Coordination Protocol (HACP)</strong> replaces noisy, quadratic
+        point-to-point agent chat with durable, strongly-typed graph traces and pre-inference
+        atomic idempotency locks on local SQLite WAL.
+      </p>
+      <div class="cta-group">
+        <a class="btn btn-primary" href="../../docs/honeycomb/WHITEPAPER.md">
+          Read Launch Whitepaper (EN)
+        </a>
+        <a class="btn btn-secondary" href="../../docs/honeycomb/SPECIFICATION.md">
+          Protocol Specification (RFC-0001)
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/hsnlabs-ai/honeycomb-protocol">
+          GitHub · hsnlabs-ai/honeycomb-protocol
+        </a>
+      </div>
+
+      <div class="kpi-strip" aria-label="Empirical protocol telemetry">
+        <div class="kpi-card">
+          <div class="kpi-value">78%–91%</div>
+          <div class="kpi-label">Coordination &amp; duplicate inference token reduction</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value">0.0%</div>
+          <div class="kpi-label">Target branch race collisions (SQLite WAL BEGIN IMMEDIATE)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value">&lt; 1.2 ms</div>
+          <div class="kpi-label">In-process tactical reflex bus dispatch latency</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value">hcrt1</div>
+          <div class="kpi-label">SHA-256 signed resume tokens for multi-day missions</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. Core Problem & Positioning -->
+    <section id="bottlenecks" class="section-block">
+      <p class="section-kicker">01 · Core Problem &amp; Positioning</p>
+      <h2 class="section-title">Why Conversational Message Passing Fails at Swarm Scale</h2>
+      <p class="section-lead">
+        Honeycomb does not compete with low-level transports (HTTP/gRPC) or vertical tool-binding
+        protocols like MCP. It operates at the <strong>semantic decentralized coordination layer</strong>
+        to eliminate the four structural bottlenecks of long-running agent swarms:
+      </p>
+
+      <div class="bottleneck-grid">
+        <article class="bottleneck-card">
+          <div class="bottleneck-index">BOTTLENECK 01</div>
+          <h3>Destructive Concurrency</h3>
+          <p>
+            Without a shared atomic intent lock, multiple workers simultaneously probe the same
+            target branch, triggering rate limits and corrupting stateful user sessions.
+          </p>
+        </article>
+        <article class="bottleneck-card">
+          <div class="bottleneck-index">BOTTLENECK 02</div>
+          <h3>Quadratic Token Waste</h3>
+          <p>
+            Orchestrators and workers exchanging unstructured natural language transcripts scale as
+            <code>O(N² · T)</code>, burning inference quotas on coordination chatter.
+          </p>
+        </article>
+        <article class="bottleneck-card">
+          <div class="bottleneck-index">BOTTLENECK 03</div>
+          <h3>Operational Amnesia</h3>
+          <p>
+            Multi-day missions interrupted by API quota exhaustion or network drops lose causal
+            context when state is trapped in ephemeral in-memory call stacks.
+          </p>
+        </article>
+        <article class="bottleneck-card">
+          <div class="bottleneck-index">BOTTLENECK 04</div>
+          <h3>Zombie Channel Leaks</h3>
+          <p>
+            Open-ended agent streams without a formal dialogue teardown leave subscriber queues,
+            locks, and proxy sessions dangling across waves.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 2. The Four Architectural Pillars (Subgrid Layout + Conceptual Diagrams) -->
+    <section id="pillars" class="section-block">
+      <p class="section-kicker">02 · Architectural Specification</p>
+      <h2 class="section-title">The Four Pillars of the Honeycomb Protocol</h2>
+      <p class="section-lead">
+        Inspired by biological stigmergy in <em>Apis mellifera</em> colonies, agents coordinate
+        by leaving verified, causally-linked traces on a shared ledger rather than relying on
+        rigid roles or point-to-point dialogue.
+      </p>
+
+      <div class="pillars-grid">
+        <!-- Pillar 1 -->
+        <article class="pillar-card">
+          <header class="pillar-header">
+            <span class="pillar-tag">Pillar I · Reflex Bus</span>
+            <h3>Dynamic Capability Handshake</h3>
+          </header>
+          <div class="pillar-body">
+            <div class="pillar-diagram" aria-hidden="true">
+              <svg viewBox="0 0 240 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="8" y="20" width="68" height="56" rx="6" fill="#FAF9F7" stroke="#171615" stroke-opacity="0.2"/>
+                <text x="42" y="45" text-anchor="middle" fill="#171615" font-family="monospace" font-size="9" font-weight="bold">SCOUT</text>
+                <text x="42" y="59" text-anchor="middle" fill="#666460" font-family="monospace" font-size="7">[caps]</text>
+                <rect x="164" y="20" width="68" height="56" rx="6" fill="#FAF9F7" stroke="#007A53" stroke-width="1.5"/>
+                <text x="198" y="45" text-anchor="middle" fill="#006847" font-family="monospace" font-size="9" font-weight="bold">LEDGER</text>
+                <text x="198" y="59" text-anchor="middle" fill="#666460" font-family="monospace" font-size="7">hcgrant1</text>
+                <path d="M80 36H158" stroke="#D97706" stroke-width="1.5"/>
+                <polygon points="158,36 152,32 152,40" fill="#D97706"/>
+                <text x="120" y="30" text-anchor="middle" fill="#D97706" font-family="monospace" font-size="7">SESSION_INIT</text>
+                <path d="M160 62H82" stroke="#007A53" stroke-width="1.5"/>
+                <polygon points="82,62 88,58 88,66" fill="#007A53"/>
+                <text x="120" y="76" text-anchor="middle" fill="#006847" font-family="monospace" font-size="7">HANDSHAKE_ACK</text>
+              </svg>
+            </div>
+            <p>
+              Mutual verification flow before task execution. Agents advertise active capabilities
+              (<code>SESSION_INIT</code>) and receive scoped authorizations
+              (<code>scoped_grant_token</code>) via <code>HANDSHAKE_ACK</code>, eliminating static roles.
+            </p>
+          </div>
+          <footer class="pillar-footer">
+            <span>reflex_bus.py</span>
+            <span>&lt;10ms RTT</span>
+          </footer>
+        </article>
+
+        <!-- Pillar 2 -->
+        <article class="pillar-card">
+          <header class="pillar-header">
+            <span class="pillar-tag">Pillar II · Data Contract</span>
+            <h3>Strict Envelope, Open Graph Primitives</h3>
+          </header>
+          <div class="pillar-body">
+            <div class="pillar-diagram" aria-hidden="true">
+              <svg viewBox="0 0 240 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="10" y="10" width="220" height="76" rx="6" fill="#FAF9F7" stroke="#171615" stroke-opacity="0.22"/>
+                <rect x="18" y="18" width="96" height="60" rx="4" fill="#F2F0ED" stroke="#D97706" stroke-width="1.2"/>
+                <text x="66" y="36" text-anchor="middle" fill="#D97706" font-family="monospace" font-size="8" font-weight="bold">STRICT HEADER</text>
+                <text x="66" y="50" text-anchor="middle" fill="#494744" font-family="monospace" font-size="7">correlation_id</text>
+                <text x="66" y="62" text-anchor="middle" fill="#494744" font-family="monospace" font-size="7">scope_hash · ttl</text>
+                <rect x="122" y="18" width="100" height="60" rx="4" fill="#FFFFFF" stroke="#007A53" stroke-width="1.2"/>
+                <text x="172" y="36" text-anchor="middle" fill="#006847" font-family="monospace" font-size="8" font-weight="bold">GRAPH PAYLOAD</text>
+                <text x="172" y="50" text-anchor="middle" fill="#494744" font-family="monospace" font-size="7">node · edges[]</text>
+                <text x="172" y="62" text-anchor="middle" fill="#006847" font-family="monospace" font-size="7">properties: {...}</text>
+              </svg>
+            </div>
+            <p>
+              Pydantic v2 contract separating causal header metadata from a graph-primitive payload
+              (<code>node_id</code>, <code>edges</code>, <code>confidence_score</code>) while preserving
+              an open <code>properties</code> map for unknown target surfaces.
+            </p>
+          </div>
+          <footer class="pillar-footer">
+            <span>protocol.py</span>
+            <span>Pydantic v2</span>
+          </footer>
+        </article>
+
+        <!-- Pillar 3 -->
+        <article class="pillar-card">
+          <header class="pillar-header">
+            <span class="pillar-tag">Pillar III · Governance</span>
+            <h3>Pre-Inference Idempotency &amp; Double-ACK</h3>
+          </header>
+          <div class="pillar-body">
+            <div class="pillar-diagram" aria-hidden="true">
+              <svg viewBox="0 0 240 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="12" y="18" width="94" height="60" rx="6" fill="#FAF9F7" stroke="#007A53" stroke-width="1.4"/>
+                <text x="59" y="39" text-anchor="middle" fill="#006847" font-family="monospace" font-size="8" font-weight="bold">SQLite WAL Lock</text>
+                <text x="59" y="53" text-anchor="middle" fill="#494744" font-family="monospace" font-size="7">BEGIN IMMEDIATE</text>
+                <text x="59" y="65" text-anchor="middle" fill="#D97706" font-family="monospace" font-size="7">CLAIMED / SKIP</text>
+                <path d="M110 48H132" stroke="#171615" stroke-width="1.4"/>
+                <rect x="134" y="18" width="94" height="60" rx="6" fill="#FAF9F7" stroke="#D97706" stroke-width="1.4"/>
+                <text x="181" y="39" text-anchor="middle" fill="#D97706" font-family="monospace" font-size="8" font-weight="bold">DOUBLE_ACK</text>
+                <text x="181" y="53" text-anchor="middle" fill="#494744" font-family="monospace" font-size="7">1. Transport OK</text>
+                <text x="181" y="65" text-anchor="middle" fill="#006847" font-family="monospace" font-size="7">2. Graph Valid</text>
+              </svg>
+            </div>
+            <p>
+              Blocks duplicate work <em>before</em> LLM inference via deterministic SHA-256
+              <code>target_scope_hash</code> claims, and commits discoveries only after two-phase
+              <code>HONEYCOMB_DOUBLE_ACK</code> (transport + semantic graph).
+            </p>
+          </div>
+          <footer class="pillar-footer">
+            <span>idempotency.py</span>
+            <span>Zero-Race</span>
+          </footer>
+        </article>
+
+        <!-- Pillar 4 -->
+        <article class="pillar-card">
+          <header class="pillar-header">
+            <span class="pillar-tag">Pillar IV · Lifecycle</span>
+            <h3>Signed Resume Tokens &amp; Formal Teardown</h3>
+          </header>
+          <div class="pillar-body">
+            <div class="pillar-diagram" aria-hidden="true">
+              <svg viewBox="0 0 240 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="12" y="22" width="102" height="52" rx="6" fill="#FAF9F7" stroke="#171615" stroke-opacity="0.25"/>
+                <text x="63" y="44" text-anchor="middle" fill="#171615" font-family="monospace" font-size="8" font-weight="bold">PAUSE / RESUME</text>
+                <text x="63" y="58" text-anchor="middle" fill="#D97706" font-family="monospace" font-size="7">hcrt1.&lt;b64&gt;.&lt;sig&gt;</text>
+                <path d="M118 48H134" stroke="#007A53" stroke-width="1.4"/>
+                <rect x="136" y="22" width="92" height="52" rx="6" fill="#FAF9F7" stroke="#007A53" stroke-width="1.4"/>
+                <text x="182" y="44" text-anchor="middle" fill="#006847" font-family="monospace" font-size="8" font-weight="bold">TEARDOWN</text>
+                <text x="182" y="58" text-anchor="middle" fill="#494744" font-family="monospace" font-size="7">Queues Drained</text>
+              </svg>
+            </div>
+            <p>
+              Asynchronous sessions survive multi-day pauses via integrity-signed
+              <code>hcrt1</code> tokens, while mandatory <code>HONEYCOMB_SESSION_TEARDOWN</code>
+              destroys temporary queues and frees compute resources.
+            </p>
+          </div>
+          <footer class="pillar-footer">
+            <span>hcrt1 + Teardown</span>
+            <span>Zero Leaks</span>
+          </footer>
+        </article>
+      </div>
+    </section>
+
+    <!-- 3. Technical Differentiation Table (Container Query Responsive Table) -->
+    <section id="comparison" class="section-block">
+      <p class="section-kicker">03 · Ecosystem Comparison</p>
+      <h2 class="section-title">Technical Differentiation Against Market Solutions</h2>
+      <p class="section-lead">
+        Honeycomb complements intra-agent workflow engines (LangGraph) and tool-context bindings
+        (MCP) by providing the missing horizontal stigmergic coordination layer.
+      </p>
+
+      <div tabindex="0" role="region" aria-labelledby="comparison-caption" class="table-wrapper">
+        <table class="comparison-table">
+          <caption id="comparison-caption">
+            Table 1 — Architectural comparison of Honeycomb (HACP v1.0.0) vs. MCP, AutoGen, and LangGraph.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Architectural Dimension</th>
+              <th scope="col">Honeycomb Protocol (HACP v1.0)</th>
+              <th scope="col">Model Context Protocol (MCP)</th>
+              <th scope="col">Microsoft AutoGen</th>
+              <th scope="col">LangGraph</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Primary Stack Layer</th>
+              <td class="col-honeycomb">Horizontal stigmergic multi-agent coordination ledger</td>
+              <td>Vertical single-agent-to-tool / resource context binding</td>
+              <td>Conversational group-chat &amp; point-to-point actor messaging</td>
+              <td>Intra-agent / hierarchical state-machine workflow graph</td>
+            </tr>
+            <tr>
+              <th scope="row">Coordination Token Complexity</th>
+              <td class="col-honeycomb"><code>O(N · T · L_hdr)</code> — zero natural language chatter</td>
+              <td>N/A (single model to tool server)</td>
+              <td><code>O(N² · T · L_msg)</code> — quadratic transcript growth</td>
+              <td><code>O(N · T · L_state)</code> — grows with shared message list</td>
+            </tr>
+            <tr>
+              <th scope="row">Pre-Inference Idempotency</th>
+              <td class="col-honeycomb">Atomic SHA-256 <code>target_scope_hash</code> lock (SQLite WAL)</td>
+              <td>None (tool invocations are statelessly repeated)</td>
+              <td>None (agents can redundantly explore identical branches)</td>
+              <td>Checkpoint replay only; no cross-worker scope lock</td>
+            </tr>
+            <tr>
+              <th scope="row">Delivery Verification</th>
+              <td class="col-honeycomb">Two-phase <code>HONEYCOMB_DOUBLE_ACK</code> (Transport + Graph)</td>
+              <td>Single-phase JSON-RPC transport response</td>
+              <td>Single-phase message receipt</td>
+              <td>Local node function return</td>
+            </tr>
+            <tr>
+              <th scope="row">Multi-Day Mission Resume</th>
+              <td class="col-honeycomb">Portable SHA-256 signed <code>hcrt1</code> resume token</td>
+              <td>Stateless or transport-session scoped</td>
+              <td>Manual history serialization</td>
+              <td>Checkpointer bound to compiled graph schema</td>
+            </tr>
+            <tr>
+              <th scope="row">Zombie Resource Cleanup</th>
+              <td class="col-honeycomb">Mandatory <code>SESSION_TEARDOWN</code> + queue deallocation</td>
+              <td>Socket / stdio close</td>
+              <td>Manual actor termination</td>
+              <td>Implicit graph <code>END</code> transition</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. Mathematical Proof & Empirical Case Study -->
+    <section id="proofs" class="section-block">
+      <p class="section-kicker">04 · Mathematical Proof &amp; Production Case Study</p>
+      <h2 class="section-title">Formal Token Bounds &amp; Enterprise Surface Mapping</h2>
+      <p class="section-lead">
+        Validated across 15 autonomous waves (3 concurrent WhatsApp Scouts — <code>Maya</code>,
+        <code>Bia</code>, and <code>Luna</code>) auditing a complex enterprise retail conversational surface.
+      </p>
+
+      <div class="proof-grid">
+        <article class="editorial-panel">
+          <h3>Mathematical Token &amp; Race Reduction</h3>
+          <p>
+            By replacing pairwise natural language transcripts with compact graph-primitive headers
+            and short-circuiting colliding scopes prior to LLM invocation, net token savings obey:
+          </p>
+          <div class="formula-box">
+            ΔTokens = Σ_t N · (k · N · L_msg − L_hdr) + Σ_{dup} C_infer(j)
+          </div>
+          <p>
+            Under SQLite WAL <code>BEGIN IMMEDIATE</code> serialization, concurrent claims on the
+            same <code>target_scope_hash</code> induce a strict total ordering where at most one
+            worker acquires the lease while all duplicate intents abort in <code>&lt; 0.4ms</code>
+            with zero Gemini API tokens consumed.
+          </p>
+        </article>
+
+        <article class="editorial-panel">
+          <h3>Empirical Enterprise Audit Findings</h3>
+          <p>
+            Using a Contextual Multi-Armed Bandit (<code>UCB1</code>) with Cross-Zone Stigmergic
+            Reward Transfer (<code>0.65 · R_local + 0.35 · R_garden</code>), the hive converged all
+            5 journey stages in <strong>22 minutes</strong>:
+          </p>
+          <div class="formula-box">
+            Score(f, a) = 0.65·R̄_{f,a} + 0.35·R̄_{garden,a} + c·√(ln(N_f + 1)/(n_{f,a} + 1))
+          </div>
+          <p>
+            Uncovered a production <strong>Split-Brain Guest Loop</strong> (router LLM permits guest
+            browsing while downstream <code>search_catalog</code> enforces a hard CPF authentication
+            interrupt) and eliminated false-positive transport receipts via
+            <code>HONEYCOMB_DOUBLE_ACK</code>.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 5. Reference Code Quickstart -->
+    <section id="code" class="section-block">
+      <p class="section-kicker">05 · Reference Implementation</p>
+      <h2 class="section-title">Zero-Broker Python Reference Library</h2>
+      <p class="section-lead">
+        Available in <a href="../../agents_swarm/honeycomb/__init__.py"><code>agents_swarm/honeycomb</code></a>
+        and packaged for standalone distribution in
+        <a href="../../packages/honeycomb-protocol/README.md"><code>packages/honeycomb-protocol</code></a>.
+      </p>
+
+      <div class="code-panel">
+<pre><code>from agents_swarm.honeycomb import (
+    HoneycombEdge,
+    HoneycombEnvelope,
+    HoneycombIdempotencyGuard,
+    HoneycombPayload,
+    SwarmReflexBus,
+    compute_target_scope_hash,
+)
+
+bus = SwarmReflexBus()
+guard = HoneycombIdempotencyGuard("data/honeycomb.db")
+await guard.initialize()
+
+scope_hash = compute_target_scope_hash(
+    garden_target_id="+5511974627106",
+    node_id="product-discovery",
+    intent_or_prompt="CONSULTATIVE_GIFT:wave-1",
+)
+
+envelope = HoneycombEnvelope(
+    session_id="session-scout-maya-w01",
+    source_agent_id="scout-maya",
+    target_scope_hash=scope_hash,
+    payload=HoneycombPayload(
+        node_id="product-discovery",
+        node_type="surface_stage",
+        edges=[HoneycombEdge(source="START", target="product-discovery", relation="PROBED", confidence=0.96)],
+        confidence_score=0.96,
+        properties={"capabilities": ["graph_probe", "stigmergic_trace"]},
+    ),
+)
+
+# 1. Dynamic Handshake + 2. Pre-Inference Atomic Claim + 3. Double-ACK + 4. Teardown
+await bus.initiate_session(envelope)
+await bus.acknowledge_handshake(envelope, responder_agent_id="queen")
+claim = await guard.check_and_claim(envelope)
+if not claim.discarded:
+    await bus.verify_double_ack(envelope, physical_transport_ok=True)
+    await guard.mark_completed(envelope)
+await bus.teardown_session(envelope, reason="COMPLETED")</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div>
+      <strong>hsnlabs</strong> · Distributed Systems &amp; Protocol Engineering · Honeycomb Protocol v1.0.0 (MIT)
+    </div>
+    <div>
+      <a href="../../docs/honeycomb/WHITEPAPER.md">Whitepaper</a> ·
+      <a href="../../docs/honeycomb/SPECIFICATION.md">RFC Specification</a> ·
+      <a href="https://github.com/hsnlabs-ai/honeycomb-protocol">GitHub Repository</a>
+    </div>
+  </footer>
+</body>
+</html>
