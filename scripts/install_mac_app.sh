@@ -482,7 +482,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
   <key>CFBundleIconFile</key>
   <string>AppIcon.icns</string>
   <key>CFBundleIdentifier</key>
-  <key>ai.hsnlabs.agents-swarm.desktop</string>
+  <string>ai.hsnlabs.agents-swarm.desktop</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -516,9 +516,19 @@ EOF
 
 echo -n "APPL????" > "$APP_BUNDLE/Contents/PkgInfo"
 
-# Assinatura ad-hoc para o macOS Sequoia aceitar sem bloqueio do Gatekeeper
-codesign --force --deep --sign - "$APP_BUNDLE" 2>/dev/null || true
+# Validar Info.plist antes de assinar
+/usr/bin/plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
+
+# Remover atributos estendidos/quarentena e aplicar assinatura ad-hoc para o macOS aceitar sem bloqueio
+/usr/bin/xattr -cr "$APP_BUNDLE" 2>/dev/null || true
+/usr/bin/codesign --force --deep --sign - "$APP_BUNDLE" 2>/dev/null || true
 touch "$APP_BUNDLE"
+
+# Atualizar registro no LaunchServices para limpar cache de ícone/estado no Finder e Dock
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREGISTER" ]]; then
+  "$LSREGISTER" -f "$APP_BUNDLE" 2>/dev/null || true
+fi
 
 echo "✅ Aplicativo criado em: $APP_BUNDLE"
 
@@ -527,14 +537,14 @@ if [[ "$WAS_RUNNING" -eq 1 && "$APP_BUNDLE" == "/Applications/Agents Swarm.app" 
   echo "🔄 Instância aberta do Agents Swarm atualizada e reiniciada com sucesso."
 fi
 
-# 4. Se instalado em /Applications, adicionar ao Dock do macOS caso ainda não esteja lá
+# 4. Se instalado em /Applications, adicionar ao Dock do macOS caso ainda não esteja lá e atualizar o cache visual do Dock
 if [[ "$APP_BUNDLE" == "/Applications/Agents Swarm.app" ]]; then
   if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Agents%20Swarm.app"; then
     defaults write com.apple.dock persistent-apps -array-add \
       "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file:///Applications/Agents%20Swarm.app/</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"
-    killall Dock 2>/dev/null || true
     echo "✅ Ícone do Agents Swarm adicionado automaticamente à sua barra de aplicativos (Dock)!"
   else
     echo "ℹ️  O ícone do Agents Swarm já está presente na sua barra de aplicativos (Dock)."
   fi
+  killall Dock 2>/dev/null || true
 fi

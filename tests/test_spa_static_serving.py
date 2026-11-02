@@ -140,3 +140,48 @@ def test_no_cache_headers_and_build_version_tracking_for_f5_reload(
         assert build_id_2 != build_id_1
         assert ver_res2.headers.get("X-Hive-Build-Id") == build_id_2
 
+
+def test_mac_app_bundle_installer_generates_valid_plist_and_signature(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    import sys
+
+    if sys.platform != "darwin":
+        return
+
+    repo_root = Path(__file__).resolve().parent.parent
+    script_path = repo_root / "scripts" / "install_mac_app.sh"
+    app_bundle = tmp_path / "Agents Swarm.app"
+
+    res = subprocess.run(
+        [str(script_path), str(app_bundle)],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"Installer failed: {res.stderr}"
+
+    info_plist = app_bundle / "Contents" / "Info.plist"
+    binary_path = app_bundle / "Contents" / "MacOS" / "AgentsSwarm"
+    assert info_plist.is_file()
+    assert binary_path.is_file()
+
+    lint_res = subprocess.run(
+        ["/usr/bin/plutil", "-lint", str(info_plist)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert lint_res.returncode == 0, f"Invalid Info.plist: {lint_res.stdout} {lint_res.stderr}"
+
+    sign_res = subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app_bundle)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert sign_res.returncode == 0, f"Invalid signature: {sign_res.stderr}"
+
+
