@@ -1,5 +1,6 @@
 """Identity provisioning, Signal Double Ratchet persistence, 3-tier ASN+/24 proxy affinity guard, and Queen Auth-Gate Credential Pool."""
 
+import asyncio
 import email
 import hashlib
 import imaplib
@@ -9,6 +10,7 @@ import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from agents_swarm.config import HiveSettings
@@ -27,6 +29,37 @@ from agents_swarm.models import (
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+DEFAULT_SCOUT_CREDENTIAL_POOL: dict[str, dict[str, str]] = {
+    "maya": {
+        "full_name": "Maya Oliveira Santos",
+        "email_address": "maya.oliveira.sp@gmail.com",
+        "birth_date": "14/05/1994",
+        "cep": "01310-100",
+        "city": "Av. Paulista, São Paulo - SP",
+        "region": "SP-BR",
+        "voltage": "110v",
+    },
+    "bia": {
+        "full_name": "Beatriz Ferreira Lima",
+        "email_address": "bia.ferreira.pe@gmail.com",
+        "birth_date": "22/08/1996",
+        "cep": "50030-230",
+        "city": "Recife - PE",
+        "region": "PE-BR",
+        "voltage": "110v",
+    },
+    "luna": {
+        "full_name": "Luna Costa Almeida",
+        "email_address": "luna.costa.mg@gmail.com",
+        "birth_date": "09/11/1992",
+        "cep": "30130-000",
+        "city": "Belo Horizonte - MG",
+        "region": "MG-BR",
+        "voltage": "110v",
+    },
+}
 
 
 def _ipv4_subnet_24(ip_addr: str) -> str:
@@ -161,6 +194,70 @@ class IncubatorService:
         self.remaining_proxy_quota = remaining_proxy_quota
         self.egress_probe = egress_probe
         self._provision_counter = 0
+        self._personas_pool_cache: list[dict[str, Any]] | None = None
+
+    def load_personas_pool(self) -> list[dict[str, Any]]:
+        """Load the curated Brazilian demographic profiles from data/personas.json (FinePersonas)."""
+        if self._personas_pool_cache is not None:
+            return list(self._personas_pool_cache)
+
+        candidates = [
+            Path(self.settings.personas_pool_path),
+            Path(__file__).resolve().parents[2] / "data" / "personas.json",
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                try:
+                    raw = json.loads(candidate.read_text(encoding="utf-8"))
+                    if isinstance(raw, list) and raw:
+                        self._personas_pool_cache = [
+                            dict(item) for item in raw if isinstance(item, dict)
+                        ]
+                        return list(self._personas_pool_cache)
+                except (OSError, json.JSONDecodeError):
+                    continue
+        return []
+
+    def select_persona_from_pool(self, index: int | None = None) -> dict[str, Any]:
+        """Select a deterministic or round-robin Brazilian demographic persona from the FinePersonas pool."""
+        pool = self.load_personas_pool()
+        if not pool:
+            idx = (index if index is not None else max(self._provision_counter - 1, 0)) + 1
+            return {
+                "id": f"persona-br-{idx:03d}",
+                "name": f"Scout-{idx:03d}",
+                "gender": "F",
+                "age": 30,
+                "region_ddd": "11",
+                "region": "SP-BR",
+                "socioeconomic_tier": "C1",
+                "digital_literacy": "medium",
+                "tone_style": "colloquial_consumer",
+                "style": "colloquial_consumer",
+                "persona_prompt": "Consumidor brasileiro buscando atendimento ágil via WhatsApp.",
+                "interests": ["e-commerce", "tech", "daily_life"],
+            }
+
+        chosen_idx = (
+            index if index is not None else max(self._provision_counter - 1, 0)
+        ) % len(pool)
+        selected = dict(pool[chosen_idx])
+        ddd = str(selected.get("region_ddd") or "11").split()[0][:2]
+        ddd_state_map = {
+            "11": "SP-BR", "12": "SP-BR", "13": "SP-BR", "16": "SP-BR", "19": "SP-BR",
+            "21": "RJ-BR", "24": "RJ-BR", "27": "ES-BR", "31": "MG-BR", "32": "MG-BR", "34": "MG-BR",
+            "41": "PR-BR", "43": "PR-BR", "44": "PR-BR", "47": "SC-BR", "48": "SC-BR",
+            "51": "RS-BR", "54": "RS-BR", "61": "DF-BR", "62": "GO-BR", "65": "MT-BR", "67": "MS-BR",
+            "68": "AC-BR", "69": "RO-BR", "71": "BA-BR", "73": "BA-BR", "75": "BA-BR", "79": "SE-BR",
+            "81": "PE-BR", "82": "AL-BR", "83": "PB-BR", "84": "RN-BR", "85": "CE-BR", "86": "PI-BR",
+            "88": "CE-BR", "91": "PA-BR", "92": "AM-BR", "93": "PA-BR", "95": "RR-BR", "96": "AP-BR",
+            "98": "MA-BR",
+        }
+        selected.setdefault("region", ddd_state_map.get(ddd, "SP-BR"))
+        selected.setdefault("style", str(selected.get("tone_style") or "colloquial_consumer"))
+        selected.setdefault("interests", ["e-commerce", "whatsapp_shopping", "daily_life"])
+        selected["source_dataset"] = "argilla/FinePersonas-v0.1-ptbr-curated"
+        return selected
 
     async def provision_new_scout(
         self,
@@ -189,12 +286,11 @@ class IncubatorService:
         wa_suffix = f"{10000000 + (int(short_id, 16) % 89999999):08d}"
         wa_id = f"+55119{wa_suffix}"
 
-        persona_payload = persona or {
-            "name": f"Scout-{self._provision_counter:03d}",
-            "region": "SP-BR",
-            "style": "colloquial_consumer",
-            "interests": ["e-commerce", "tech", "daily_life"],
-        }
+        persona_payload = (
+            dict(persona)
+            if persona is not None
+            else self.select_persona_from_pool(self._provision_counter - 1)
+        )
 
         raw_signal_bundle = json.dumps(
             {
@@ -565,13 +661,15 @@ class IncubatorService:
                     existing_cred["cpf_value"] = "***.***.***-**"
             p["credentialProfile"] = existing_cred
             p["swarm_tier"] = existing_cred.get("swarm_tier")
-            try:
-                await self.ledger.update_scout_persona(
-                    scout_id=s.scout_id,
-                    persona_json=json.dumps(p, ensure_ascii=False),
-                )
-            except Exception:
-                pass
+            new_persona_json = json.dumps(p, ensure_ascii=False)
+            if new_persona_json != (s.persona_json or ""):
+                try:
+                    await self.ledger.update_scout_persona(
+                        scout_id=s.scout_id,
+                        persona_json=new_persona_json,
+                    )
+                except Exception:
+                    pass
             profiles.append(existing_cred)
         return profiles
 
@@ -756,7 +854,8 @@ class IncubatorService:
             cred["last_otp_code"] = otp_code_override.strip()
 
         # Check IMAP or fallback queue if step requires OTP
-        otp_result = extract_latest_otp_from_imap(
+        otp_result = await asyncio.to_thread(
+            extract_latest_otp_from_imap,
             imap_host=str(cred.get("imap_host") or ""),
             email_user=str(cred.get("email_address") or ""),
             email_password=str(imap_password or ""),

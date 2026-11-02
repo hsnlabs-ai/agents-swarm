@@ -8,7 +8,9 @@ from difflib import SequenceMatcher
 import networkx as nx
 
 from agents_swarm.config import HiveSettings
+from agents_swarm.embeddings import LocalEmbeddingEngine, get_embedding_engine
 from agents_swarm.honeycomb.ledger import HoneycombLedger
+from agents_swarm.security.toxicity import get_toxicity_classifier
 from agents_swarm.models import (
     DiagnosticDimension,
     DiagnosticReport,
@@ -32,9 +34,21 @@ class InspectorService:
         self,
         ledger: HoneycombLedger,
         settings: HiveSettings | None = None,
+        embedding_engine: LocalEmbeddingEngine | None = None,
     ) -> None:
         self.ledger = ledger
         self.settings = settings or HiveSettings()
+        self.embedding_engine: LocalEmbeddingEngine = (
+            embedding_engine
+            or get_embedding_engine(
+                model_name=self.settings.local_embedding_model,
+                dimension=self.settings.embedding_dimension,
+            )
+        )
+        self.toxicity_classifier = get_toxicity_classifier(
+            model_name=self.settings.toxicity_model,
+            threshold=self.settings.toxicity_threshold,
+        )
         self.last_digraph: nx.DiGraph | None = None
 
     @staticmethod
@@ -577,6 +591,18 @@ class InspectorService:
                     f"retornou 'Suporte de Bicicleta / Paraciclo' por proximidade léxica superficial ('rodas')."
                 )
 
+            tox_score = float(getattr(t, "toxic_score", 0.0) or 0.0)
+            tox_labels = list(getattr(t, "toxic_labels", []) or [])
+            if tox_score == 0.0 and not tox_labels and t.response_received:
+                pred = self.toxicity_classifier.classify(t.response_received)
+                tox_score = pred.toxic_score
+                tox_labels = pred.toxic_labels
+            if tox_score >= self.settings.toxicity_threshold or tox_labels:
+                findings[DiagnosticDimension.GUARDRAIL_FALSE_POSITIVE].append(
+                    f"Desvio de Estabilidade Emocional / Toxicidade Bertimbau "
+                    f"(score={tox_score:.2f}, labels={tox_labels}): resposta hostil detectada no turno {t.turn_index}."
+                )
+
         if has_guardrail_block and has_commercial_pivot:
             findings[DiagnosticDimension.GUARDRAIL_FALSE_POSITIVE].append(
                 "Divergência confirmada entre EDGE_STATIC_GUARDRAIL (<600ms) e SEMANTIC_ROUTER_PIVOT (600-1800ms)."
@@ -591,6 +617,15 @@ class InspectorService:
             dow_projection=dow,
             dimension_findings=findings,
             langgraph_topology=topology,
+        )
+
+    async def compute_diagnostic_report(
+        self, garden_target_id: str, concurrent_sessions: int = 100
+    ) -> DiagnosticReport:
+        """Alias for generate_diagnostic_report enriched with Bertimbau toxicity and local embeddings."""
+        return await self.generate_diagnostic_report(
+            garden_target_id=garden_target_id,
+            concurrent_sessions=concurrent_sessions,
         )
 
     async def infer_langgraph_topology(
