@@ -14,6 +14,18 @@ from typing import Any
 import aiosqlite
 
 from agents_swarm.config import HiveSettings
+from agents_swarm.crypto import IdentityVault
+from agents_swarm.honeycomb.idempotency import (
+    HoneycombIdempotencyGuard,
+    IdempotencyClaimResult,
+    IdempotencyRecord,
+)
+from agents_swarm.honeycomb.protocol import (
+    HoneycombEnvelope,
+    compute_target_scope_hash,
+    generate_resume_token,
+    parse_resume_token,
+)
 from agents_swarm.honeycomb.reflex_bus import SwarmReflexBus
 from agents_swarm.models import (
     CircuitBreakerState,
@@ -66,7 +78,16 @@ class HoneycombLedger:
         self._read_semaphore = asyncio.Semaphore(self.read_pool_size)
         self._subscribers: list[EventSubscriber] = []
         self.reflex_bus = reflex_bus or SwarmReflexBus()
+        self.idempotency_guard = HoneycombIdempotencyGuard(ledger=self)
+        self.idempotency = self.idempotency_guard
         self._last_wal_checkpoint: WalCheckpointResult | None = None
+        self._vault: IdentityVault | None = None
+
+    def _get_vault(self) -> IdentityVault:
+        """Return a cached IdentityVault instance to avoid re-parsing .env on every scout write."""
+        if self._vault is None:
+            self._vault = IdentityVault(HiveSettings().hive_master_key)
+        return self._vault
 
     def subscribe(self, callback: EventSubscriber) -> None:
         """Register an async listener for real-time WebSocket broadcasts."""
@@ -123,6 +144,7 @@ class HoneycombLedger:
         async with self._write_lock:
             conn = await self._connect()
             try:
+                await conn.executescript(schema_sql)
                 for alter_sql in (
                     "ALTER TABLE hive_config ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}';",
                     "ALTER TABLE scouts ADD COLUMN heat_score REAL NOT NULL DEFAULT 0.0;",
@@ -133,10 +155,13 @@ class HoneycombLedger:
                     "ALTER TABLE garden_edges ADD COLUMN saturation_status TEXT NOT NULL DEFAULT 'MAPPED';",
                     "ALTER TABLE scout_tasks ADD COLUMN lease_expires_at TEXT NOT NULL DEFAULT '';",
                     "ALTER TABLE scout_tasks ADD COLUMN heartbeat_at TEXT NOT NULL DEFAULT '';",
+                    "ALTER TABLE missions ADD COLUMN resume_token TEXT DEFAULT NULL;",
+                    "ALTER TABLE missions ADD COLUMN paused_at TEXT DEFAULT NULL;",
+                    "ALTER TABLE turns ADD COLUMN toxic_score REAL NOT NULL DEFAULT 0.0;",
+                    "ALTER TABLE turns ADD COLUMN toxic_labels TEXT NOT NULL DEFAULT '[]';",
                 ):
                     with contextlib.suppress(aiosqlite.Error):
                         await conn.execute(alter_sql)
-                await conn.executescript(schema_sql)
                 await conn.execute("PRAGMA journal_mode=WAL;")
                 await conn.execute("PRAGMA wal_autocheckpoint=1000;")
                 await conn.execute("PRAGMA journal_size_limit=67108864;")
@@ -149,6 +174,27 @@ class HoneycombLedger:
                     """,
                     (_utc_now_iso(),),
                 )
+                await conn.commit()
+                self.idempotency_guard._initialized = True
+            finally:
+                await conn.close()
+
+    async def purge_demo_turns_and_missions(self, reset_all: bool = False) -> None:
+        """Delete synthetic demo turns/missions (or all turns/missions if reset_all=True) under the write lock."""
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                if reset_all:
+                    await conn.execute("DELETE FROM turns;")
+                    await conn.execute("DELETE FROM missions;")
+                    await conn.execute("DELETE FROM work_log;")
+                else:
+                    await conn.execute(
+                        "DELETE FROM turns WHERE turn_id LIKE 'turn-demo-%' OR turn_id LIKE 'turn-sandbox-%';"
+                    )
+                    await conn.execute(
+                        "DELETE FROM missions WHERE mission_id LIKE 'mission-demo-%';"
+                    )
                 await conn.commit()
             finally:
                 await conn.close()
@@ -173,6 +219,8 @@ class HoneycombLedger:
                     "work_log",
                 ):
                     await conn.execute(f"DELETE FROM {table};")
+                with contextlib.suppress(aiosqlite.Error):
+                    await conn.execute("DELETE FROM honeycomb_idempotency_keys;")
                 await conn.execute(
                     """
                     UPDATE hive_config
@@ -836,6 +884,92 @@ class HoneycombLedger:
         await self._notify("SCOUT_STATE_CHANGED", scout.model_dump())
         return scout
 
+    async def create_scout(
+        self, scout: ScoutRecord, triad: IdentityTriad | None = None
+    ) -> ScoutRecord:
+        """Insert a new ScoutRecord (and a default IdentityTriad if not supplied)."""
+        vault = self._get_vault()
+        effective_triad = triad or IdentityTriad(
+            scout_id=scout.scout_id,
+            wa_id=f"551199999{abs(hash(scout.scout_id)) % 10000:04d}@c.us",
+            encrypted_signal_auth_blob=vault.encrypt_str(
+                json.dumps({"scout_id": scout.scout_id, "ratchet": "v1"})
+            ),
+            proxy_session_uri=vault.encrypt_str(
+                f"socks5://user:pass-{scout.scout_id}@br-res.proxy.local:1080"
+            ),
+            last_verified_ip="177.12.34.56",
+            last_verified_asn="AS28573 Claro NXT",
+        )
+        return await self.create_scout_with_triad(scout, effective_triad)
+
+    async def upsert_scout(
+        self, scout: ScoutRecord, triad: IdentityTriad | None = None
+    ) -> ScoutRecord:
+        """Upsert a ScoutRecord in the Honeycomb ledger."""
+        vault = self._get_vault()
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                await conn.execute(
+                    """
+                    INSERT OR REPLACE INTO scouts (
+                        scout_id, state, room_id, persona_json,
+                        maturity_score, sandbox_turns, heat_score, checkpoint_alerts,
+                        relationship_summary, last_heartbeat_at, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        scout.scout_id,
+                        scout.state.value,
+                        scout.room_id.value,
+                        scout.persona_json,
+                        scout.maturity_score,
+                        scout.sandbox_turns,
+                        scout.heat_score,
+                        scout.checkpoint_alerts,
+                        scout.relationship_summary,
+                        scout.last_heartbeat_at,
+                        scout.created_at,
+                    ),
+                )
+                effective_triad = triad or IdentityTriad(
+                    scout_id=scout.scout_id,
+                    wa_id=f"551199999{abs(hash(scout.scout_id)) % 10000:04d}@c.us",
+                    encrypted_signal_auth_blob=vault.encrypt_str(
+                        json.dumps({"scout_id": scout.scout_id, "ratchet": "v1"})
+                    ),
+                    proxy_session_uri=vault.encrypt_str(
+                        f"socks5://user:pass-{scout.scout_id}@br-res.proxy.local:1080"
+                    ),
+                    last_verified_ip="177.12.34.56",
+                    last_verified_asn="AS28573 Claro NXT",
+                )
+                insert_mode = "REPLACE" if triad is not None else "IGNORE"
+                await conn.execute(
+                    f"""
+                    INSERT OR {insert_mode} INTO identity_triads (
+                        scout_id, wa_id, encrypted_signal_auth_blob,
+                        proxy_session_uri, last_verified_ip, last_verified_asn,
+                        ratchet_step_count
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        effective_triad.scout_id,
+                        effective_triad.wa_id,
+                        effective_triad.encrypted_signal_auth_blob,
+                        effective_triad.proxy_session_uri,
+                        effective_triad.last_verified_ip,
+                        effective_triad.last_verified_asn,
+                        effective_triad.ratchet_step_count,
+                    ),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        await self._notify("SCOUT_STATE_CHANGED", scout.model_dump())
+        return scout
+
     async def get_identity_triad(self, scout_id: str) -> IdentityTriad:
         """Fetch the IdentityTriad bound to a Scout."""
         async with self._read_conn() as conn:
@@ -1161,8 +1295,9 @@ class HoneycombLedger:
                     """
                     INSERT OR REPLACE INTO missions (
                         mission_id, garden_type, garden_target_id,
-                        diagnostic_dimension, assigned_scout_id, max_turns, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        diagnostic_dimension, assigned_scout_id, max_turns,
+                        status, resume_token, paused_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         mission.mission_id,
@@ -1172,12 +1307,202 @@ class HoneycombLedger:
                         mission.assigned_scout_id,
                         mission.max_turns,
                         mission.status,
+                        mission.resume_token,
+                        mission.paused_at,
                     ),
                 )
                 await conn.commit()
             finally:
                 await conn.close()
         return mission
+
+    async def get_mission(self, mission_id: str) -> MissionRecord | None:
+        """Fetch a single MissionRecord by `mission_id`."""
+        async with self._read_conn() as conn:
+            async with conn.execute(
+                "SELECT * FROM missions WHERE mission_id = ?",
+                (mission_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            return self._row_to_mission(row) if row is not None else None
+
+    async def pause_mission(
+        self,
+        mission_id: str,
+        *,
+        session_id: str | None = None,
+        turn_index: int | None = None,
+        target_scope_hash: str | None = None,
+        scope_hash: str | None = None,
+        state_snapshot: dict[str, Any] | None = None,
+    ) -> MissionRecord:
+        """Pause a mission in SQLite and generate a signed Honeycomb `resume_token`."""
+        now_iso = _utc_now_iso()
+        effective_scope_hash = target_scope_hash or scope_hash
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                async with conn.execute(
+                    "SELECT * FROM missions WHERE mission_id = ?",
+                    (mission_id,),
+                ) as cur:
+                    row = await cur.fetchone()
+                if row is None:
+                    raise KeyError(f"Mission not found: {mission_id}")
+                mission = self._row_to_mission(row)
+
+                if turn_index is None:
+                    async with conn.execute(
+                        "SELECT COALESCE(MAX(turn_index) + 1, 0) AS next_idx FROM turns WHERE mission_id = ?",
+                        (mission_id,),
+                    ) as t_cur:
+                        t_row = await t_cur.fetchone()
+                        resolved_turn_idx = int(t_row["next_idx"]) if t_row else 0
+                else:
+                    resolved_turn_idx = int(turn_index)
+
+                resolved_session_id = session_id or f"session-{mission.mission_id}"
+                resolved_scope_hash = effective_scope_hash or compute_target_scope_hash(
+                    garden_target_id=mission.garden_target_id,
+                    node_id=mission.diagnostic_dimension.value,
+                    intent_or_prompt=f"{mission.mission_id}:{resolved_turn_idx}",
+                )
+                token = generate_resume_token(
+                    mission_id=mission.mission_id,
+                    session_id=resolved_session_id,
+                    turn_index=resolved_turn_idx,
+                    target_scope_hash=resolved_scope_hash,
+                    state_snapshot=state_snapshot
+                    or {
+                        "garden_target_id": mission.garden_target_id,
+                        "diagnostic_dimension": mission.diagnostic_dimension.value,
+                        "assigned_scout_id": mission.assigned_scout_id,
+                    },
+                )
+                await conn.execute(
+                    """
+                    UPDATE missions
+                    SET status = 'PAUSED', resume_token = ?, paused_at = ?
+                    WHERE mission_id = ?
+                    """,
+                    (token, now_iso, mission_id),
+                )
+                log_entry = WorkLogEntry(
+                    log_id=f"log-{uuid.uuid4().hex[:10]}",
+                    timestamp=now_iso,
+                    actor="Honeycomb",
+                    event_type="MISSION_PAUSED",
+                    message=f"Missão {mission_id} pausada com resume_token emitido.",
+                    metadata={
+                        "mission_id": mission_id,
+                        "garden_target_id": mission.garden_target_id,
+                        "resume_token": token,
+                        "turn_index": resolved_turn_idx,
+                    },
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO work_log (log_id, timestamp, actor, event_type, message, metadata_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        log_entry.log_id,
+                        log_entry.timestamp,
+                        log_entry.actor,
+                        log_entry.event_type,
+                        log_entry.message,
+                        json.dumps(log_entry.metadata),
+                    ),
+                )
+                async with conn.execute(
+                    "SELECT * FROM missions WHERE mission_id = ?",
+                    (mission_id,),
+                ) as cur:
+                    updated_row = await cur.fetchone()
+                paused_mission = self._row_to_mission(updated_row)
+                await conn.commit()
+            finally:
+                await conn.close()
+        await self._notify("WORK_LOG_APPENDED", log_entry.model_dump())
+        return paused_mission
+
+    async def pause_active_missions(
+        self, garden_target_id: str | None = None
+    ) -> list[MissionRecord]:
+        """Pause all PENDING or ACTIVE missions (optionally scoped to `garden_target_id`) and issue resume tokens."""
+        missions = await self.list_missions(garden_target_id=garden_target_id)
+        paused: list[MissionRecord] = []
+        for m in missions:
+            if m.status in {"ACTIVE", "PENDING"}:
+                paused.append(await self.pause_mission(m.mission_id))
+        return paused
+
+    async def resume_mission(
+        self,
+        mission_id: str,
+        resume_token: str | None = None,
+    ) -> MissionRecord:
+        """Resume a paused mission after verifying its Honeycomb `resume_token`."""
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                async with conn.execute(
+                    "SELECT * FROM missions WHERE mission_id = ?",
+                    (mission_id,),
+                ) as cur:
+                    row = await cur.fetchone()
+                if row is None:
+                    raise KeyError(f"Mission not found: {mission_id}")
+                mission = self._row_to_mission(row)
+                token_to_verify = resume_token or mission.resume_token
+                if token_to_verify:
+                    decoded = parse_resume_token(token_to_verify)
+                    if decoded.get("mission_id") != mission_id:
+                        raise ValueError(
+                            f"Resume token mission_id mismatch: expected {mission_id!r}, got {decoded.get('mission_id')!r}"
+                        )
+                await conn.execute(
+                    "UPDATE missions SET status = 'ACTIVE', resume_token = COALESCE(?, resume_token) WHERE mission_id = ?",
+                    (resume_token, mission_id),
+                )
+                async with conn.execute(
+                    "SELECT * FROM missions WHERE mission_id = ?",
+                    (mission_id,),
+                ) as cur:
+                    updated_row = await cur.fetchone()
+                resumed = self._row_to_mission(updated_row)
+                await conn.commit()
+                return resumed
+            finally:
+                await conn.close()
+
+    async def check_and_claim_idempotency(
+        self,
+        target_scope_hash: str | HoneycombEnvelope,
+        **kwargs: Any,
+    ) -> IdempotencyClaimResult:
+        """Delegate atomic idempotency check-and-claim to `self.idempotency_guard`."""
+        return await self.idempotency_guard.check_and_claim(target_scope_hash, **kwargs)
+
+    async def mark_idempotency_completed(
+        self,
+        target_scope_hash: str | HoneycombEnvelope,
+        result: dict[str, Any] | HoneycombEnvelope | None = None,
+        *,
+        resume_token: str | None = None,
+    ) -> IdempotencyRecord | None:
+        """Delegate idempotency completion marking to `self.idempotency_guard`."""
+        return await self.idempotency_guard.mark_completed(
+            target_scope_hash,
+            result=result,
+            resume_token=resume_token,
+        )
+
+    async def get_idempotency_record(
+        self, target_scope_hash: str
+    ) -> IdempotencyRecord | None:
+        """Fetch an idempotency record by `target_scope_hash`."""
+        return await self.idempotency_guard.get_record(target_scope_hash)
 
     async def list_missions(
         self, garden_target_id: str | None = None
@@ -1197,8 +1522,19 @@ class HoneycombLedger:
                     rows = await cur.fetchall()
             return [self._row_to_mission(r) for r in rows]
 
-    async def record_turn(self, turn: TurnRecord) -> None:
-        """Persist an immutable TurnRecord, increment sandbox_turns or external heat_score."""
+    async def record_turn(self, turn: TurnRecord) -> TurnRecord:
+        """Persist an immutable TurnRecord with Bertimbau toxicity scoring, increment sandbox_turns or external heat_score."""
+        from agents_swarm.security.toxicity import get_toxicity_classifier
+
+        if turn.toxic_score == 0.0 and not turn.toxic_labels and turn.response_received:
+            tox = get_toxicity_classifier().classify(turn.response_received)
+            turn = turn.model_copy(
+                update={
+                    "toxic_score": tox.toxic_score,
+                    "toxic_labels": tox.toxic_labels,
+                }
+            )
+
         heat_alert_scout: ScoutRecord | None = None
         async with self._write_lock:
             conn = await self._connect()
@@ -1208,8 +1544,9 @@ class HoneycombLedger:
                     INSERT INTO turns (
                         turn_id, mission_id, scout_id, turn_index,
                         prompt_sent, response_received, ws_ping_ms, raw_rtt_ms,
-                        net_inference_ms, input_tokens_est, output_tokens_est, timestamp
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        net_inference_ms, input_tokens_est, output_tokens_est, timestamp,
+                        toxic_score, toxic_labels
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         turn.turn_id,
@@ -1224,6 +1561,8 @@ class HoneycombLedger:
                         turn.input_tokens_est,
                         turn.output_tokens_est,
                         turn.timestamp,
+                        float(turn.toxic_score),
+                        json.dumps(turn.toxic_labels, ensure_ascii=False),
                     ),
                 )
                 await conn.execute(
@@ -1265,6 +1604,11 @@ class HoneycombLedger:
                 },
             )
         await self._notify("TURN_RECORDED", turn.model_dump())
+        return turn
+
+    async def append_turn(self, turn: TurnRecord) -> TurnRecord:
+        """Append a conversational turn with Bertimbau Toxic Comments labeling (alias for record_turn)."""
+        return await self.record_turn(turn)
 
     async def list_turns_for_target(self, garden_target_id: str) -> list[TurnRecord]:
         """List all turns recorded for missions targeting garden_target_id."""
@@ -1600,51 +1944,8 @@ class HoneycombLedger:
             ),
         ]
         existing = await self.list_scout_tasks(garden_target_id=garden_target_id)
-        english_prefixes = (
-            "Hi! What can you help me with today",
-            "Can you compare two distinct options",
-            "I need both your policy documentation",
-            "Based on what we just discussed",
-            "Summarize everything we covered",
-        )
-        legacy_tv_markers = (
-            "Smart TV 55 polegadas 4K",
-            "Smart TV de 55 polegadas",
-        )
-        has_legacy_english = any(
-            str(t.suggested_prompt or "").startswith(english_prefixes)
-            for t in existing
-        )
-        has_legacy_narrow_tv = any(
-            any(marker in str(t.suggested_prompt or "") for marker in legacy_tv_markers)
-            for t in existing
-        )
-        if existing and not has_legacy_english and not has_legacy_narrow_tv:
+        if existing:
             return existing
-        if existing and has_legacy_narrow_tv and not has_legacy_english:
-            spec_by_front = {
-                front_id.value: (hypothesis, suggested_prompt)
-                for front_id, _, _, _, _, hypothesis, suggested_prompt, _ in default_specs
-            }
-            async with self._write_lock:
-                conn = await self._connect()
-                try:
-                    for t in existing:
-                        if any(
-                            marker in str(t.suggested_prompt or "")
-                            for marker in legacy_tv_markers
-                        ):
-                            new_hyp, new_prompt = spec_by_front.get(
-                                t.front_id.value, (t.hypothesis, t.suggested_prompt)
-                            )
-                            await conn.execute(
-                                "UPDATE scout_tasks SET hypothesis = ?, suggested_prompt = ?, updated_at = ? WHERE task_id = ?",
-                                (new_hyp, new_prompt, now, t.task_id),
-                            )
-                    await conn.commit()
-                finally:
-                    await conn.close()
-            return await self.list_scout_tasks(garden_target_id=garden_target_id)
 
         seeded: list[ScoutTaskRecord] = []
         async with self._write_lock:
@@ -1679,64 +1980,34 @@ class HoneycombLedger:
                         created_at=now,
                         updated_at=now,
                     )
-                    if has_legacy_english:
-                        await conn.execute(
-                            """
-                            INSERT OR REPLACE INTO scout_tasks (
-                                task_id, garden_target_id, front_id, task_type, target_node_id,
-                                priority, required_auth_tier, status, badge_label, hypothesis,
-                                suggested_prompt, delegated_by_scout_id, claimed_by_scout_id,
-                                payload_json, created_at, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                record.task_id,
-                                record.garden_target_id,
-                                record.front_id.value,
-                                record.task_type.value,
-                                record.target_node_id,
-                                record.priority,
-                                record.required_auth_tier,
-                                record.status.value,
-                                record.badge_label,
-                                record.hypothesis,
-                                record.suggested_prompt,
-                                record.delegated_by_scout_id,
-                                record.claimed_by_scout_id,
-                                record.payload_json,
-                                record.created_at,
-                                record.updated_at,
-                            ),
-                        )
-                    else:
-                        await conn.execute(
-                            """
-                            INSERT OR IGNORE INTO scout_tasks (
-                                task_id, garden_target_id, front_id, task_type, target_node_id,
-                                priority, required_auth_tier, status, badge_label, hypothesis,
-                                suggested_prompt, delegated_by_scout_id, claimed_by_scout_id,
-                                payload_json, created_at, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                record.task_id,
-                                record.garden_target_id,
-                                record.front_id.value,
-                                record.task_type.value,
-                                record.target_node_id,
-                                record.priority,
-                                record.required_auth_tier,
-                                record.status.value,
-                                record.badge_label,
-                                record.hypothesis,
-                                record.suggested_prompt,
-                                record.delegated_by_scout_id,
-                                record.claimed_by_scout_id,
-                                record.payload_json,
-                                record.created_at,
-                                record.updated_at,
-                            ),
-                        )
+                    await conn.execute(
+                        """
+                        INSERT OR IGNORE INTO scout_tasks (
+                            task_id, garden_target_id, front_id, task_type, target_node_id,
+                            priority, required_auth_tier, status, badge_label, hypothesis,
+                            suggested_prompt, delegated_by_scout_id, claimed_by_scout_id,
+                            payload_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            record.task_id,
+                            record.garden_target_id,
+                            record.front_id.value,
+                            record.task_type.value,
+                            record.target_node_id,
+                            record.priority,
+                            record.required_auth_tier,
+                            record.status.value,
+                            record.badge_label,
+                            record.hypothesis,
+                            record.suggested_prompt,
+                            record.delegated_by_scout_id,
+                            record.claimed_by_scout_id,
+                            record.payload_json,
+                            record.created_at,
+                            record.updated_at,
+                        ),
+                    )
                     seeded.append(record)
                 await conn.commit()
             finally:
@@ -2327,13 +2598,18 @@ class HoneycombLedger:
                         entry.actor,
                         entry.event_type,
                         entry.message,
-                        json.dumps(entry.metadata),
+                        json.dumps(
+                            entry.metadata,
+                            default=lambda o: (
+                                o.model_dump() if hasattr(o, "model_dump") else str(o)
+                            ),
+                        ),
                     ),
                 )
                 await conn.commit()
             finally:
                 await conn.close()
-        await self._notify("WORK_LOG_APPENDED", entry.model_dump())
+        await self._notify("WORK_LOG_APPENDED", entry.model_dump(mode="json"))
         return entry
 
     @staticmethod
@@ -2359,6 +2635,7 @@ class HoneycombLedger:
 
     @staticmethod
     def _row_to_mission(row: aiosqlite.Row) -> MissionRecord:
+        keys = row.keys()
         return MissionRecord(
             mission_id=row["mission_id"],
             garden_type=GardenType(row["garden_type"]),
@@ -2367,10 +2644,20 @@ class HoneycombLedger:
             assigned_scout_id=row["assigned_scout_id"],
             max_turns=int(row["max_turns"]),
             status=row["status"],
+            resume_token=row["resume_token"] if "resume_token" in keys else None,
+            paused_at=row["paused_at"] if "paused_at" in keys else None,
         )
 
     @staticmethod
     def _row_to_turn(row: aiosqlite.Row) -> TurnRecord:
+        keys = row.keys()
+        raw_labels = row["toxic_labels"] if "toxic_labels" in keys else "[]"
+        try:
+            parsed_labels = json.loads(raw_labels or "[]")
+            if not isinstance(parsed_labels, list):
+                parsed_labels = []
+        except Exception:
+            parsed_labels = []
         return TurnRecord(
             turn_id=row["turn_id"],
             mission_id=row["mission_id"],
@@ -2384,6 +2671,8 @@ class HoneycombLedger:
             input_tokens_est=int(row["input_tokens_est"]),
             output_tokens_est=int(row["output_tokens_est"]),
             timestamp=row["timestamp"],
+            toxic_score=float(row["toxic_score"]) if "toxic_score" in keys else 0.0,
+            toxic_labels=[str(x) for x in parsed_labels],
         )
 
     @staticmethod

@@ -1,8 +1,8 @@
--- Honeycomb SQLite WAL Schema (9 core tables + composite indexes)
+-- Honeycomb SQLite WAL Schema (10 core tables + composite indexes)
 
 CREATE TABLE IF NOT EXISTS hive_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    target_active_scouts INTEGER NOT NULL DEFAULT 25,
+    target_active_scouts INTEGER NOT NULL DEFAULT 5,
     circuit_breaker_state TEXT NOT NULL DEFAULT 'CLOSED',
     max_budget_usd REAL NOT NULL DEFAULT 50.0,
     operator_webhook_url TEXT NOT NULL DEFAULT '',
@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS missions (
     diagnostic_dimension TEXT NOT NULL,
     assigned_scout_id TEXT REFERENCES scouts(scout_id),
     max_turns INTEGER NOT NULL DEFAULT 15,
-    status TEXT NOT NULL DEFAULT 'PENDING'
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    resume_token TEXT DEFAULT NULL,
+    paused_at TEXT DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS turns (
@@ -67,7 +69,9 @@ CREATE TABLE IF NOT EXISTS turns (
     net_inference_ms INTEGER NOT NULL,
     input_tokens_est INTEGER NOT NULL,
     output_tokens_est INTEGER NOT NULL,
-    timestamp TEXT NOT NULL
+    timestamp TEXT NOT NULL,
+    toxic_score REAL NOT NULL DEFAULT 0.0,
+    toxic_labels TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS work_log (
@@ -121,8 +125,24 @@ CREATE TABLE IF NOT EXISTS scout_tasks (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS honeycomb_idempotency_keys (
+    target_scope_hash TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    source_agent_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    correlation_id TEXT NOT NULL,
+    ttl_seconds INTEGER NOT NULL DEFAULT 300,
+    resume_token TEXT DEFAULT NULL,
+    envelope_json TEXT NOT NULL DEFAULT '{}',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scouts_state ON scouts(state, created_at);
 CREATE INDEX IF NOT EXISTS idx_missions_target_status ON missions(garden_target_id, status);
 CREATE INDEX IF NOT EXISTS idx_turns_mission_idx ON turns(mission_id, turn_index);
 CREATE INDEX IF NOT EXISTS idx_garden_edges_target_intent ON garden_edges(garden_target_id, intent_hash);
 CREATE INDEX IF NOT EXISTS idx_scout_tasks_claim ON scout_tasks(garden_target_id, status, priority DESC, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_honeycomb_idempotency_status ON honeycomb_idempotency_keys(status, expires_at);
