@@ -1,5 +1,6 @@
 """Domain data models, enums, and typed resource exceptions for the Agents Swarm Hive."""
 
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -18,8 +19,40 @@ class GenAIQuotaExceededError(Exception):
     """Raised when Gemini Enterprise Agent Platform / google-genai quota or billing limit is reached."""
 
 
-# Backward-compatible alias for existing tests and callers
-VertexQuotaExceededError = GenAIQuotaExceededError
+CANONICAL_SCOUT_SESSION_MAP: dict[str, str] = {
+    "scout-001": "maya",
+    "scout-002": "bia",
+    "scout-003": "luna",
+    "scout-004": "nina",
+    "scout-005": "flora",
+    "scout-006": "iris",
+    "scout-007": "aurora",
+    "scout-008": "clara",
+    "maya": "maya",
+    "bia": "bia",
+    "luna": "luna",
+    "nina": "nina",
+    "flora": "flora",
+    "iris": "iris",
+    "aurora": "aurora",
+    "clara": "clara",
+}
+
+DDD_REGION_MAP: dict[str, str] = {
+    "11": "SP-BR",
+    "12": "SP-BR",
+    "13": "SP-BR",
+    "19": "SP-BR",
+    "21": "RJ-BR",
+    "31": "MG-BR",
+    "41": "PR-BR",
+    "48": "SC-BR",
+    "51": "RS-BR",
+    "61": "DF-BR",
+    "71": "BA-BR",
+    "81": "PE-BR",
+    "85": "CE-BR",
+}
 
 
 class ProxyAffinityMismatchError(Exception):
@@ -109,9 +142,6 @@ class RouteSaturationStatus(str, Enum):
     HAZARDOUS_GUARDRAIL = "HAZARDOUS_GUARDRAIL"
 
 
-RouteMaturityState = RouteSaturationStatus
-
-
 class ExplorationFrontId(str, Enum):
     """5 Universal Black-Box Exploration Fronts."""
 
@@ -188,7 +218,7 @@ class ScoutRecord(BaseModel):
     checkpoint_alerts: int = Field(default=0, ge=0)
     relationship_summary: str = Field(default="", max_length=300)
     last_heartbeat_at: str = ""
-    created_at: str
+    created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
 
 class MissionRecord(BaseModel):
@@ -201,6 +231,8 @@ class MissionRecord(BaseModel):
     assigned_scout_id: str | None = None
     max_turns: int = 15
     status: str = "PENDING"
+    resume_token: str | None = None
+    paused_at: str | None = None
 
 
 class TurnRecord(BaseModel):
@@ -218,6 +250,8 @@ class TurnRecord(BaseModel):
     input_tokens_est: int
     output_tokens_est: int
     timestamp: str
+    toxic_score: float = 0.0
+    toxic_labels: list[str] = Field(default_factory=list)
 
 
 class WorkLogEntry(BaseModel):

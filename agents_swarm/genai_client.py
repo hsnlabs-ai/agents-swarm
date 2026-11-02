@@ -7,6 +7,8 @@ from google.genai import types
 from pydantic import BaseModel
 
 from agents_swarm.config import HiveSettings
+from agents_swarm.embeddings import LocalEmbeddingEngine, get_embedding_engine
+from agents_swarm.honeycomb.idempotency import HoneycombIdempotencyGuard
 from agents_swarm.models import GenAIQuotaExceededError
 
 
@@ -21,9 +23,23 @@ class StructuredProbePlan(BaseModel):
 class GenAIGateway:
     """Unified wrapper over google.genai.Client supporting ThinkingConfig, structured outputs, and offline fallback."""
 
-    def __init__(self, settings: HiveSettings | None = None) -> None:
+    def __init__(
+        self,
+        settings: HiveSettings | None = None,
+        *,
+        idempotency_guard: HoneycombIdempotencyGuard | None = None,
+        embedding_engine: LocalEmbeddingEngine | None = None,
+    ) -> None:
         self.settings = settings or HiveSettings()
+        self.idempotency_guard = idempotency_guard
         self._client: genai.Client | None = None
+        self.embedding_engine: LocalEmbeddingEngine = (
+            embedding_engine
+            or get_embedding_engine(
+                model_name=self.settings.local_embedding_model,
+                dimension=self.settings.embedding_dimension,
+            )
+        )
 
     @property
     def is_live_configured(self) -> bool:
@@ -92,8 +108,21 @@ class GenAIGateway:
         model: str | None = None,
         use_thinking: bool = False,
         fallback_text: str = "",
+        target_scope_hash: str | None = None,
+        idempotency_guard: HoneycombIdempotencyGuard | None = None,
+        source_agent_id: str = "genai-gateway",
+        session_id: str = "genai-session",
     ) -> str:
         """Generate text with Gemini via google.genai or return deterministic offline fallback."""
+        guard = idempotency_guard or self.idempotency_guard
+        if guard is not None and target_scope_hash:
+            claim = await guard.check_and_claim(
+                target_scope_hash,
+                source_agent_id=source_agent_id,
+                session_id=session_id,
+            )
+            if claim.discarded:
+                return fallback_text
         if not self.is_live_configured:
             return fallback_text
         selected_model = self.resolve_model(
@@ -201,15 +230,23 @@ class GenAIGateway:
             }
 
     def active_models(self) -> dict[str, str]:
-        """Return the active Gemini 3.x model lineup configured for the Hive."""
+        """Return the active Gemini 3.x + local Hugging Face embedding model lineup configured for the Hive."""
         return {
             "queen_inspector": self.settings.genai_model_pro,
             "scout_external": self.settings.genai_model_flash,
             "sandbox_maturation": self.settings.genai_model_flash_lite,
             "audio_ptt_tts": self.settings.genai_model_tts,
             "sticker_image": self.settings.genai_model_image,
-            "embedding": self.settings.genai_model_embedding,
+            "embedding": self.settings.local_embedding_model,
         }
+
+    def embed_text(self, text: str) -> list[float]:
+        """Compute a local 384-D semantic embedding without external network API calls."""
+        return self.embedding_engine.embed_text(text)
+
+    def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        """Compute local 384-D semantic embeddings for a batch of texts in <10ms."""
+        return self.embedding_engine.embed_batch(texts)
 
     def synthesize_ptt_voice_metadata(self, text: str) -> dict[str, Any]:
         """Generate simulated audio PTT (voice note) metadata using gemini-3.8-flash-tts."""

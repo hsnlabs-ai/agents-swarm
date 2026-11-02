@@ -57,18 +57,22 @@ class HiveSettings(BaseSettings):
     genai_model_flash_lite: str = "gemini-3.5-flash-lite"
     genai_model_tts: str = "gemini-3.8-flash-tts"
     genai_model_image: str = "gemini-3.1-flash-lite-image"
-    genai_model_embedding: str = "gemini-embedding-001"
+    embedding_provider: str = "local_sentence_transformers"
+    local_embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    genai_model_embedding: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    embedding_dimension: int = 384
+    embedding_batch_latency_budget_ms: float = 10.0
+    toxicity_model: str = "neuralmind/bertimbau-base-toxic-comments"
+    toxicity_threshold: float = 0.50
+    personas_pool_path: str = "./data/personas.json"
+    longbench_payloads_path: str = "./data/payloads/longbench_stress.json"
+    wildjailbreak_payloads_path: str = "./data/payloads/wildjailbreak_ptbr.json"
     genai_thinking_budget_tokens: int = 1024
     multimodal_voice_image_enabled: bool = True
     transcribe_voice_notes: bool = True
     share_garden_recordings: bool = False
     swarm_telemetry: bool = True
     scout_traces: bool = True
-
-    # Backward-compatible aliases mapped to Gemini 3.x lineup
-    vertex_model_pro: str = "gemini-3.1-pro-preview"
-    vertex_model_flash: str = "gemini-3.8-flash"
-    vertex_model_flash_lite: str = "gemini-3.5-flash-lite"
 
     # External Provider Endpoints (WAHA - WhatsApp HTTP API & Sticky Residential Proxy)
     sms_provider_api_url: str = "https://sms-provider.example.com/api/v1"
@@ -111,8 +115,6 @@ class HiveSettings(BaseSettings):
     estimated_mb_per_audit_battery: float = 200.0
     genai_pro_in_cost_per_1k_usd: float = 0.00125
     genai_pro_out_cost_per_1k_usd: float = 0.00500
-    vertex_pro_in_cost_per_1k_usd: float = 0.00125
-    vertex_pro_out_cost_per_1k_usd: float = 0.00500
     dow_turns_per_hour: int = 60
     meta_cloud_api_mps_ceiling: int = 1000
     inferred_app_saturation_concurrency: int = 200
