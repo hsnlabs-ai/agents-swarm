@@ -11,6 +11,15 @@ from typing import Any, NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from swarm_self_healing import (
+    AgentSurvivalProfile,
+    HeatPolicy,
+    HomeostasisController,
+    ResourceCircuitBreaker,
+    ScoutProvisionerPort,
+    SwarmLedgerPort,
+)
+
 from agents_swarm.config import HiveSettings
 from agents_swarm.genai_client import GenAIGateway
 from agents_swarm.honeycomb.ledger import HoneycombLedger
@@ -33,6 +42,7 @@ from agents_swarm.models import (
     ProxyBandwidthExceededError,
     QueenTerminalReply,
     RoomId,
+    ScoutRecord,
     ScoutState,
     ScoutTaskRecord,
     ScoutTaskStatus,
@@ -50,6 +60,87 @@ from agents_swarm.scouts.graph import (
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _scout_to_survival_profile(scout: ScoutRecord) -> AgentSurvivalProfile:
+    return AgentSurvivalProfile(
+        scout_id=scout.scout_id,
+        state=scout.state,
+        heat_score=scout.heat_score,
+        current_mission_id=None,
+        updated_at=scout.last_heartbeat_at or scout.created_at,
+    )
+
+
+class _HoneycombLedgerPortAdapter(SwarmLedgerPort):
+    """Hexagonal port adapter bridging HoneycombLedger to swarm_self_healing.SwarmLedgerPort."""
+
+    _ROOM_BY_STATE = {
+        ScoutState.INCUBATING: RoomId.INCUBATOR_CHAMBER,
+        ScoutState.SANDBOX_MATURING: RoomId.SANDBOX_GARDEN,
+        ScoutState.STANDBY_READY: RoomId.STANDBY_CHAMBER,
+        ScoutState.ACTIVE_EXTERNAL: RoomId.EXTERNAL_GARDEN,
+        ScoutState.QUARANTINED: RoomId.INCUBATOR_CHAMBER,
+    }
+
+    def __init__(self, ledger: HoneycombLedger) -> None:
+        self._ledger = ledger
+
+    async def get_scouts_by_state(
+        self, states: list[ScoutState]
+    ) -> list[AgentSurvivalProfile]:
+        scouts = await self._ledger.list_scouts_by_state(states)
+        return [_scout_to_survival_profile(s) for s in scouts]
+
+    async def transition_scout_state(
+        self,
+        scout_id: str,
+        new_state: ScoutState,
+        reason: str = "",
+    ) -> None:
+        room_id = self._ROOM_BY_STATE.get(new_state, RoomId.SANDBOX_GARDEN)
+        await self._ledger.transition_scout_state(
+            scout_id=scout_id,
+            new_state=new_state,
+            room_id=room_id,
+            reason=reason,
+        )
+
+    async def promote_standby_for_mission(
+        self, mission_id: str
+    ) -> AgentSurvivalProfile | None:
+        replacement = await self._ledger.promote_standby_for_mission(mission_id)
+        if replacement is None:
+            return None
+        await self._ledger.append_work_log(
+            actor="Queen",
+            event_type="STANDBY_FAILOVER_PROMOTION",
+            message=(
+                f"Immediate homeostatic failover (<5s): Scout {replacement.scout_id} "
+                f"promoted from STANDBY_READY to take over mission {mission_id}."
+            ),
+            metadata={
+                "mission_id": mission_id,
+                "promoted_scout_id": replacement.scout_id,
+            },
+        )
+        return _scout_to_survival_profile(replacement)
+
+    async def update_heat_score(
+        self, scout_id: str, new_score: float
+    ) -> None:
+        await self._ledger.update_scout_heat(scout_id, set_value=new_score)
+
+
+class _IncubatorProvisionerPortAdapter(ScoutProvisionerPort):
+    """Hexagonal port adapter bridging IncubatorService to swarm_self_healing.ScoutProvisionerPort."""
+
+    def __init__(self, incubator: IncubatorService) -> None:
+        self._incubator = incubator
+
+    async def provision_new_scout(self) -> AgentSurvivalProfile:
+        scout = await self._incubator.provision_new_scout()
+        return _scout_to_survival_profile(scout)
 
 
 class QueenCampaignState(TypedDict):
@@ -90,6 +181,20 @@ class QueenController:
         self.genai = genai_gateway or GenAIGateway(self.settings)
         self.inspector = InspectorService(self.ledger, self.settings)
         self._breaker_alert_emitted: set[CircuitBreakerState] = set()
+        self.heat_policy = HeatPolicy(
+            cooldown_threshold=self.settings.scout_heat_cooldown_threshold,
+            standby_ready_threshold=self.settings.scout_heat_standby_max,
+        )
+        self.circuit_breaker = ResourceCircuitBreaker(
+            on_trip_alert=self._emit_circuit_breaker_alert,
+        )
+        self.homeostasis = HomeostasisController(
+            ledger=_HoneycombLedgerPortAdapter(self.ledger),
+            provisioner=_IncubatorProvisionerPortAdapter(self.incubator),
+            target_population=self.settings.target_active_scouts,
+            heat_policy=self.heat_policy,
+            circuit_breaker=self.circuit_breaker,
+        )
         self._tick_counter = 0
         self._campaign_task: asyncio.Task[None] | None = None
         self._campaign_stop_event: asyncio.Event | None = None
@@ -668,6 +773,7 @@ class QueenController:
 
         if cleaned.startswith("/unlock"):
             self._breaker_alert_emitted.clear()
+            self.circuit_breaker.unlock()
             await self.ledger.set_circuit_breaker(
                 CircuitBreakerState.CLOSED,
                 reason="Operator executed /unlock after resource replenishment.",
@@ -724,6 +830,10 @@ class QueenController:
             )
 
         if cleaned.startswith("/panic"):
+            self.circuit_breaker.trip_sync(
+                CircuitBreakerState.OPEN_MANUAL_PANIC,
+                reason="Operator triggered emergency /panic recall.",
+            )
             await self.ledger.set_circuit_breaker(
                 CircuitBreakerState.OPEN_MANUAL_PANIC,
                 reason="Operator triggered emergency /panic recall.",
@@ -848,10 +958,10 @@ class QueenController:
             work_log_entry=log_entry,
         )
 
-    async def _trip_breaker_once(
+    async def _emit_circuit_breaker_alert(
         self, breaker_state: CircuitBreakerState, reason: str
     ) -> None:
-        """Open the Resource Circuit Breaker and emit a single alert without notification storms."""
+        """Persist the tripped CircuitBreakerState in SQLite and emit a single alert without storms."""
         await self.ledger.set_circuit_breaker(breaker_state, reason=reason)
         if breaker_state not in self._breaker_alert_emitted:
             self._breaker_alert_emitted.add(breaker_state)
@@ -862,8 +972,15 @@ class QueenController:
                 metadata={"circuit_breaker_state": breaker_state.value, "reason": reason},
             )
 
+    async def _trip_breaker_once(
+        self, breaker_state: CircuitBreakerState, reason: str
+    ) -> None:
+        """Open the Resource Circuit Breaker and emit a single alert without notification storms."""
+        await self.ledger.set_circuit_breaker(breaker_state, reason=reason)
+        await self.circuit_breaker.trip(breaker_state, reason=reason)
+
     async def run_homeostasis_tick(self) -> dict[str, int]:
-        """Run one deterministic homeostasis check: preventive cooldown, standby failover, and WAL checkpoint."""
+        """Run one deterministic homeostasis check delegated to swarm_self_healing.HomeostasisController."""
         self._tick_counter += 1
         snapshot = await self.ledger.get_hive_snapshot()
         target = max(
@@ -871,55 +988,31 @@ class QueenController:
             min(self.settings.max_active_scouts, snapshot.target_active_scouts),
         )
 
-        # 0. Preventive Cooldown Rotation for ACTIVE_EXTERNAL Scouts with high heat_score (>= 0.70)
-        preventively_cooled_ids: set[str] = set()
-        for scout in snapshot.scouts:
-            if (
-                scout.state == ScoutState.ACTIVE_EXTERNAL
-                and scout.heat_score >= self.settings.scout_heat_cooldown_threshold
-            ):
-                await self.ledger.transition_scout_state(
-                    scout_id=scout.scout_id,
-                    new_state=ScoutState.SANDBOX_MATURING,
-                    room_id=RoomId.SANDBOX_GARDEN,
-                    reason=(
-                        f"Preventive metabolic cooldown: heat_score={scout.heat_score:.2f} >= "
-                        f"{self.settings.scout_heat_cooldown_threshold:.2f}"
-                    ),
-                )
-                preventively_cooled_ids.add(scout.scout_id)
+        # Synchronize in-memory circuit breaker state if ledger was updated externally
+        if snapshot.circuit_breaker_state == CircuitBreakerState.CLOSED and self.circuit_breaker.is_open:
+            self.circuit_breaker.unlock()
+            self._breaker_alert_emitted.clear()
+        elif snapshot.circuit_breaker_state != CircuitBreakerState.CLOSED and self.circuit_breaker.is_closed:
+            await self._trip_breaker_once(
+                snapshot.circuit_breaker_state,
+                "Synchronized from HoneycombLedger snapshot.",
+            )
 
-        quarantined_or_cooled_ids = {
-            s.scout_id for s in snapshot.scouts if s.state == ScoutState.QUARANTINED
-        } | preventively_cooled_ids
-        promoted_count = 0
-
-        # 1. Immediately replace any QUARANTINED or preventively cooled Scout on an active external mission
-        for mission in snapshot.missions:
+        mission_assignments = {
+            mission.mission_id: mission.assigned_scout_id
+            for mission in snapshot.missions
             if (
                 mission.garden_type == GardenType.EXTERNAL
                 and mission.status == "ACTIVE"
-                and mission.assigned_scout_id in quarantined_or_cooled_ids
-            ):
-                replacement = await self.ledger.promote_standby_for_mission(
-                    mission.mission_id
-                )
-                if replacement is not None:
-                    promoted_count += 1
-                    await self.ledger.append_work_log(
-                        actor="Queen",
-                        event_type="STANDBY_FAILOVER_PROMOTION",
-                        message=(
-                            f"Immediate homeostatic failover (<5s): Scout {replacement.scout_id} "
-                            f"promoted from STANDBY_READY to take over mission {mission.mission_id}."
-                        ),
-                        metadata={
-                            "mission_id": mission.mission_id,
-                            "promoted_scout_id": replacement.scout_id,
-                        },
-                    )
+                and mission.assigned_scout_id is not None
+            )
+        }
 
-        # Refresh counts after promotions
+        tick_summary = await self.homeostasis.run_tick(
+            mission_assignments=mission_assignments,
+            target_override=target,
+        )
+
         current_scouts = await self.ledger.list_scouts_by_state(
             [
                 ScoutState.STANDBY_READY,
@@ -927,31 +1020,7 @@ class QueenController:
                 ScoutState.ACTIVE_EXTERNAL,
             ]
         )
-        healthy_count = len(current_scouts)
-        deficit = max(0, target - healthy_count)
-        incubated_count = 0
-
-        # 2. If Circuit Breaker is CLOSED and there is a population deficit, spawn in Incubator
-        if snapshot.circuit_breaker_state == CircuitBreakerState.CLOSED and deficit > 0:
-            for _ in range(deficit):
-                try:
-                    await self.incubator.provision_new_scout()
-                    incubated_count += 1
-                except SmsBalanceExhaustedError as exc:
-                    await self._trip_breaker_once(
-                        CircuitBreakerState.OPEN_SMS_EXHAUSTED, str(exc)
-                    )
-                    break
-                except ProxyBandwidthExceededError as exc:
-                    await self._trip_breaker_once(
-                        CircuitBreakerState.OPEN_PROXY_EXHAUSTED, str(exc)
-                    )
-                    break
-                except GenAIQuotaExceededError as exc:
-                    await self._trip_breaker_once(
-                        CircuitBreakerState.OPEN_LLM_QUOTA, str(exc)
-                    )
-                    break
+        healthy_before = max(0, len(current_scouts) - tick_summary.newly_incubated)
 
         # 2.5 Reclaim any CLAIMED scout tasks whose heartbeat/lease expired or whose Scout is quarantined
         reclaimed_tasks = await self.ledger.reclaim_expired_scout_tasks(
@@ -981,10 +1050,10 @@ class QueenController:
 
         return {
             "target": target,
-            "healthy_before": healthy_count,
-            "promoted_from_standby": promoted_count,
-            "preventively_cooled": len(preventively_cooled_ids),
-            "newly_incubated": incubated_count,
+            "healthy_before": healthy_before,
+            "promoted_from_standby": tick_summary.promoted_from_standby,
+            "preventively_cooled": tick_summary.preventively_cooled,
+            "newly_incubated": tick_summary.newly_incubated,
             "reclaimed_stale_tasks": len(reclaimed_tasks),
         }
 
