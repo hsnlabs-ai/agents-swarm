@@ -6,6 +6,13 @@ O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.
 e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/pt-BR/)
 combinado com [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/).
 
+## [1.10.3] - 2026-11-02
+
+### Fixed (`fix` / `perf`)
+- fix(marketplace): track marketplace module, UI modal, and 342 seeded candidates dataset (`6ca847b`)
+
+---
+
 ## [1.10.2] - 2026-11-02
 
 ### Fixed (`fix`)
