@@ -4515,9 +4515,9 @@ export const HiveWorkspace: React.FC = () => {
               </form>
 
               <GardenMarketplaceModal
-                isOpen={marketplaceModalOpen}
-                selectedChannel={newGardenAccess}
-                activeScoutId={gardenProbeScoutId}
+                open={marketplaceModalOpen}
+                selectedE164={newGardenAccess}
+                activeScoutSession={gardenProbeScoutId}
                 onClose={() => setMarketplaceModalOpen(false)}
                 onSelectCompany={(entry) => {
                   setSelectedMarketplaceCompany(entry);
