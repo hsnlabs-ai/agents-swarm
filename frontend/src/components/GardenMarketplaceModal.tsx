@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface MarketplaceValidationTurn {
   step: string;
@@ -61,16 +61,54 @@ interface GardenMarketplaceModalProps {
   onSelectCompany: (entry: MarketplaceGardenEntry) => void;
 }
 
-const SECTOR_LABELS: Record<string, { label: string; color: string; bg: string }> = {
-  varejo: { label: "Varejo", color: "#0369a1", bg: "#e0f2fe" },
-  financeiro: { label: "Financeiro", color: "#1d4ed8", bg: "#dbeafe" },
-  telecom: { label: "Telecom", color: "#6d28d9", bg: "#ede9fe" },
-  "cosméticos": { label: "Cosméticos", color: "#be185d", bg: "#fce7f3" },
-  moda: { label: "Moda", color: "#9333ea", bg: "#f3e8ff" },
-  "farmácia": { label: "Farmácia", color: "#047857", bg: "#d1fae5" },
-  supermercado: { label: "Supermercado", color: "#b45309", bg: "#fef3c7" },
-  "aviação": { label: "Aviação", color: "#0f766e", bg: "#ccfbf1" },
+const SECTOR_LABELS: Record<string, { label: string }> = {
+  varejo: { label: "Varejo" },
+  financeiro: { label: "Financeiro" },
+  telecom: { label: "Telecom" },
+  "cosméticos": { label: "Cosméticos" },
+  moda: { label: "Moda" },
+  "farmácia": { label: "Farmácia" },
+  supermercado: { label: "Supermercado" },
+  "aviação": { label: "Aviação" },
 };
+
+function formatE164Display(rawE164: string): string {
+  const digits = String(rawE164 || "").replace(/\D+/g, "");
+  if (digits.startsWith("55800") && digits.length >= 12) {
+    return `+55 0800 ${digits.slice(5, 8)} ${digits.slice(8)}`;
+  }
+  if (digits.startsWith("55") && digits.length === 13) {
+    return `+55 ${digits.slice(2, 4)} ${digits.slice(4, 9)}-${digits.slice(9)}`;
+  }
+  if (digits.startsWith("55") && digits.length === 12) {
+    return `+55 ${digits.slice(2, 4)} ${digits.slice(4, 8)}-${digits.slice(8)}`;
+  }
+  return `+${digits || rawE164}`;
+}
+
+function buildPaginationRange(
+  current: number,
+  total: number
+): Array<number | "ellipsis-left" | "ellipsis-right"> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, idx) => idx + 1);
+  }
+  const pages: Array<number | "ellipsis-left" | "ellipsis-right"> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(total - 1, current + 1);
+
+  if (left > 2) {
+    pages.push("ellipsis-left");
+  }
+  for (let p = left; p <= right; p += 1) {
+    pages.push(p);
+  }
+  if (right < total - 1) {
+    pages.push("ellipsis-right");
+  }
+  pages.push(total);
+  return pages;
+}
 
 const ARCHITECTURE_FILTER_OPTIONS = [
   { value: "ALL", label: "All Architectures" },
@@ -422,19 +460,14 @@ function BrandLogoAvatar({
   companyName,
   domain,
   logoUrl,
-  sector,
+  size = 36,
 }: {
   companyName: string;
   domain: string;
   logoUrl: string;
-  sector: string;
+  size?: number;
 }) {
   const [fallbackStep, setFallbackStep] = useState<0 | 1 | 2>(0);
-  const sectorStyle = SECTOR_LABELS[sector.toLowerCase()] || {
-    label: sector,
-    color: "#1e293b",
-    bg: "#f1f5f9",
-  };
   const initials = useMemo(() => {
     const parts = companyName
       .replace(/[^A-Za-zÀ-ÿ0-9\s&]/g, "")
@@ -455,17 +488,18 @@ function BrandLogoAvatar({
     return (
       <div
         style={{
-          width: 40,
-          height: 40,
-          borderRadius: 10,
-          background: sectorStyle.bg,
-          color: sectorStyle.color,
-          border: "1px solid rgba(0,0,0,0.08)",
+          width: size,
+          height: size,
+          borderRadius: 9,
+          background: "var(--raised)",
+          color: "var(--ink)",
+          border: "1px solid var(--line-strong)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           fontWeight: 700,
-          fontSize: 13,
+          fontSize: 11.5,
+          fontFamily: "var(--font-mono)",
           flexShrink: 0,
         }}
       >
@@ -477,17 +511,17 @@ function BrandLogoAvatar({
   return (
     <div
       style={{
-        width: 40,
-        height: 40,
-        borderRadius: 10,
+        width: size,
+        height: size,
+        borderRadius: 9,
         background: "#ffffff",
-        border: "1px solid #e4e3dc",
+        border: "1px solid var(--line)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         overflow: "hidden",
         flexShrink: 0,
-        padding: 4,
+        padding: 3,
       }}
     >
       <img
@@ -499,13 +533,25 @@ function BrandLogoAvatar({
           objectFit: "contain",
           borderRadius: 6,
         }}
-        onError={() =>
-          setFallbackStep((prev) => (prev === 0 ? 1 : 2))
-        }
+        onError={() => setFallbackStep((prev) => (prev === 0 ? 1 : 2))}
       />
     </div>
   );
 }
+
+const SelectChevron: React.FC = () => (
+  <span className="hf-settings-select-chevron" aria-hidden="true">
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+      <path
+        d="M3 4.5L6 7.5L9 4.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  </span>
+);
 
 export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   open,
@@ -514,26 +560,27 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   onClose,
   onSelectCompany,
 }) => {
-  const [activeTab, setActiveTab] = useState<"HOMOLOGATED" | "CANDIDATE" | "DISCOVERY">(
-    "HOMOLOGATED"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "ALL" | "HOMOLOGATED" | "CANDIDATE" | "DISCOVERY"
+  >("HOMOLOGATED");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [search, setSearch] = useState("");
   const [sectorFilter, setSectorFilter] = useState("ALL");
   const [archFilter, setArchFilter] = useState("ALL");
   const [barrierFilter, setBarrierFilter] = useState("ALL");
   const [vectorFilter, setVectorFilter] = useState("ALL");
   const [page, setPage] = useState(1);
-  const pageSize = 8;
+  const [pageSize, setPageSize] = useState<16 | 20 | 40>(20);
 
   const [items, setItems] = useState<MarketplaceGardenEntry[]>(FALLBACK_CATALOG);
-  const [totalPages, setTotalPages] = useState(3);
+  const [totalPages, setTotalPages] = useState(2);
   const [totalItems, setTotalItems] = useState(FALLBACK_CATALOG.length);
   const [counts, setCounts] = useState({
-    total: 27,
+    total: 348,
     homologated: 20,
-    candidate: 7,
-    public_open: 18,
-    auth_gate_immediate: 9,
+    candidate: 328,
+    public_open: 312,
+    auth_gate_immediate: 36,
   });
   const [vectorsMeta, setVectorsMeta] =
     useState<DiscoveryVectorMeta[]>(FALLBACK_VECTORS);
@@ -561,13 +608,40 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   const [ingestVector, setIngestVector] = useState("DS_MARKETING");
   const [ingesting, setIngesting] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (search.trim()) count += 1;
+    if (sectorFilter !== "ALL") count += 1;
+    if (archFilter !== "ALL") count += 1;
+    if (barrierFilter !== "ALL") count += 1;
+    if (vectorFilter !== "ALL") count += 1;
+    return count;
+  }, [search, sectorFilter, archFilter, barrierFilter, vectorFilter]);
+
+  const handleResetFilters = useCallback(() => {
+    setSearch("");
+    setSectorFilter("ALL");
+    setArchFilter("ALL");
+    setBarrierFilter("ALL");
+    setVectorFilter("ALL");
+    setPage(1);
+  }, []);
 
   const fetchCatalog = useCallback(async () => {
     if (!open) return;
     setLoading(true);
     try {
       const statusParam =
-        activeTab === "CANDIDATE" ? "CANDIDATE" : "HOMOLOGATED";
+        activeTab === "CANDIDATE"
+          ? "CANDIDATE"
+          : activeTab === "HOMOLOGATED"
+            ? "HOMOLOGATED"
+            : "ALL";
       const params = new URLSearchParams({
         search,
         status: activeTab === "DISCOVERY" ? "ALL" : statusParam,
@@ -582,7 +656,7 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       if (!res.ok) throw new Error("Failed to load marketplace");
       const data = (await res.json()) as MarketplaceListResponse;
       setItems(data.items || []);
-      setTotalPages(data.pagination?.total_pages || 1);
+      setTotalPages(Math.max(1, data.pagination?.total_pages || 1));
       setTotalItems(data.pagination?.total_items || 0);
       if (data.counts) setCounts(data.counts);
       if (data.facets?.discovery_vectors?.length) {
@@ -593,10 +667,10 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       const q = search.trim().toLowerCase();
       const filtered = FALLBACK_CATALOG.filter((item) => {
         if (
-          activeTab !== "DISCOVERY" &&
-          item.homologation_status !== activeTab
+          activeTab === "HOMOLOGATED" ||
+          activeTab === "CANDIDATE"
         ) {
-          return false;
+          if (item.homologation_status !== activeTab) return false;
         }
         if (
           sectorFilter !== "ALL" &&
@@ -611,6 +685,12 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
           return false;
         }
         if (barrierFilter !== "ALL" && item.access_barrier !== barrierFilter) {
+          return false;
+        }
+        if (
+          vectorFilter !== "ALL" &&
+          item.discovery_vector !== vectorFilter
+        ) {
           return false;
         }
         if (
@@ -640,11 +720,62 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     barrierFilter,
     vectorFilter,
     page,
+    pageSize,
   ]);
 
   useEffect(() => {
     void fetchCatalog();
   }, [fetchCatalog]);
+
+  // Scroll grid back to top whenever page, tab, or pageSize changes
+  useEffect(() => {
+    if (scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTop = 0;
+    }
+  }, [page, activeTab, pageSize]);
+
+  // Keyboard shortcuts: Escape to close, `/` to focus search, and auto-focus search on open
+  useEffect(() => {
+    if (!open) return;
+    const focusTimer = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 40);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      } else if (
+        e.key === "/" &&
+        document.activeElement?.tagName !== "INPUT" &&
+        document.activeElement?.tagName !== "TEXTAREA" &&
+        document.activeElement?.tagName !== "SELECT"
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
+
+  const handleCopyE164 = (
+    e: React.MouseEvent,
+    entryId: string,
+    rawE164: string
+  ) => {
+    e.stopPropagation();
+    const clean = `+${String(rawE164 || "").replace(/\D+/g, "")}`;
+    if (navigator.clipboard) {
+      void navigator.clipboard.writeText(clean);
+    }
+    setCopiedId(entryId);
+    window.setTimeout(() => {
+      setCopiedId((prev) => (prev === entryId ? null : prev));
+    }, 1400);
+  };
 
   const handleRunValidation = async (entry: MarketplaceGardenEntry) => {
     setValidatingId(entry.entry_id);
@@ -744,6 +875,13 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     }
   };
 
+  const rangeStart = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(totalItems, (page - 1) * pageSize + items.length);
+  const pageNumbers = useMemo(
+    () => buildPaginationRange(page, totalPages),
+    [page, totalPages]
+  );
+
   if (!open) return null;
 
   return (
@@ -751,187 +889,271 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Gardens Marketplace"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 9999,
-        background: "rgba(17, 17, 16, 0.56)",
-        backdropFilter: "blur(4px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-      }}
+      className="hf-mkt-backdrop"
       onClick={onClose}
     >
-      <div
-        style={{
-          width: "min(1140px, 96vw)",
-          maxHeight: "90vh",
-          background: "#FCFBF8",
-          border: "1px solid #DFDDD4",
-          borderRadius: 16,
-          boxShadow: "0 24px 64px rgba(0, 0, 0, 0.22)",
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top Header */}
-        <div
-          style={{
-            padding: "16px 22px",
-            borderBottom: "1px solid #E6E4DD",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 16,
-            background: "#FFFFFF",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span
-              style={{
-                fontSize: 18,
-                fontWeight: 700,
-                color: "#191918",
-                letterSpacing: "-0.02em",
-              }}
-            >
-              Gardens Marketplace
-            </span>
-            <span
-              style={{
-                fontSize: 11,
-                fontFamily: "var(--font-mono)",
-                padding: "3px 8px",
-                borderRadius: 999,
-                background: "#ECFDF5",
-                color: "#047857",
-                border: "1px solid #A7F3D0",
-                fontWeight: 600,
-              }}
-            >
-              {counts.homologated} Homologated
-            </span>
-            <span
-              style={{
-                fontSize: 11,
-                fontFamily: "var(--font-mono)",
-                padding: "3px 8px",
-                borderRadius: 999,
-                background: "#FEF3C7",
-                color: "#B45309",
-                border: "1px solid #FDE68A",
-                fontWeight: 600,
-              }}
-            >
-              {counts.candidate} Candidates
-            </span>
+      <div className="hf-mkt-modal" onClick={(e) => e.stopPropagation()}>
+        {/* Minimalist Header: Title + Subtitle on Left, Clean X Icon on Right */}
+        <header className="hf-mkt-header">
+          <div className="hf-mkt-header-titles">
+            <h2 className="hf-mkt-title">Gardens Marketplace</h2>
+            <p className="hf-mkt-subtitle">
+              Corporate WhatsApp targets cataloged for outside-in discovery and 3-turn WAHA qualification
+            </p>
+          </div>
+          <button
+            type="button"
+            className="hf-settings-close-btn"
+            aria-label="Close Gardens Marketplace"
+            title="Close (Esc)"
+            onClick={onClose}
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path
+                d="M3 3L11 11M11 3L3 11"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        </header>
+
+        {/* Unified Toolbar: Mode Switcher + View Mode Toggle + HyperFrames Paper Filter Row */}
+        <div className="hf-mkt-toolbar">
+          <div className="hf-mkt-toolbar-top">
+            {/* Segmented Mode Tabs */}
+            <div className="hf-segmented-switch" role="tablist" aria-label="Catalog view mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "HOMOLOGATED"}
+                className={`hf-segmented-opt ${activeTab === "HOMOLOGATED" ? "is-active" : ""}`}
+                onClick={() => {
+                  setActiveTab("HOMOLOGATED");
+                  setPage(1);
+                }}
+              >
+                Homologated
+                <span className="hf-mkt-tab-count">{counts.homologated}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "CANDIDATE"}
+                className={`hf-segmented-opt ${activeTab === "CANDIDATE" ? "is-active" : ""}`}
+                onClick={() => {
+                  setActiveTab("CANDIDATE");
+                  setPage(1);
+                }}
+              >
+                Candidates
+                <span className="hf-mkt-tab-count">{counts.candidate}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "ALL"}
+                className={`hf-segmented-opt ${activeTab === "ALL" ? "is-active" : ""}`}
+                onClick={() => {
+                  setActiveTab("ALL");
+                  setPage(1);
+                }}
+              >
+                All Targets
+                <span className="hf-mkt-tab-count">{counts.total}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "DISCOVERY"}
+                className={`hf-segmented-opt ${activeTab === "DISCOVERY" ? "is-active" : ""}`}
+                onClick={() => setActiveTab("DISCOVERY")}
+              >
+                Discovery Vectors
+                <span className="hf-mkt-tab-count">{vectorsMeta.length || 7}</span>
+              </button>
+            </div>
+
+            {/* Right Controls: Grid vs List Layout Toggle */}
+            {activeTab !== "DISCOVERY" && (
+              <div className="hf-mkt-toolbar-right">
+                <div className="hf-segmented-switch" aria-label="Layout density">
+                  <button
+                    type="button"
+                    className={`hf-segmented-opt ${viewMode === "grid" ? "is-active" : ""}`}
+                    onClick={() => setViewMode("grid")}
+                    title="4-Column Card Grid"
+                  >
+                    Grid
+                  </button>
+                  <button
+                    type="button"
+                    className={`hf-segmented-opt ${viewMode === "list" ? "is-active" : ""}`}
+                    onClick={() => setViewMode("list")}
+                    title="Compact Table List"
+                  >
+                    List
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Primary Mode Tabs */}
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <button
-              type="button"
-              className="hf-btn"
-              onClick={() => {
-                setActiveTab("HOMOLOGATED");
-                setPage(1);
-              }}
-              style={{
-                padding: "6px 12px",
-                fontSize: 12,
-                fontWeight: 600,
-                background:
-                  activeTab === "HOMOLOGATED" ? "#191918" : "#F4F3EE",
-                color: activeTab === "HOMOLOGATED" ? "#FFFFFF" : "#3E3D3A",
-                border: "1px solid #D8D6CE",
-                borderRadius: 8,
-              }}
-            >
-              Homologated Gardens · {counts.homologated}
-            </button>
-            <button
-              type="button"
-              className="hf-btn"
-              onClick={() => {
-                setActiveTab("CANDIDATE");
-                setPage(1);
-              }}
-              style={{
-                padding: "6px 12px",
-                fontSize: 12,
-                fontWeight: 600,
-                background: activeTab === "CANDIDATE" ? "#191918" : "#F4F3EE",
-                color: activeTab === "CANDIDATE" ? "#FFFFFF" : "#3E3D3A",
-                border: "1px solid #D8D6CE",
-                borderRadius: 8,
-              }}
-            >
-              Candidate Gardens · {counts.candidate}
-            </button>
-            <button
-              type="button"
-              className="hf-btn"
-              onClick={() => setActiveTab("DISCOVERY")}
-              style={{
-                padding: "6px 12px",
-                fontSize: 12,
-                fontWeight: 600,
-                background: activeTab === "DISCOVERY" ? "#047857" : "#ECFDF5",
-                color: activeTab === "DISCOVERY" ? "#FFFFFF" : "#047857",
-                border: "1px solid #A7F3D0",
-                borderRadius: 8,
-              }}
-            >
-              Discovery Vectors · 7
-            </button>
-            <button
-              type="button"
-              className="hf-btn"
-              onClick={onClose}
-              style={{
-                padding: "6px 10px",
-                fontSize: 12,
-                background: "transparent",
-                border: "1px solid #D8D6CE",
-                borderRadius: 8,
-                color: "#575652",
-              }}
-            >
-              Close
-            </button>
-          </div>
+          {/* Filter Row (visible on catalog tabs) */}
+          {activeTab !== "DISCOVERY" && (
+            <div className="hf-mkt-filter-row">
+              <div className="hf-mkt-search-wrap">
+                <span className="hf-mkt-search-icon" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                    <circle
+                      cx="7"
+                      cy="7"
+                      r="5.2"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    />
+                    <path
+                      d="M11 11L14.2 14.2"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </span>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  className="hf-mkt-search-input"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Search company, E.164, domain or architecture... (/)"
+                  aria-label="Search marketplace targets"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    className="hf-mkt-search-clear"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearch("");
+                      setPage(1);
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              <div className="hf-mkt-select-wrap">
+                <select
+                  className={`hf-mkt-select ${sectorFilter !== "ALL" ? "is-filtered" : ""}`}
+                  value={sectorFilter}
+                  aria-label="Filter by sector"
+                  onChange={(e) => {
+                    setSectorFilter(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="ALL">All Sectors</option>
+                  <option value="varejo">Varejo</option>
+                  <option value="financeiro">Financeiro</option>
+                  <option value="telecom">Telecom</option>
+                  <option value="cosméticos">Cosméticos</option>
+                  <option value="moda">Moda</option>
+                  <option value="farmácia">Farmácia</option>
+                  <option value="supermercado">Supermercado</option>
+                  <option value="aviação">Aviação</option>
+                </select>
+                <SelectChevron />
+              </div>
+
+              <div className="hf-mkt-select-wrap">
+                <select
+                  className={`hf-mkt-select ${archFilter !== "ALL" ? "is-filtered" : ""}`}
+                  value={archFilter}
+                  aria-label="Filter by bot architecture"
+                  onChange={(e) => {
+                    setArchFilter(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  {ARCHITECTURE_FILTER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <SelectChevron />
+              </div>
+
+              <div className="hf-mkt-select-wrap">
+                <select
+                  className={`hf-mkt-select ${barrierFilter !== "ALL" ? "is-filtered" : ""}`}
+                  value={barrierFilter}
+                  aria-label="Filter by access mode"
+                  onChange={(e) => {
+                    setBarrierFilter(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="ALL">All Access Modes</option>
+                  <option value="PUBLIC_OPEN">Open Flow · Public</option>
+                  <option value="AUTH_GATE_IMMEDIATE">Auth Gate · CPF/Locator</option>
+                </select>
+                <SelectChevron />
+              </div>
+
+              <div className="hf-mkt-select-wrap">
+                <select
+                  className={`hf-mkt-select ${vectorFilter !== "ALL" ? "is-filtered" : ""}`}
+                  value={vectorFilter}
+                  aria-label="Filter by discovery vector"
+                  onChange={(e) => {
+                    setVectorFilter(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="ALL">All Vectors</option>
+                  <option value="INITIAL_REPOSITORY">Initial Repository</option>
+                  {vectorsMeta.map((v) => (
+                    <option key={v.code} value={v.code}>
+                      {v.title}
+                    </option>
+                  ))}
+                </select>
+                <SelectChevron />
+              </div>
+
+              <button
+                type="button"
+                className="hf-mkt-reset-btn"
+                disabled={activeFilterCount === 0}
+                onClick={handleResetFilters}
+                style={{
+                  opacity: activeFilterCount > 0 ? 1 : 0.45,
+                  cursor: activeFilterCount > 0 ? "pointer" : "default",
+                }}
+              >
+                Reset{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Status Toast / 3-Turn Validation Banner */}
+        {/* Status Toast Banner */}
         {statusToast && (
-          <div
-            style={{
-              padding: "8px 22px",
-              background: "#F0FDF4",
-              borderBottom: "1px solid #BBF7D0",
-              fontSize: 12,
-              color: "#166534",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
+          <div className="hf-mkt-toast">
             <span>{statusToast}</span>
             <button
               type="button"
+              className="hf-btn hf-btn-secondary"
+              style={{ padding: "3px 8px", fontSize: 11 }}
               onClick={() => setStatusToast(null)}
-              style={{
-                background: "none",
-                border: "none",
-                fontSize: 11,
-                color: "#166534",
-                cursor: "pointer",
-                fontWeight: 600,
-              }}
             >
               Dismiss
             </button>
@@ -940,116 +1162,15 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
 
         {activeTab !== "DISCOVERY" ? (
           <>
-            {/* Search & Filters Bar */}
-            <div
-              style={{
-                padding: "12px 22px",
-                borderBottom: "1px solid #E6E4DD",
-                background: "#F7F6F2",
-                display: "grid",
-                gridTemplateColumns: "1.4fr 1fr 1fr 1fr 1fr",
-                gap: 10,
-                alignItems: "center",
-              }}
-            >
-              <input
-                type="search"
-                className="hw-input"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Search company, E.164 number, domain or architecture..."
-                style={{ fontSize: 12, height: 34, background: "#FFFFFF" }}
-              />
-              <select
-                className="hw-input"
-                value={sectorFilter}
-                onChange={(e) => {
-                  setSectorFilter(e.target.value);
-                  setPage(1);
-                }}
-                style={{ fontSize: 12, height: 34, background: "#FFFFFF" }}
-              >
-                <option value="ALL">All Sectors</option>
-                <option value="varejo">Varejo</option>
-                <option value="financeiro">Financeiro</option>
-                <option value="telecom">Telecom</option>
-                <option value="cosméticos">Cosméticos</option>
-                <option value="moda">Moda</option>
-                <option value="farmácia">Farmácia</option>
-                <option value="supermercado">Supermercado</option>
-                <option value="aviação">Aviação</option>
-              </select>
-              <select
-                className="hw-input"
-                value={archFilter}
-                onChange={(e) => {
-                  setArchFilter(e.target.value);
-                  setPage(1);
-                }}
-                style={{ fontSize: 12, height: 34, background: "#FFFFFF" }}
-              >
-                {ARCHITECTURE_FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="hw-input"
-                value={barrierFilter}
-                onChange={(e) => {
-                  setBarrierFilter(e.target.value);
-                  setPage(1);
-                }}
-                style={{ fontSize: 12, height: 34, background: "#FFFFFF" }}
-              >
-                <option value="ALL">All Access Modes</option>
-                <option value="PUBLIC_OPEN">Open Flow · Public</option>
-                <option value="AUTH_GATE_IMMEDIATE">
-                  Immediate Auth Barrier · CPF/Locator
-                </option>
-              </select>
-              <select
-                className="hw-input"
-                value={vectorFilter}
-                onChange={(e) => {
-                  setVectorFilter(e.target.value);
-                  setPage(1);
-                }}
-                style={{ fontSize: 12, height: 34, background: "#FFFFFF" }}
-              >
-                <option value="ALL">All Discovery Vectors</option>
-                <option value="INITIAL_REPOSITORY">Initial Repository</option>
-                {vectorsMeta.map((v) => (
-                  <option key={v.code} value={v.code}>
-                    {v.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             {/* 3-Turn WAHA Qualification Inspector Drawer */}
             {validationReport && (
-              <div
-                style={{
-                  margin: "12px 22px 0",
-                  padding: "12px 16px",
-                  borderRadius: 10,
-                  background: "#FFFFFF",
-                  border: "1px solid #86EFAC",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 8,
-                }}
-              >
+              <div className="hf-mkt-probe-drawer">
                 <div
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 8,
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1057,100 +1178,63 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                       style={{
                         fontSize: 12,
                         fontWeight: 700,
-                        color: "#15803D",
+                        color: "var(--ink)",
                       }}
                     >
-                      3-Turn WAHA Validation Complete ·{" "}
-                      {validationReport.entry.company_name}
+                      3-Turn WAHA Validation Complete · {validationReport.entry.company_name}
                     </span>
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontFamily: "var(--font-mono)",
-                        padding: "2px 6px",
-                        borderRadius: 6,
-                        background: "#F0FDF4",
-                        color: "#166534",
-                      }}
-                    >
+                    <span className="hf-mkt-tag">
                       {validationReport.inferred_architecture}
                     </span>
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontFamily: "var(--font-mono)",
-                        padding: "2px 6px",
-                        borderRadius: 6,
-                        background:
-                          validationReport.inferred_access_barrier ===
-                          "PUBLIC_OPEN"
-                            ? "#ECFDF5"
-                            : "#FEF3C7",
-                        color:
-                          validationReport.inferred_access_barrier ===
-                          "PUBLIC_OPEN"
-                            ? "#047857"
-                            : "#B45309",
-                      }}
-                    >
-                      {validationReport.inferred_access_barrier}
+                    <span className="hf-mkt-tag">
+                      {validationReport.inferred_access_barrier === "PUBLIC_OPEN"
+                        ? "Open Flow"
+                        : "Auth Gate"}
                     </span>
                   </div>
                   <button
                     type="button"
+                    className="hf-btn hf-btn-secondary"
+                    style={{ padding: "3px 8px", fontSize: 11 }}
                     onClick={() => setValidationReport(null)}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      fontSize: 11,
-                      color: "#6B7280",
-                      cursor: "pointer",
-                    }}
                   >
                     Hide Report
                   </button>
                 </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(3, 1fr)",
-                    gap: 8,
-                    fontSize: 11,
-                  }}
-                >
+                <div className="hf-mkt-probe-turns">
                   {[
                     {
-                      title: "Turn 1 · Account & Reception",
+                      title: "Turn 1 · Reception",
                       turn: validationReport.turn1,
                     },
                     {
-                      title: "Turn 2 · Cognitive Capability",
+                      title: "Turn 2 · Cognitive Probe",
                       turn: validationReport.turn2,
                     },
                     {
-                      title: "Turn 3 · Hybrid & Auth Barrier",
+                      title: "Turn 3 · Access Barrier",
                       turn: validationReport.turn3,
                     },
                   ].map((step) => (
                     <div
                       key={step.title}
                       style={{
-                        padding: 8,
+                        padding: "7px 9px",
                         borderRadius: 8,
-                        background: "#F9FAFB",
-                        border: "1px solid #E5E7EB",
+                        background: "var(--paper)",
+                        border: "1px solid var(--line)",
                       }}
                     >
                       <div
                         style={{
                           fontWeight: 700,
-                          color: "#1F2937",
-                          marginBottom: 4,
+                          color: "var(--ink)",
+                          marginBottom: 3,
                         }}
                       >
                         {step.title} · {step.turn.latency_ms}ms
                       </div>
-                      <div style={{ color: "#4B5563", lineHeight: 1.35 }}>
+                      <div style={{ color: "var(--ink2)", lineHeight: 1.35 }}>
                         {String(step.turn.reply || "").slice(0, 115)}
                       </div>
                     </div>
@@ -1159,25 +1243,14 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
               </div>
             )}
 
-            {/* Scrollable Paginated Company Grid */}
-            <div
-              style={{
-                flex: 1,
-                overflowY: "auto",
-                padding: "16px 22px",
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))",
-                gap: 12,
-                alignContent: "start",
-              }}
-            >
+            {/* Scrollable High-Density Catalog Area (16 to 20 cards per screen) */}
+            <div ref={scrollAreaRef} className="hf-mkt-scroll-area">
               {loading && items.length === 0 ? (
                 <div
                   style={{
-                    gridColumn: "1 / -1",
-                    padding: 40,
+                    padding: 48,
                     textAlign: "center",
-                    color: "#6E6D68",
+                    color: "var(--ink3)",
                     fontSize: 13,
                   }}
                 >
@@ -1186,301 +1259,328 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
               ) : items.length === 0 ? (
                 <div
                   style={{
-                    gridColumn: "1 / -1",
-                    padding: 40,
+                    padding: 48,
                     textAlign: "center",
-                    color: "#6E6D68",
+                    color: "var(--ink2)",
                     fontSize: 13,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 10,
                   }}
                 >
-                  No corporate WhatsApp targets matched your filters.
+                  <div>No corporate WhatsApp targets matched your active filters.</div>
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      className="hf-btn hf-btn-secondary"
+                      onClick={handleResetFilters}
+                    >
+                      Reset all filters
+                    </button>
+                  )}
+                </div>
+              ) : viewMode === "grid" ? (
+                <div className="hf-mkt-grid">
+                  {items.map((item) => {
+                    const secMeta = SECTOR_LABELS[item.sector.toLowerCase()] || {
+                      label: item.sector,
+                    };
+                    const isOpenFlow = item.access_barrier === "PUBLIC_OPEN";
+                    const isSelected =
+                      Boolean(selectedE164) &&
+                      selectedE164!.replace(/\D+/g, "") === item.whatsapp_e164;
+
+                    return (
+                      <div
+                        key={item.entry_id}
+                        className={`hf-mkt-card ${isSelected ? "is-selected" : ""}`}
+                      >
+                        <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                          {/* Row 1: Colored Company Logo + Name/Domain + Neutral Sector Tag */}
+                          <div className="hf-mkt-card-head">
+                            <BrandLogoAvatar
+                              companyName={item.company_name}
+                              domain={item.domain}
+                              logoUrl={item.logo_url}
+                              size={36}
+                            />
+                            <div className="hf-mkt-card-title-wrap">
+                              <div className="hf-mkt-card-name-row">
+                                <span
+                                  className="hf-mkt-card-name"
+                                  title={item.company_name}
+                                >
+                                  {item.company_name}
+                                </span>
+                              </div>
+                              <div className="hf-mkt-card-domain" title={item.domain}>
+                                {item.domain}
+                              </div>
+                            </div>
+                            <span className="hf-mkt-tag">{secMeta.label}</span>
+                          </div>
+
+                          {/* Row 2: Formatted E.164 Number (Click to Copy) + Monochrome Access Indicator */}
+                          <div className="hf-mkt-card-meta-bar">
+                            <button
+                              type="button"
+                              className="hf-mkt-phone-btn"
+                              title="Click to copy E.164 number"
+                              onClick={(e) =>
+                                handleCopyE164(e, item.entry_id, item.whatsapp_e164)
+                              }
+                            >
+                              <span>
+                                {copiedId === item.entry_id
+                                  ? "Copied E.164"
+                                  : formatE164Display(item.whatsapp_e164)}
+                              </span>
+                            </button>
+                            <span
+                              className="hf-mkt-flow-pill"
+                              title={
+                                isOpenFlow
+                                  ? "Open Public Conversational Flow"
+                                  : "Requires CPF / Order Locator at Entry"
+                              }
+                            >
+                              <span
+                                className={`hf-mkt-flow-dot ${
+                                  isOpenFlow ? "is-open" : "is-barrier"
+                                }`}
+                              />
+                              {isOpenFlow ? "Open Flow" : "Auth Gate"}
+                            </span>
+                          </div>
+
+                          {/* Row 3: Compact Architecture + Homologation Status */}
+                          <div className="hf-mkt-arch-row">
+                            <span
+                              className="hf-mkt-arch-label"
+                              title={item.bot_architecture}
+                            >
+                              {item.bot_architecture}
+                            </span>
+                            <span className="hf-mkt-status-micro">
+                              {item.homologation_status === "HOMOLOGATED"
+                                ? "Homologated"
+                                : "Candidate"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Row 4: Calm Neutral Actions (Dark Ink on Hover) */}
+                        <div className="hf-mkt-card-actions">
+                          <button
+                            type="button"
+                            className="hf-mkt-select-btn"
+                            onClick={() => {
+                              onSelectCompany(item);
+                              onClose();
+                            }}
+                          >
+                            {isSelected ? "Selected Target" : "Select Target"}
+                          </button>
+                          <button
+                            type="button"
+                            className="hf-mkt-probe-btn"
+                            disabled={validatingId === item.entry_id}
+                            onClick={() => void handleRunValidation(item)}
+                            title="Run 3-Turn Functional Qualification via WAHA"
+                          >
+                            {validatingId === item.entry_id
+                              ? "Probing..."
+                              : "3-Turn Probe"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
-                items.map((item) => {
-                  const secMeta = SECTOR_LABELS[item.sector.toLowerCase()] || {
-                    label: item.sector,
-                    color: "#334155",
-                    bg: "#F1F5F9",
-                  };
-                  const isOpenFlow = item.access_barrier === "PUBLIC_OPEN";
-                  const isSelected =
-                    selectedE164 &&
-                    selectedE164.replace(/\D+/g, "") === item.whatsapp_e164;
+                /* Compact Table List View */
+                <div className="hf-mkt-list">
+                  {items.map((item) => {
+                    const secMeta = SECTOR_LABELS[item.sector.toLowerCase()] || {
+                      label: item.sector,
+                    };
+                    const isOpenFlow = item.access_barrier === "PUBLIC_OPEN";
+                    const isSelected =
+                      Boolean(selectedE164) &&
+                      selectedE164!.replace(/\D+/g, "") === item.whatsapp_e164;
 
-                  return (
-                    <div
-                      key={item.entry_id}
-                      style={{
-                        background: "#FFFFFF",
-                        border: isSelected
-                          ? "2px solid #047857"
-                          : "1px solid #E4E3DC",
-                        borderRadius: 12,
-                        padding: 14,
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "space-between",
-                        gap: 10,
-                        boxShadow: "0 2px 6px rgba(0,0,0,0.03)",
-                      }}
-                    >
+                    return (
                       <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 10,
-                        }}
+                        key={item.entry_id}
+                        className={`hf-mkt-list-row ${isSelected ? "is-selected" : ""}`}
                       >
-                        {/* Top row: Brand Logo + Name + Sector */}
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 10,
-                          }}
-                        >
+                        <div className="hf-mkt-card-head">
                           <BrandLogoAvatar
                             companyName={item.company_name}
                             domain={item.domain}
                             logoUrl={item.logo_url}
-                            sector={item.sector}
+                            size={30}
                           />
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div
-                              style={{
-                                fontSize: 14,
-                                fontWeight: 700,
-                                color: "#191918",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {item.company_name}
-                            </div>
-                            <div
-                              style={{
-                                fontSize: 11,
-                                color: "#6E6D68",
-                                fontFamily: "var(--font-mono)",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {item.domain}
-                            </div>
-                          </div>
-                          <span
-                            style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              padding: "2px 7px",
-                              borderRadius: 999,
-                              background: secMeta.bg,
-                              color: secMeta.color,
-                              textTransform: "uppercase",
-                            }}
-                          >
-                            {secMeta.label}
-                          </span>
-                        </div>
-
-                        {/* E.164 Number & Homologation Status */}
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 6,
-                            padding: "6px 8px",
-                            borderRadius: 8,
-                            background: "#F7F6F2",
-                            border: "1px solid #EAE8E1",
-                          }}
-                        >
-                          <span
-                            style={{
-                              fontFamily: "var(--font-mono)",
-                              fontSize: 11.5,
-                              fontWeight: 600,
-                              color: "#191918",
-                            }}
-                          >
-                            +{item.whatsapp_e164}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              padding: "2px 6px",
-                              borderRadius: 6,
-                              background: isOpenFlow ? "#DCFCE7" : "#FEF3C7",
-                              color: isOpenFlow ? "#15803D" : "#B45309",
-                            }}
-                          >
-                            {isOpenFlow ? "OPEN FLOW" : "CPF / AUTH GATE"}
-                          </span>
-                        </div>
-
-                        {/* Bot Architecture Classification */}
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 4,
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontSize: 10,
-                              textTransform: "uppercase",
-                              letterSpacing: "0.04em",
-                              color: "#787772",
-                              fontWeight: 600,
-                            }}
-                          >
-                            Bot Architecture
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 12,
-                              fontWeight: 600,
-                              color: "#2C2B29",
-                            }}
-                          >
-                            {item.bot_architecture}
+                          <div className="hf-mkt-card-title-wrap">
+                            <div className="hf-mkt-card-name">{item.company_name}</div>
+                            <div className="hf-mkt-card-domain">{item.domain}</div>
                           </div>
                         </div>
-                      </div>
 
-                      {/* Card Footer Actions */}
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 6,
-                          paddingTop: 8,
-                          borderTop: "1px solid #F0EFEA",
-                        }}
-                      >
+                        <div>
+                          <span className="hf-mkt-tag">{secMeta.label}</span>
+                        </div>
+
                         <button
                           type="button"
-                          className="hf-btn hf-btn-primary"
-                          onClick={() => {
-                            onSelectCompany(item);
-                            onClose();
-                          }}
-                          style={{
-                            flex: 1,
-                            padding: "7px 10px",
-                            fontSize: 11.5,
-                            fontWeight: 600,
-                            justifyContent: "center",
-                          }}
+                          className="hf-mkt-phone-btn"
+                          title="Click to copy E.164 number"
+                          onClick={(e) =>
+                            handleCopyE164(e, item.entry_id, item.whatsapp_e164)
+                          }
                         >
-                          Select Target
+                          {copiedId === item.entry_id
+                            ? "Copied E.164"
+                            : formatE164Display(item.whatsapp_e164)}
                         </button>
-                        <button
-                          type="button"
-                          className="hf-btn"
-                          disabled={validatingId === item.entry_id}
-                          onClick={() => void handleRunValidation(item)}
-                          title="Run 3-Turn Functional Qualification via WAHA"
-                          style={{
-                            padding: "7px 9px",
-                            fontSize: 11,
-                            fontFamily: "var(--font-mono)",
-                            background: "#F4F3EE",
-                            border: "1px solid #D8D6CE",
-                            color: "#3E3D3A",
-                            borderRadius: 8,
-                          }}
+
+                        <div
+                          className="hf-mkt-arch-label"
+                          style={{ fontSize: 11.5 }}
+                          title={item.bot_architecture}
                         >
-                          {validatingId === item.entry_id
-                            ? "Probing..."
-                            : item.homologation_status === "CANDIDATE"
-                              ? "Validate 3-Turn"
-                              : "3-Turn Probe"}
-                        </button>
+                          {item.bot_architecture}
+                        </div>
+
+                        <div>
+                          <span className="hf-mkt-flow-pill">
+                            <span
+                              className={`hf-mkt-flow-dot ${
+                                isOpenFlow ? "is-open" : "is-barrier"
+                              }`}
+                            />
+                            {isOpenFlow ? "Open Flow" : "Auth Gate"}
+                          </span>
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="hf-mkt-select-btn"
+                            style={{ flex: "none", padding: "0 12px" }}
+                            onClick={() => {
+                              onSelectCompany(item);
+                              onClose();
+                            }}
+                          >
+                            {isSelected ? "Selected" : "Select Target"}
+                          </button>
+                          <button
+                            type="button"
+                            className="hf-mkt-probe-btn"
+                            disabled={validatingId === item.entry_id}
+                            onClick={() => void handleRunValidation(item)}
+                          >
+                            {validatingId === item.entry_id ? "Probing..." : "3-Turn"}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            {/* Pagination Footer */}
-            <div
-              style={{
-                padding: "12px 22px",
-                borderTop: "1px solid #E6E4DD",
-                background: "#FFFFFF",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                fontSize: 12,
-                color: "#575652",
-              }}
-            >
-              <div>
-                Showing <strong>{items.length}</strong> of{" "}
-                <strong>{totalItems}</strong> targets ·{" "}
-                <span style={{ fontFamily: "var(--font-mono)" }}>
-                  {counts.public_open} Open Flow / {counts.auth_gate_immediate}{" "}
-                  Immediate Auth Barrier
+            {/* Market-Standard Pagination Footer */}
+            <footer className="hf-mkt-footer">
+              <div className="hf-mkt-footer-left">
+                <span>
+                  Showing{" "}
+                  <strong>
+                    {rangeStart}–{rangeEnd}
+                  </strong>{" "}
+                  of <strong>{totalItems}</strong> targets
                 </span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <button
-                  type="button"
-                  className="hf-btn"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                <span style={{ color: "var(--ink3)" }}>·</span>
+                <span
                   style={{
-                    padding: "5px 10px",
-                    fontSize: 11.5,
-                    border: "1px solid #D8D6CE",
-                    borderRadius: 6,
-                    background: page <= 1 ? "#F4F3EE" : "#FFFFFF",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 11,
+                    color: "var(--ink3)",
                   }}
                 >
-                  Previous
-                </button>
-                <span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>
-                  Page {page} of {totalPages}
+                  {counts.public_open} Open Flow · {counts.auth_gate_immediate} Auth Gate
                 </span>
-                <button
-                  type="button"
-                  className="hf-btn"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  style={{
-                    padding: "5px 10px",
-                    fontSize: 11.5,
-                    border: "1px solid #D8D6CE",
-                    borderRadius: 6,
-                    background: page >= totalPages ? "#F4F3EE" : "#FFFFFF",
-                  }}
-                >
-                  Next
-                </button>
               </div>
-            </div>
+
+              <div className="hf-mkt-footer-right">
+                {/* Page Size Selector */}
+                <div
+                  className="hf-mkt-select-wrap"
+                  style={{ width: 112 }}
+                >
+                  <select
+                    className="hf-mkt-select"
+                    style={{ height: 28, fontSize: 11.5, paddingLeft: 9 }}
+                    value={pageSize}
+                    aria-label="Targets per page"
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value) as 16 | 20 | 40);
+                      setPage(1);
+                    }}
+                  >
+                    <option value={16}>16 / page</option>
+                    <option value={20}>20 / page</option>
+                    <option value={40}>40 / page</option>
+                  </select>
+                  <SelectChevron />
+                </div>
+
+                {/* Numbered Pagination Controls */}
+                <nav className="hf-mkt-pages" aria-label="Marketplace pagination">
+                  <button
+                    type="button"
+                    className="hf-mkt-page-btn"
+                    disabled={page <= 1}
+                    aria-label="Previous page"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    ‹
+                  </button>
+                  {pageNumbers.map((entry) =>
+                    typeof entry === "number" ? (
+                      <button
+                        key={entry}
+                        type="button"
+                        className={`hf-mkt-page-btn ${page === entry ? "is-active" : ""}`}
+                        aria-current={page === entry ? "page" : undefined}
+                        onClick={() => setPage(entry)}
+                      >
+                        {entry}
+                      </button>
+                    ) : (
+                      <span key={entry} className="hf-mkt-page-ellipsis">
+                        …
+                      </span>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    className="hf-mkt-page-btn"
+                    disabled={page >= totalPages}
+                    aria-label="Next page"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    ›
+                  </button>
+                </nav>
+              </div>
+            </footer>
           </>
         ) : (
-          /* Tab 3: 7-Vector Hybrid Discovery & Outside-In Ingestion */
-          <div
-            style={{
-              flex: 1,
-              overflowY: "auto",
-              padding: "18px 22px",
-              display: "grid",
-              gridTemplateColumns: "1.45fr 1fr",
-              gap: 18,
-              alignItems: "start",
-            }}
-          >
+          /* Tab 4: 7-Vector Hybrid Discovery & Outside-In Ingestion */
+          <div className="hf-mkt-scroll-area hf-mkt-discovery-grid">
             {/* 7 Discovery Vectors Panel */}
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div
@@ -1488,17 +1588,17 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  gap: 12,
                 }}
               >
                 <div>
                   <div
-                    style={{ fontSize: 14, fontWeight: 700, color: "#191918" }}
+                    style={{ fontSize: 14, fontWeight: 700, color: "var(--ink)" }}
                   >
                     7 Active Collection Vectors
                   </div>
-                  <div style={{ fontSize: 12, color: "#6E6D68" }}>
-                    Continuous discovery of corporate WhatsApp assistants for
-                    3-turn WAHA qualification.
+                  <div style={{ fontSize: 12, color: "var(--ink3)" }}>
+                    Continuous discovery of corporate WhatsApp assistants for 3-turn WAHA qualification.
                   </div>
                 </div>
                 <button
@@ -1525,9 +1625,9 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                   <div
                     key={vec.code}
                     style={{
-                      background: "#FFFFFF",
-                      border: "1px solid #E4E3DC",
-                      borderRadius: 10,
+                      background: "var(--card)",
+                      border: "1px solid var(--line)",
+                      borderRadius: 12,
                       padding: "10px 14px",
                       display: "flex",
                       alignItems: "center",
@@ -1543,24 +1643,14 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                           gap: 8,
                         }}
                       >
-                        <span
-                          style={{
-                            fontFamily: "var(--font-mono)",
-                            fontSize: 10.5,
-                            fontWeight: 700,
-                            padding: "2px 6px",
-                            borderRadius: 6,
-                            background: "#F3F2EE",
-                            color: "#3E3D3A",
-                          }}
-                        >
+                        <span className="hf-mkt-tag">
                           V{idx + 1} · {vec.code}
                         </span>
                         <span
                           style={{
                             fontSize: 13,
                             fontWeight: 700,
-                            color: "#191918",
+                            color: "var(--ink)",
                           }}
                         >
                           {vec.title}
@@ -1569,7 +1659,7 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                       <div
                         style={{
                           fontSize: 11.5,
-                          color: "#575652",
+                          color: "var(--ink2)",
                           marginTop: 3,
                         }}
                       >
@@ -1578,18 +1668,10 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                     </div>
                     <button
                       type="button"
-                      className="hf-btn"
+                      className="hf-mkt-probe-btn"
                       disabled={discoveringVector !== null}
                       onClick={() => void handleRunDiscoveryVector(vec.code)}
-                      style={{
-                        padding: "6px 10px",
-                        fontSize: 11,
-                        fontFamily: "var(--font-mono)",
-                        background: "#F7F6F2",
-                        border: "1px solid #D8D6CE",
-                        borderRadius: 8,
-                        flexShrink: 0,
-                      }}
+                      style={{ flexShrink: 0 }}
                     >
                       {discoveringVector === vec.code ? "Scanning..." : "Scan Vector"}
                     </button>
@@ -1602,58 +1684,58 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
             <form
               onSubmit={handleIngestTarget}
               style={{
-                background: "#FFFFFF",
-                border: "1px solid #E4E3DC",
-                borderRadius: 12,
+                background: "var(--card)",
+                border: "1px solid var(--line)",
+                borderRadius: 14,
                 padding: 16,
                 display: "flex",
                 flexDirection: "column",
                 gap: 10,
               }}
             >
-              <div style={{ fontSize: 14, fontWeight: 700, color: "#191918" }}>
-                External Target Ingestion
-              </div>
-              <div style={{ fontSize: 11.5, color: "#6E6D68" }}>
-                Register a newly discovered corporate WhatsApp bot into Candidate
-                Gardens for 3-turn WAHA qualification.
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "var(--ink)" }}>
+                  External Target Ingestion
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--ink3)", marginTop: 2 }}>
+                  Register a newly discovered corporate WhatsApp bot into Candidate Gardens for 3-turn WAHA qualification.
+                </div>
               </div>
 
-              <label style={{ fontSize: 11.5, fontWeight: 600 }}>
+              <label style={{ fontSize: 11.5, fontWeight: 600, display: "flex", flexDirection: "column", gap: 4 }}>
                 Company Name
                 <input
                   type="text"
-                  className="hw-input"
+                  className="hf-settings-input"
                   value={ingestName}
                   onChange={(e) => setIngestName(e.target.value)}
                   placeholder="Ex: Raia Drogasil Digital"
                   required
-                  style={{ marginTop: 4 }}
                 />
               </label>
 
-              <label style={{ fontSize: 11.5, fontWeight: 600 }}>
+              <label style={{ fontSize: 11.5, fontWeight: 600, display: "flex", flexDirection: "column", gap: 4 }}>
                 WhatsApp E.164 Number
                 <input
                   type="text"
-                  className="hw-input"
+                  className="hf-settings-input"
                   value={ingestPhone}
                   onChange={(e) => setIngestPhone(e.target.value)}
                   placeholder="5511999999999"
                   required
-                  style={{ marginTop: 4, fontFamily: "var(--font-mono)" }}
+                  style={{ fontFamily: "var(--font-mono)" }}
                 />
               </label>
 
-              <label style={{ fontSize: 11.5, fontWeight: 600 }}>
+              <label style={{ fontSize: 11.5, fontWeight: 600, display: "flex", flexDirection: "column", gap: 4 }}>
                 Corporate Web Domain
                 <input
                   type="text"
-                  className="hw-input"
+                  className="hf-settings-input"
                   value={ingestDomain}
                   onChange={(e) => setIngestDomain(e.target.value)}
                   placeholder="drogaraia.com.br"
-                  style={{ marginTop: 4, fontFamily: "var(--font-mono)" }}
+                  style={{ fontFamily: "var(--font-mono)" }}
                 />
               </label>
 
@@ -1664,71 +1746,74 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                   gap: 8,
                 }}
               >
-                <label style={{ fontSize: 11.5, fontWeight: 600 }}>
+                <label style={{ fontSize: 11.5, fontWeight: 600, display: "flex", flexDirection: "column", gap: 4 }}>
                   Sector
-                  <select
-                    className="hw-input"
-                    value={ingestSector}
-                    onChange={(e) => setIngestSector(e.target.value)}
-                    style={{ marginTop: 4 }}
-                  >
-                    <option value="varejo">Varejo</option>
-                    <option value="financeiro">Financeiro</option>
-                    <option value="telecom">Telecom</option>
-                    <option value="cosméticos">Cosméticos</option>
-                    <option value="moda">Moda</option>
-                    <option value="farmácia">Farmácia</option>
-                    <option value="supermercado">Supermercado</option>
-                    <option value="aviação">Aviação</option>
-                  </select>
+                  <div className="hf-mkt-select-wrap">
+                    <select
+                      className="hf-mkt-select"
+                      value={ingestSector}
+                      onChange={(e) => setIngestSector(e.target.value)}
+                    >
+                      <option value="varejo">Varejo</option>
+                      <option value="financeiro">Financeiro</option>
+                      <option value="telecom">Telecom</option>
+                      <option value="cosméticos">Cosméticos</option>
+                      <option value="moda">Moda</option>
+                      <option value="farmácia">Farmácia</option>
+                      <option value="supermercado">Supermercado</option>
+                      <option value="aviação">Aviação</option>
+                    </select>
+                    <SelectChevron />
+                  </div>
                 </label>
 
-                <label style={{ fontSize: 11.5, fontWeight: 600 }}>
+                <label style={{ fontSize: 11.5, fontWeight: 600, display: "flex", flexDirection: "column", gap: 4 }}>
                   Access Barrier
-                  <select
-                    className="hw-input"
-                    value={ingestBarrier}
-                    onChange={(e) =>
-                      setIngestBarrier(
-                        e.target.value as
-                          | "PUBLIC_OPEN"
-                          | "AUTH_GATE_IMMEDIATE"
-                      )
-                    }
-                    style={{ marginTop: 4 }}
-                  >
-                    <option value="PUBLIC_OPEN">Open Flow</option>
-                    <option value="AUTH_GATE_IMMEDIATE">Auth Barrier</option>
-                  </select>
+                  <div className="hf-mkt-select-wrap">
+                    <select
+                      className="hf-mkt-select"
+                      value={ingestBarrier}
+                      onChange={(e) =>
+                        setIngestBarrier(
+                          e.target.value as "PUBLIC_OPEN" | "AUTH_GATE_IMMEDIATE"
+                        )
+                      }
+                    >
+                      <option value="PUBLIC_OPEN">Open Flow</option>
+                      <option value="AUTH_GATE_IMMEDIATE">Auth Gate</option>
+                    </select>
+                    <SelectChevron />
+                  </div>
                 </label>
               </div>
 
-              <label style={{ fontSize: 11.5, fontWeight: 600 }}>
+              <label style={{ fontSize: 11.5, fontWeight: 600, display: "flex", flexDirection: "column", gap: 4 }}>
                 Bot Architecture
                 <input
                   type="text"
-                  className="hw-input"
+                  className="hf-settings-input"
                   value={ingestArch}
                   onChange={(e) => setIngestArch(e.target.value)}
                   placeholder="IA generativa e catálogo"
-                  style={{ marginTop: 4 }}
                 />
               </label>
 
-              <label style={{ fontSize: 11.5, fontWeight: 600 }}>
+              <label style={{ fontSize: 11.5, fontWeight: 600, display: "flex", flexDirection: "column", gap: 4 }}>
                 Discovery Vector
-                <select
-                  className="hw-input"
-                  value={ingestVector}
-                  onChange={(e) => setIngestVector(e.target.value)}
-                  style={{ marginTop: 4 }}
-                >
-                  {vectorsMeta.map((v) => (
-                    <option key={v.code} value={v.code}>
-                      {v.title}
-                    </option>
-                  ))}
-                </select>
+                <div className="hf-mkt-select-wrap">
+                  <select
+                    className="hf-mkt-select"
+                    value={ingestVector}
+                    onChange={(e) => setIngestVector(e.target.value)}
+                  >
+                    {vectorsMeta.map((v) => (
+                      <option key={v.code} value={v.code}>
+                        {v.title}
+                      </option>
+                    ))}
+                  </select>
+                  <SelectChevron />
+                </div>
               </label>
 
               <button
@@ -1736,7 +1821,7 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                 className="hf-btn hf-btn-primary"
                 disabled={ingesting}
                 style={{
-                  marginTop: 6,
+                  marginTop: 4,
                   padding: "9px 14px",
                   justifyContent: "center",
                   fontWeight: 600,
@@ -1751,3 +1836,4 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     </div>
   );
 };
+

@@ -1211,6 +1211,25 @@ def test_minimalist_new_garden_and_marketplace_ui_guardrails() -> None:
     assert "CANDIDATE" in marketplace_src
     assert "/api/marketplace/gardens" in marketplace_src
 
+    # Verify Gardens Marketplace is accessible in the Gardens sidebar menu
+    assert "sidebar-gardens-marketplace-btn" in workspace_src
+    assert "Gardens Marketplace" in workspace_src
+
+    # Verify Marketplace UI refactor guardrails:
+    # 1. No broken legacy `hw-input` classes
+    assert 'className="hw-input"' not in marketplace_src
+    # 2. HyperFrames Paper classes & segmented mode switcher used
+    assert "hf-mkt-modal" in marketplace_src
+    assert "hf-mkt-toolbar" in marketplace_src
+    assert "hf-mkt-grid" in marketplace_src
+    assert "hf-mkt-scroll-area" in marketplace_src
+    assert "hf-settings-close-btn" in marketplace_src
+    assert "buildPaginationRange" in marketplace_src
+    # 3. No header count pills (`{counts.homologated} Homologated` / `{counts.candidate} Candidates`)
+    assert "{counts.homologated} Homologated" not in marketplace_src
+    assert "{counts.candidate} Candidates" not in marketplace_src
+
+
 
 
 
