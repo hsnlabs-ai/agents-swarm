@@ -1,18 +1,45 @@
 """Configuration settings and homeostasis/cost constants for the Agents Swarm Hive."""
 
+import os
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _hydrate_env_from_hive_file() -> None:
+    env_path = Path(os.environ.get("HIVE_ENV_FILE", ".env"))
+    if not env_path.is_file():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip()
+            val = v.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            if key:
+                os.environ.setdefault(key, val)
+    except OSError:
+        pass
+
+
+_hydrate_env_from_hive_file()
 
 
 class HiveSettings(BaseSettings):
     """Centralized configuration for the Hive, Queen, Incubator, Scouts, and Inspector."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=os.environ.get("HIVE_ENV_FILE", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
     # Core Security & Persistence
+    hive_env_file: str = ".env"
     hive_master_key: str = "dev-default-32-byte-secret-passphrase-for-hive"
     honeycomb_db_path: str = "./data/honeycomb.sqlite3"
     sqlite_read_pool_size: int = 4
@@ -20,6 +47,7 @@ class HiveSettings(BaseSettings):
     wal_checkpoint_interval_ticks: int = 5
 
     # Gemini Enterprise Agent Platform & Unified google-genai SDK (v2.34.0)
+    ai_provider: str = "gemini_studio"  # "gemini_studio" | "vertex_ai" | "local_simulation"
     gcp_project_id: str = ""
     gcp_location: str = "us-central1"
     genai_use_enterprise: bool = True
@@ -31,20 +59,33 @@ class HiveSettings(BaseSettings):
     genai_model_image: str = "gemini-3.1-flash-lite-image"
     genai_model_embedding: str = "gemini-embedding-001"
     genai_thinking_budget_tokens: int = 1024
+    multimodal_voice_image_enabled: bool = True
+    transcribe_voice_notes: bool = True
+    share_garden_recordings: bool = False
+    swarm_telemetry: bool = True
+    scout_traces: bool = True
 
     # Backward-compatible aliases mapped to Gemini 3.x lineup
     vertex_model_pro: str = "gemini-3.1-pro-preview"
     vertex_model_flash: str = "gemini-3.8-flash"
     vertex_model_flash_lite: str = "gemini-3.5-flash-lite"
 
-    # External Provider Endpoints (Baileys Multi-Device & Sticky Residential Proxy)
+    # External Provider Endpoints (WAHA - WhatsApp HTTP API & Sticky Residential Proxy)
     sms_provider_api_url: str = "https://sms-provider.example.com/api/v1"
     sms_provider_api_key: str = ""
     proxy_sticky_template_uri: str = (
         "http://user:pass@br-residential.proxy.example.com:10000"
     )
     operator_webhook_url: str = ""
-    whatsapp_bridge_url: str = "http://localhost:3001"
+    waha_base_url: str = "http://127.0.0.1:3001"
+    waha_api_key: str = ""
+    whatsapp_bridge_url: str = "http://127.0.0.1:3001"
+    transport_mode: str = "SIMULATED"  # "SIMULATED" | "LIVE_WHATSAPP"
+    target_whatsapp_number: str = ""
+    default_mission_instructions: str = ""
+    lu_magalu_whatsapp_number: str = ""
+    bypass_proxy_guard_local: bool = True
+    live_jitter_sleep_scale: float = 0.35
 
     # Homeostasis & Surgical Efficiency Thresholds (3..10 surgical default, up to 30 extended)
     target_active_scouts: int = 5
@@ -60,6 +101,8 @@ class HiveSettings(BaseSettings):
     scout_heat_standby_max: float = 0.15
     target_pacing_min_gap_s: float = 1.5
     pheromone_decay_lambda: float = 0.05
+    task_lease_ttl_s: float = 90.0
+    scout_heartbeat_interval_s: float = 10.0
 
     # Unit Cost Constants for Pre-Flight Setup Estimator & OWASP LLM10:2025 DoW Projection
     sms_cost_usd: float = 0.35

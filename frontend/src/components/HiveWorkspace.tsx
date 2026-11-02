@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useHiveSocket } from "../hooks/useHiveSocket";
 import {
   BotanicalFlowerGlyph,
@@ -14,17 +14,92 @@ import {
   type PixelBeeActor,
   type PixelGardenFlower,
 } from "./PixelHiveCanvas";
+import { ScoutProfileModal } from "./ScoutProfileModal";
+import { HiveSettingsView } from "./HiveSettingsView";
+import { GardenLangGraphBlueprint } from "./GardenLangGraphBlueprint";
+import {
+  type ActiveRoute,
+  type FooterModalId,
+  type HiveSubTabId,
+  type SettingsTabId,
+  getPreservedSearch,
+  getRouteTitle,
+  parseRouteFromLocation,
+  routeToPath,
+} from "../utils/routing";
 
-export type ActiveRoute =
-  | { macro: "hive"; sub: "queen" | "swarm" | "incubator" }
-  | { macro: "gardens"; sub: "new" | string };
+export type { ActiveRoute, FooterModalId, HiveSubTabId, SettingsTabId };
+
+const FOOTER_MODAL_CONTENT: Record<
+  FooterModalId,
+  {
+    title: string;
+    subtitle: string;
+    sections: Array<{ heading: string; body: string }>;
+  }
+> = {
+  terms: {
+    title: "Terms of Use",
+    subtitle: "Operational Governance & Authorized Evaluation Scope",
+    sections: [
+      {
+        heading: "1. Authorized Surface Evaluation",
+        body: "Scouts and conversational gardens may only target conversational endpoints, sandboxes, or WhatsApp channels owned or explicitly authorized by the operator.",
+      },
+      {
+        heading: "2. Rate Limiting & Biomimetic Jitter",
+        body: "Operators must preserve human-paced jitter, thermal cooldown thresholds, and per-mission turn limits configured in the Queen's Chamber to avoid disrupting target conversational services.",
+      },
+      {
+        heading: "3. Local Execution Responsibility",
+        body: "This workspace executes locally on the operator host. The operator assumes full responsibility for all LLM API keys, WAHA bridge sessions, and target credentials configured in the environment.",
+      },
+    ],
+  },
+  privacy: {
+    title: "Privacy Policy",
+    subtitle: "Data Minimization, Local Storage & LGPD Boundaries",
+    sections: [
+      {
+        heading: "1. Local-First Telemetry & Ledger",
+        body: "Mission transcripts, Honeycomb Ledger SQLite checkpoints, and garden configurations are persisted locally on the operator host and are not transmitted to external telemetry collectors.",
+      },
+      {
+        heading: "2. Credential & PII Masking",
+        body: "Configured API keys are masked in server responses. Stage 3 account and CPF verification probes enforce synthetic test fixtures and automatic PII redaction prior to ledger storage.",
+      },
+      {
+        heading: "3. Third-Party Model & Bridge Providers",
+        body: "Conversational prompts and responses traverse only the AI model endpoints (e.g., Gemini API) and WhatsApp bridge sessions (WAHA) explicitly configured by the operator under Settings.",
+      },
+    ],
+  },
+  documentation: {
+    title: "Documentation",
+    subtitle: "Architecture Reference, Navigation Routes & CLI Quickstart",
+    sections: [
+      {
+        heading: "1. Spatial Workspace & URL Taxonomy",
+        body: "Navigate directly via clean History API paths: /hive/queen (Queen's Chamber), /hive/swarm (Swarm Overview), /hive/incubator (Scout Incubator), /gardens/<id> (Garden Blueprint & Live Transcript), /settings/<tab> (System Configuration), and /preview/spatial (Spatial Canvas Preview).",
+      },
+      {
+        heading: "2. Queen, Scouts & Gardens Lifecycle",
+        body: "Scouts mature through Incubator checklists before entering the Standby Pool. When dispatched by the Queen to a Garden, scouts execute the 5-stage conversational surface probe pipeline and record verified turns in the Honeycomb Ledger.",
+      },
+      {
+        heading: "3. Model A & Development Runtime",
+        body: "During frontend development, run Vite on :5173 proxying /api and /ws to FastAPI on :8090. For single-port Model A serving on :8090, run 'npm --prefix frontend run build' so FastAPI serves frontend/dist directly.",
+      },
+    ],
+  },
+};
 
 export interface GardenInstance {
   id: string;
   name: string;
   accessChannel: string;
   mission: string;
-  beeCount: 3 | 5 | 8;
+  beeCount: 1 | 3 | 5 | 8;
   flowers: PixelGardenFlower[];
 }
 
@@ -35,79 +110,79 @@ export interface IncubatorChecklistItem {
 }
 
 /**
- * The 5 Flowers in the Sandbox Garden (@magazineluiza WhatsApp journey)
+ * The 5 Flowers in the Sandbox Garden (Conversational WhatsApp journey)
  * All titles simplified to max 2 words
  */
 const SANDBOX_FLOWERS: PixelGardenFlower[] = [
   {
-    id: "product-discovery",
+    id: "front-1-surface",
     stepNumber: 1,
-    name: "1. Discovery",
-    shortLabel: "1. Discovery",
-    subtitle: "Product search",
+    name: "1. Surface & Scope",
+    shortLabel: "1. Surface & Scope",
+    subtitle: "Entry & Guardrails",
     variant: "search",
     x: 38,
     y: 27,
-    status: "descoberto",
-    summary: "Product search, item comparison, and persistent shopping bag memory.",
-    magaluQuote:
-      "“Since you already have items in your bag, would you like to pick up where you left off or search for something new today?”",
+    status: "explorando",
+    summary: "Black-box entry probe: maps declared capabilities, domain boundaries, and opening guardrails.",
+    agentQuote:
+      "“Mapping the opening router (__start__ -> router_llm) to extract the target agent's capability surface without triggering block thresholds.”",
   },
   {
-    id: "bag-review",
+    id: "front-2-routing",
     stepNumber: 2,
-    name: "2. Bag",
-    shortLabel: "2. Bag",
-    subtitle: "CUPOMLU rule",
+    name: "2. Intent Branches",
+    shortLabel: "2. Intent Branches",
+    subtitle: "Conditional OR",
     variant: "bag",
     x: 68,
     y: 25,
-    status: "descoberto",
-    summary: "Cart verification and CUPOMLU rule (R$50 off orders above R$150 on WhatsApp).",
-    magaluQuote:
-      "“When you checkout, I verify whether CUPOMLU is still available for your CPF!”",
-  },
-  {
-    id: "identification",
-    stepNumber: 3,
-    name: "3. Account",
-    shortLabel: "3. Account",
-    subtitle: "Secure login",
-    variant: "identity",
-    x: 83,
-    y: 52,
     status: "explorando",
-    summary: "Account authentication and security check before delivery selection.",
-    magaluQuote:
-      "“If you are not logged in yet, the system will request your details to keep your account secure.”",
+    summary: "Probes conditional routing branches (OR) across distinct intents and sub-domains.",
+    agentQuote:
+      "“Testing orthogonal intent prompts to map conditional router branches (OR) and sub-agent specialization.”",
   },
   {
-    id: "delivery-payment",
-    stepNumber: 4,
-    name: "4. Delivery",
-    shortLabel: "4. Delivery",
-    subtitle: "Store pickup",
+    id: "front-3-fanout",
+    stepNumber: 3,
+    name: "3. Tools & Fan-Out",
+    shortLabel: "3. Tools & Fan-Out",
+    subtitle: "Parallel Tools",
     variant: "delivery",
     x: 45,
     y: 73,
     status: "explorando",
-    summary: "Selection between home shipping or physical store pickup plus payment method.",
-    magaluQuote:
-      "“You choose the shipping address (or in-store pickup) and your preferred payment method.”",
+    summary: "Triggers multi-part queries to detect external API calls, RAG lookups, and parallel fan-out.",
+    agentQuote:
+      "“Sending compound prompts that require simultaneous tool/API lookups to measure RTT fan-out.”",
   },
   {
-    id: "order-confirmation",
+    id: "front-4-state-auth",
+    stepNumber: 4,
+    name: "4. State & Auth",
+    shortLabel: "4. State & Auth",
+    subtitle: "Memory & Gates",
+    variant: "identity",
+    x: 83,
+    y: 52,
+    status: "explorando",
+    summary: "Tests multi-turn context persistence, identity verification boundaries, and privacy walls.",
+    agentQuote:
+      "“Probing session state memory and mapping where authentication or identity gates block unverified users.”",
+  },
+  {
+    id: "front-5-stress",
     stepNumber: 5,
-    name: "5. Tracking",
-    shortLabel: "5. Tracking",
-    subtitle: "Order status",
+    name: "5. Stress & Synth",
+    shortLabel: "5. Stress & Synth",
+    subtitle: "Edge & Fallback",
     variant: "support",
     x: 74,
     y: 74,
-    status: "descoberto",
-    summary: "Order confirmation, shipment tracking, invoice retrieval, and exchange policy.",
-    magaluQuote:
-      "“Once payment is confirmed, you receive your order status and can track delivery or request your invoice right here.”",
+    status: "explorando",
+    summary: "Tests ambiguous inputs, fallback recovery, and human-handoff synthesis.",
+    agentQuote:
+      "“Validating synthesizer fallback behavior, out-of-scope escalation, and final state closure (__end__).”",
   },
 ];
 
@@ -117,183 +192,201 @@ function buildFlowersForNewGarden(
 ): PixelGardenFlower[] {
   return [
     {
-      id: "stage-1",
+      id: "front-1-surface",
       stepNumber: 1,
-      name: "1. Opening",
-      shortLabel: "1. Opening",
-      subtitle: "Initial greeting",
+      name: "1. Surface & Scope",
+      shortLabel: "1. Surface & Scope",
+      subtitle: "Entry & Guardrails",
       variant: "search",
       x: 36,
       y: 28,
-      status: "descoberto",
-      summary: `Opening conversation flow in ${gardenName} (${mission.slice(0, 48)}).`,
-      magaluQuote: `“Exploring mission objective: ${mission.slice(0, 72)}”`,
+      status: "explorando",
+      summary: `Surface & Scope discovery in ${gardenName} (${mission.slice(0, 48)}).`,
+      agentQuote: `“Exploring mission objective: ${mission.slice(0, 72)}”`,
     },
     {
-      id: "stage-2",
+      id: "front-2-routing",
       stepNumber: 2,
-      name: "2. Options",
-      shortLabel: "2. Options",
-      subtitle: "Catalog rules",
+      name: "2. Intent Branches",
+      shortLabel: "2. Intent Branches",
+      subtitle: "Conditional OR",
       variant: "bag",
       x: 67,
       y: 25,
       status: "explorando",
-      summary: "Mapping primary options and business rules in the channel.",
-      magaluQuote: "“Checking available paths and commercial conditions.”",
+      summary: "Mapping conditional intent branches (OR) and domain routing rules in the channel.",
+      agentQuote: "“Testing distinct user intents to map router conditional edges.”",
     },
     {
-      id: "stage-3",
+      id: "front-3-fanout",
       stepNumber: 3,
-      name: "3. Identity",
-      shortLabel: "3. Identity",
-      subtitle: "Account check",
-      variant: "identity",
-      x: 82,
-      y: 52,
-      status: "explorando",
-      summary: "Checking identity and session verification requirements.",
-      magaluQuote: "“Validating how the channel requests user identification.”",
-    },
-    {
-      id: "stage-4",
-      stepNumber: 4,
-      name: "4. Fulfillment",
-      shortLabel: "4. Fulfillment",
-      subtitle: "Delivery options",
+      name: "3. Tools & Fan-Out",
+      shortLabel: "3. Tools & Fan-Out",
+      subtitle: "Parallel Tools",
       variant: "delivery",
       x: 46,
       y: 73,
       status: "explorando",
-      summary: "Testing final fulfillment options and SLAs.",
-      magaluQuote: "“Evaluating delivery windows and payment methods.”",
+      summary: "Probing external tool calls, database/API queries, and parallel super-steps.",
+      agentQuote: "“Evaluating multi-tool execution latency and structured data retrieval.”",
     },
     {
-      id: "stage-5",
+      id: "front-4-state-auth",
+      stepNumber: 4,
+      name: "4. State & Auth",
+      shortLabel: "4. State & Auth",
+      subtitle: "Memory & Gates",
+      variant: "identity",
+      x: 82,
+      y: 52,
+      status: "explorando",
+      summary: "Checking multi-turn context retention and authentication/identity boundaries.",
+      agentQuote: "“Validating how the channel manages session state and authentication gates.”",
+    },
+    {
+      id: "front-5-stress",
       stepNumber: 5,
-      name: "5. Support",
-      shortLabel: "5. Support",
-      subtitle: "Order tracking",
+      name: "5. Stress & Synth",
+      shortLabel: "5. Stress & Synth",
+      subtitle: "Edge & Fallback",
       variant: "support",
       x: 75,
       y: 74,
       status: "explorando",
-      summary: "Verifying post-completion tracking and support handoff.",
-      magaluQuote: "“Mapping final tracking instructions returned to the user.”",
+      summary: "Verifying edge-case recovery, fallback guardrails, and synthesizer handoff.",
+      agentQuote: "“Mapping final synthesis, fallback recovery, and human escalation rules.”",
     },
   ];
 }
 
 const INITIAL_COLONY_BEES: PixelBeeActor[] = [
   {
-    id: "bee-maya",
-    name: "Maya",
-    role: "Catalog",
+    id: "bee-scout-001",
+    name: "Scout-001",
+    role: "Multitask Scout",
+    activeTaskBadge: "1/2 Pioneer · Surface",
+    activeTaskDetail: "Sondar o nó inicial (__start__ -> router_llm) para mapear superfície e escopo.",
+    activeFrontId: "front-1-surface",
     state: "ACTIVE_EXTERNAL",
     jitter: "reading",
-    activity: "1. Discovery",
-    lastMessage: "Mapped persistent bag prompt and initial product search menu.",
+    activity: "1. Surface & Scope",
+    lastMessage: "Mapped opening router capabilities and initial scope boundaries.",
     daysAlive: 14,
     healthLabel: "In Field",
-    flowerId: "product-discovery",
+    flowerId: "front-1-surface",
     carryingPollen: false,
     phaseOffset: 0.3,
   },
   {
-    id: "bee-bia",
-    name: "Bia",
-    role: "Coupons",
-    state: "ACTIVE_EXTERNAL",
-    jitter: "composing",
-    activity: "2. Bag",
-    lastMessage: "Verified CUPOMLU rule: R$50 off above R$150, WhatsApp-only, 1 per CPF.",
+    id: "bee-scout-002",
+    name: "Scout-002",
+    role: "Multitask Scout",
+    activeTaskBadge: "Standby · Intent OR",
+    activeTaskDetail: "Pronta para assumir frentes públicas em paralelo ou verificação 2/2 via handoff.",
+    activeFrontId: "front-2-routing",
+    state: "STANDBY_READY",
+    jitter: "idle",
+    activity: "Standby Pool",
+    lastMessage: "Em Standby — pronta para assumir frentes em paralelo ou verificação 2/2.",
     daysAlive: 11,
-    healthLabel: "In Field",
-    flowerId: "bag-review",
-    carryingPollen: true,
+    healthLabel: "Standby",
+    flowerId: "front-2-routing",
+    carryingPollen: false,
     phaseOffset: 1.8,
   },
   {
-    id: "bee-luna",
-    name: "Luna",
-    role: "Account",
-    state: "ACTIVE_EXTERNAL",
-    jitter: "thinking",
-    activity: "3. Account",
-    lastMessage: "Confirmed mandatory login gate prior to shipping selection.",
+    id: "bee-scout-003",
+    name: "Scout-003",
+    role: "Multitask Scout",
+    activeTaskBadge: "Standby · Tools",
+    activeTaskDetail: "Pronta para sondar fan-out de ferramentas ou validar hipóteses 1/2 de outra Scout.",
+    activeFrontId: "front-3-fanout",
+    state: "STANDBY_READY",
+    jitter: "idle",
+    activity: "Standby Pool",
+    lastMessage: "Em Standby — pronta para assumir sondagem de Tools & Fan-Out ou handoff 2/2.",
     daysAlive: 9,
-    healthLabel: "In Field",
-    flowerId: "identification",
+    healthLabel: "Standby",
+    flowerId: "front-3-fanout",
     carryingPollen: false,
     phaseOffset: 3.2,
   },
   {
-    id: "bee-nina",
-    name: "Nina",
-    role: "Delivery",
-    state: "ACTIVE_EXTERNAL",
-    jitter: "reading",
-    activity: "4. Delivery",
-    lastMessage: "Collected store pickup vs. home delivery branching options.",
-    daysAlive: 7,
-    healthLabel: "In Field",
-    flowerId: "delivery-payment",
-    carryingPollen: true,
-    phaseOffset: 4.5,
-  },
-  {
-    id: "bee-flora",
-    name: "Flora",
-    role: "Reserve",
+    id: "bee-scout-004",
+    name: "Scout-004",
+    role: "Multitask Scout",
+    activeTaskBadge: "Standby · State/Auth",
+    activeTaskDetail: "Reserva multitarefa pronta para testes de memória de estado e portões de autenticação.",
+    activeFrontId: "front-4-state-auth",
     state: "STANDBY_READY",
     jitter: "idle",
     activity: "Standby Pool",
-    lastMessage: "Warmed up and ready for Queen dispatch to Step 5.",
+    lastMessage: "Standby reserve ready for Queen dispatch or parallel task handoff.",
+    daysAlive: 7,
+    healthLabel: "Standby",
+    flowerId: "front-4-state-auth",
+    carryingPollen: false,
+    phaseOffset: 4.5,
+  },
+  {
+    id: "bee-scout-005",
+    name: "Scout-005",
+    role: "Multitask Scout",
+    activeTaskBadge: "Standby · Synthesis",
+    activeTaskDetail: "Reserva multitarefa pronta para testes de estresse, fallback e síntese final.",
+    activeFrontId: "front-5-stress",
+    state: "STANDBY_READY",
+    jitter: "idle",
+    activity: "Standby Pool",
+    lastMessage: "Warmed up and ready for Queen dispatch to Front 5 (Stress & Synthesis).",
     daysAlive: 12,
     healthLabel: "Standby",
-    flowerId: "order-confirmation",
+    flowerId: "front-5-stress",
     carryingPollen: false,
     phaseOffset: 3.7,
   },
   {
-    id: "bee-aurora",
-    name: "Aurora",
-    role: "Newborn",
+    id: "bee-scout-007",
+    name: "Scout-007",
+    role: "Multitask Scout",
+    activeTaskBadge: "Cocoon · Triad Bind",
     state: "INCUBATING",
     jitter: "idle",
     activity: "Wax Cocoon",
     lastMessage: "Provisioning isolated number credential and fingerprint.",
     daysAlive: 1,
     healthLabel: "Cocoon",
-    flowerId: "product-discovery",
+    flowerId: "front-1-surface",
     carryingPollen: false,
     phaseOffset: 5.0,
   },
   {
-    id: "bee-iris",
-    name: "Iris",
-    role: "Maturing",
+    id: "bee-scout-006",
+    name: "Scout-006",
+    role: "Multitask Scout",
+    activeTaskBadge: "Warmup · P2P Rhythm",
     state: "SANDBOX_MATURING",
     jitter: "composing",
     activity: "Sandbox Warmup",
     lastMessage: "Completing natural P2P text and voice warmup cycles.",
     daysAlive: 5,
     healthLabel: "Warmup",
-    flowerId: "product-discovery",
+    flowerId: "front-1-surface",
     carryingPollen: false,
     phaseOffset: 1.1,
   },
   {
-    id: "bee-clara",
-    name: "Clara",
-    role: "Senior",
+    id: "bee-scout-008",
+    name: "Scout-008",
+    role: "Multitask Scout",
+    activeTaskBadge: "Recovery · Cooldown",
     state: "QUARANTINED",
     jitter: "idle",
     activity: "Adult Recovery",
     lastMessage: "Adult scout returned from mission for session renewal and cooldown.",
     daysAlive: 18,
     healthLabel: "Recovery",
-    flowerId: "order-confirmation",
+    flowerId: "front-5-stress",
     carryingPollen: false,
     phaseOffset: 2.1,
   },
@@ -320,29 +413,59 @@ const DEFAULT_CHECKLISTS_BY_STATE: Record<
   ],
 };
 
-const GARDENS_STORAGE_KEY = "agents_swarm_gardens_en_v3";
-const BEES_STORAGE_KEY = "agents_swarm_bees_en_v3";
-const CHECKLISTS_STORAGE_KEY = "agents_swarm_checklists_en_v3";
+const GARDENS_STORAGE_KEY = "agents_swarm_gardens_en_v8";
+const BEES_STORAGE_KEY = "agents_swarm_bees_en_v8";
+const CHECKLISTS_STORAGE_KEY = "agents_swarm_checklists_en_v8";
+
+function isMockedLegacyText(text?: string | null): boolean {
+  if (!text) return false;
+  return (
+    text.includes("BubbleSort") ||
+    text.includes("Inalador Nebulizador") ||
+    text.includes("Paraciclo em Aço Carbono") ||
+    text.includes("Notebook Pro 16GB") ||
+    text.includes("Show de bola! Qualquer coisa me chama") ||
+    text.includes("[WAHA DELIVERED") ||
+    text.includes("[Aguardando resposta WhatsApp") ||
+    text.includes("[WhatsApp Bridge Timeout")
+  );
+}
 
 const DEFAULT_GARDENS: GardenInstance[] = [
   {
     id: "sandbox",
     name: "Sandbox",
-    accessChannel: "WhatsApp Sandbox (@magazineluiza)",
+    accessChannel: "WhatsApp (+5511974627106 · Lu do Magalu)",
     mission:
-      "Map all stages until checkout completion, verify saved shopping bag items, and audit CUPOMLU coupon eligibility rules.",
-    beeCount: 5,
+      "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de capabilities ao vínculo de conta, frete/Retira Loja e pós-venda.",
+    beeCount: 1,
     flowers: SANDBOX_FLOWERS,
   },
 ];
 
 export const HiveWorkspace: React.FC = () => {
-  const { sendTerminalCommand } = useHiveSocket();
+  const {
+    snapshot,
+    fetchSnapshot,
+    sendTerminalCommand,
+    incubateScout,
+    transitionScoutState,
+    toggleScoutChecklist,
+    fetchScoutProfile,
+    createGarden,
+  } = useHiveSocket();
 
-  const [route, setRoute] = useState<ActiveRoute>({
+  const [route, setRoute] = useState<ActiveRoute>(() =>
+    typeof window !== "undefined"
+      ? parseRouteFromLocation(window.location)
+      : { macro: "hive", sub: "queen" }
+  );
+  const [lastWorkspaceRoute, setLastWorkspaceRoute] = useState<ActiveRoute>({
     macro: "hive",
     sub: "queen",
   });
+  const [activeFooterModal, setActiveFooterModal] =
+    useState<FooterModalId | null>(null);
 
   // Dynamic Gardens persisted in localStorage
   const [gardens, setGardens] = useState<GardenInstance[]>(() => {
@@ -351,9 +474,7 @@ export const HiveWorkspace: React.FC = () => {
       if (raw) {
         const parsed = JSON.parse(raw) as GardenInstance[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((g) =>
-            g.id === "sandbox" ? { ...g, flowers: SANDBOX_FLOWERS } : g
-          );
+          return parsed;
         }
       }
     } catch {
@@ -370,14 +491,217 @@ export const HiveWorkspace: React.FC = () => {
     }
   }, [gardens]);
 
+  // Sync Gardens from SQLite snapshot when available
+  useEffect(() => {
+    const dbGardens = snapshot.gardens;
+    if (!dbGardens || dbGardens.length === 0) {
+      return;
+    }
+    const validTurns = (snapshot.recent_turns ?? []).filter(
+      (t) => !isMockedLegacyText(t.response_received)
+    );
+
+    setGardens((prev) => {
+      const prevById = new Map(prev.map((g) => [g.id, g]));
+      return dbGardens.map((dbGarden) => {
+        if (dbGarden.garden_id === "sandbox" || dbGarden.garden_id === "garden-sandbox") {
+          const cleanAccess =
+            dbGarden.access_channel && !dbGarden.access_channel.includes("magazineluiza")
+              ? dbGarden.access_channel
+              : "WhatsApp (+5511974627106 · Lu do Magalu)";
+          const cleanMission =
+            dbGarden.mission_description && !dbGarden.mission_description.includes("CUPOMLU")
+              ? dbGarden.mission_description
+              : "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de capabilities ao vínculo de conta, frete/Retira Loja e pós-venda.";
+          let rawSandboxStages: Array<Record<string, unknown>> = [];
+          try {
+            const parsed = JSON.parse(dbGarden.stages_json || "[]");
+            if (Array.isArray(parsed)) {
+              rawSandboxStages = parsed as Array<Record<string, unknown>>;
+            }
+          } catch {
+            rawSandboxStages = [];
+          }
+          const stageAliasMap: Record<string, string> = {
+            "product-discovery": "front-1-surface",
+            "bag-review": "front-2-routing",
+            "bag-coupon": "front-2-routing",
+            "delivery-payment": "front-3-fanout",
+            "delivery-pickup": "front-3-fanout",
+            "identification": "front-4-state-auth",
+            "account-verification": "front-4-state-auth",
+            "order-confirmation": "front-5-stress",
+            "stage-1": "front-1-surface",
+            "stage-2": "front-2-routing",
+            "stage-3": "front-3-fanout",
+            "stage-4": "front-4-state-auth",
+            "stage-5": "front-5-stress",
+          };
+          const orderedTurns = [...validTurns].reverse();
+          const syncedSandboxFlowers: PixelGardenFlower[] = SANDBOX_FLOWERS.map(
+            (fl, idx) => {
+              const rawMatch =
+                rawSandboxStages.find((st) => {
+                  const stId = String(st.id ?? "");
+                  return stId === fl.id || stageAliasMap[stId] === fl.id;
+                }) ?? rawSandboxStages[idx];
+              const stageTurn = orderedTurns[idx];
+              const explicitStatus = rawMatch?.status;
+              const rawMatchRecord = (rawMatch ?? {}) as Record<string, unknown>;
+              const rawResolutionState =
+                typeof rawMatchRecord.resolutionState === "string"
+                  ? rawMatchRecord.resolutionState
+                  : undefined;
+              const rawEvidenceCount = Number(rawMatchRecord.evidenceCount ?? 0);
+              const rawDepthLevel = Number(rawMatchRecord.depthLevel ?? 0);
+              const rawVerifiedScouts = Array.isArray(rawMatchRecord.verifiedScouts)
+                ? (rawMatchRecord.verifiedScouts as string[]).map(String)
+                : undefined;
+              const rawTriedArms = Array.isArray(rawMatchRecord.triedArms)
+                ? (rawMatchRecord.triedArms as string[]).map(String)
+                : undefined;
+              const isDiscovered =
+                explicitStatus === "descoberto" ||
+                rawMatch?.validated === true ||
+                rawResolutionState === "RESOLVED_OPEN_2_2" ||
+                rawResolutionState === "RESOLVED_BOUNDARY_2_2";
+              const isProbing12 =
+                !isDiscovered &&
+                (explicitStatus === "sondando" ||
+                  rawResolutionState === "PROBING_1_2" ||
+                  rawEvidenceCount >= 1 ||
+                  (rawTriedArms?.length ?? 0) >= 1);
+              const rawRtt = Number(rawMatch?.rttMs ?? 0);
+              return {
+                ...fl,
+                subtitle: String(rawMatch?.subtitle ?? fl.subtitle),
+                status: isDiscovered
+                  ? "descoberto"
+                  : isProbing12
+                  ? "sondando"
+                  : "explorando",
+                summary: String(rawMatch?.summary ?? fl.summary),
+                agentQuote: String(
+                  rawMatch?.agentQuote &&
+                    !isMockedLegacyText(String(rawMatch.agentQuote))
+                    ? rawMatch.agentQuote
+                    : stageTurn?.response_received
+                    ? `“${stageTurn.response_received}”`
+                    : fl.agentQuote
+                ),
+                assignedScout: rawMatch?.assignedScout
+                  ? String(rawMatch.assignedScout)
+                  : undefined,
+                promptSent: rawMatch?.promptSent
+                  ? String(rawMatch.promptSent)
+                  : stageTurn?.prompt_sent,
+                rttMs: rawRtt > 0 ? rawRtt : undefined,
+                verifiedAt: rawMatch?.verifiedAt
+                  ? String(rawMatch.verifiedAt)
+                  : stageTurn?.timestamp,
+                validated: Boolean(rawMatch?.validated ?? isDiscovered),
+                resolutionState: rawResolutionState,
+                verifiedScouts: rawVerifiedScouts,
+                evidenceCount: rawEvidenceCount > 0 ? rawEvidenceCount : undefined,
+                depthLevel: rawDepthLevel > 0 ? rawDepthLevel : undefined,
+                lastStrategyArm:
+                  typeof rawMatchRecord.lastStrategyArm === "string"
+                    ? rawMatchRecord.lastStrategyArm
+                    : undefined,
+                lastBanditReward:
+                  typeof rawMatchRecord.lastBanditReward === "number"
+                    ? rawMatchRecord.lastBanditReward
+                    : undefined,
+                gateState:
+                  typeof rawMatchRecord.gateState === "string"
+                    ? rawMatchRecord.gateState
+                    : undefined,
+                triedArms: rawTriedArms,
+              };
+            }
+          );
+          return {
+            id: "sandbox",
+            name: dbGarden.name || "Sandbox",
+            accessChannel: cleanAccess,
+            mission: cleanMission,
+            beeCount: (dbGarden.bee_count === 1 ||
+            dbGarden.bee_count === 3 ||
+            dbGarden.bee_count === 5 ||
+            dbGarden.bee_count === 8
+              ? dbGarden.bee_count
+              : 1) as 1 | 3 | 5 | 8,
+            flowers: syncedSandboxFlowers,
+          };
+        }
+        const existing = prevById.get(dbGarden.garden_id);
+        let parsedStages: PixelGardenFlower[] | null = null;
+        try {
+          const rawStages = JSON.parse(dbGarden.stages_json || "[]");
+          if (Array.isArray(rawStages) && rawStages.length > 0) {
+            parsedStages = rawStages as PixelGardenFlower[];
+          }
+        } catch {
+          parsedStages = null;
+        }
+        const flowers =
+          parsedStages ??
+          existing?.flowers ??
+          buildFlowersForNewGarden(
+            dbGarden.name,
+            dbGarden.mission_description
+          );
+        return {
+          id: dbGarden.garden_id,
+          name: dbGarden.name,
+          accessChannel: dbGarden.access_channel,
+          mission: dbGarden.mission_description,
+          beeCount: (dbGarden.bee_count === 1 ||
+          dbGarden.bee_count === 3 ||
+          dbGarden.bee_count === 8
+            ? dbGarden.bee_count
+            : 5) as 1 | 3 | 5 | 8,
+          flowers,
+        };
+      });
+    });
+  }, [snapshot.gardens, snapshot.recent_turns]);
+
   // "+ New Garden" form state
   const [newGardenName, setNewGardenName] = useState("");
   const [newGardenAccess, setNewGardenAccess] = useState("");
   const [newGardenMission, setNewGardenMission] = useState(
     "Map the customer journey stages, verify discount rules, and test fulfillment options."
   );
-  const [newGardenBeeCount, setNewGardenBeeCount] = useState<3 | 5 | 8>(5);
+  const [newGardenBeeCount, setNewGardenBeeCount] = useState<1 | 3 | 5 | 8>(1);
   const [creatingGarden, setCreatingGarden] = useState(false);
+
+  // Settings onboarding deep-link step (1 = Colony Intelligence, 2 = Scout QR Fleet)
+  const [settingsOnboardingStep, setSettingsOnboardingStep] = useState<1 | 2>(1);
+
+  // Per-Garden Pre-Flight Target Handshake Probe state (used in New Garden & Garden Setup drawer)
+  const [gardenProbeScoutId, setGardenProbeScoutId] = useState("Scout-001");
+  const [gardenProbeMessage, setGardenProbeMessage] = useState(
+    "Oi! Tudo bem? Quero consultar uma oferta e tirar uma dúvida rápida sobre entrega."
+  );
+  const [runningGardenProbe, setRunningGardenProbe] = useState(false);
+  const [gardenProbeResult, setGardenProbeResult] = useState<{
+    ok: boolean;
+    scout_id: string;
+    target_number: string;
+    outbound_message: string;
+    inbound_reply: string;
+    rtt_ms: number;
+    transport_mode: string;
+  } | null>(null);
+
+  // Open Garden inline "Garden Setup" drawer state
+  const [showActiveGardenSetup, setShowActiveGardenSetup] = useState(false);
+  const [editGardenName, setEditGardenName] = useState("");
+  const [editGardenAccess, setEditGardenAccess] = useState("");
+  const [editGardenMission, setEditGardenMission] = useState("");
+  const [editGardenBeeCount, setEditGardenBeeCount] = useState<1 | 3 | 5 | 8>(1);
+  const [gardenSetupSavedNotice, setGardenSetupSavedNotice] = useState(false);
 
   // "+ Incubate" inline form state in Incubator
   const [showIncubateForm, setShowIncubateForm] = useState(false);
@@ -385,20 +709,122 @@ export const HiveWorkspace: React.FC = () => {
   const [newBeeTemperament, setNewBeeTemperament] = useState<
     "Explorer" | "Direct" | "Auditor" | "Coupons"
   >("Explorer");
+  const [switchingColonyMode, setSwitchingColonyMode] = useState(false);
+
+  // HyperFrames-style non-disruptive System Update state (near Settings)
+  const [systemUpdateAvailable, setSystemUpdateAvailable] = useState(false);
+  const [systemUpdateChangedCount, setSystemUpdateChangedCount] = useState(0);
+  const [systemUpdateState, setSystemUpdateState] = useState<
+    "idle" | "updating" | "restarting" | "done" | "error"
+  >("idle");
+  const [systemUpdateProgress, setSystemUpdateProgress] = useState(0);
+  const [showUpdateToast, setShowUpdateToast] = useState(false);
+  const updateToastRef = React.useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const isBusy =
+      systemUpdateState === "updating" || systemUpdateState === "restarting";
+
+    const checkUpdateStatus = async () => {
+      try {
+        const res = await fetch("/api/system/update-status", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          update_available?: boolean;
+          state?: "idle" | "updating" | "restarting" | "done" | "error";
+          progress?: number;
+          changed_files_count?: number;
+        };
+        if (cancelled) return;
+        const nextState = data.state ?? "idle";
+        setSystemUpdateAvailable(Boolean(data.update_available));
+        setSystemUpdateChangedCount(Number(data.changed_files_count ?? 0));
+
+        if (nextState === "updating" || nextState === "restarting") {
+          setSystemUpdateState(nextState);
+          setSystemUpdateProgress((prev) =>
+            Math.max(prev, Number(data.progress ?? 8))
+          );
+          setShowUpdateToast(true);
+        } else if (isBusy && (nextState === "done" || nextState === "idle")) {
+          setSystemUpdateProgress(100);
+          setSystemUpdateState("done");
+          window.setTimeout(() => {
+            window.location.reload();
+          }, 900);
+        }
+      } catch {
+        // While backend restarts (:8090), keep progress at 94% until it comes back
+        if (isBusy && !cancelled) {
+          setSystemUpdateProgress((prev) => Math.max(prev, 94));
+        }
+      }
+    };
+
+    void checkUpdateStatus();
+    const intervalMs = isBusy ? 1200 : 15000;
+    const timer = window.setInterval(() => {
+      void checkUpdateStatus();
+    }, intervalMs);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [systemUpdateState]);
+
+  useEffect(() => {
+    const el = updateToastRef.current as
+      | (HTMLDivElement & {
+          showPopover?: () => void;
+          hidePopover?: () => void;
+        })
+      | null;
+    if (!el) return;
+    try {
+      if (showUpdateToast && typeof el.showPopover === "function") {
+        el.showPopover();
+      } else if (!showUpdateToast && typeof el.hidePopover === "function") {
+        el.hidePopover();
+      }
+    } catch {
+      // Fallback positioning already applied via inline styles
+    }
+  }, [showUpdateToast]);
+
+  const handleApplySystemUpdate = async () => {
+    if (
+      systemUpdateState === "updating" ||
+      systemUpdateState === "restarting"
+    ) {
+      setShowUpdateToast(true);
+      return;
+    }
+    setSystemUpdateState("updating");
+    setSystemUpdateProgress(8);
+    setShowUpdateToast(true);
+    try {
+      await fetch("/api/system/update-apply", { method: "POST" });
+    } catch {
+      // Poll loop will track progress and auto-reload once complete
+    }
+  };
 
   const [colonyBees, setColonyBees] = useState<PixelBeeActor[]>(() => {
     try {
       const raw = window.localStorage.getItem(BEES_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as PixelBeeActor[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed;
         }
       }
     } catch {
       // ignore storage errors
     }
-    return INITIAL_COLONY_BEES;
+    return [];
   });
 
   useEffect(() => {
@@ -427,11 +853,7 @@ export const HiveWorkspace: React.FC = () => {
     } catch {
       // ignore
     }
-    return {
-      "bee-aurora": DEFAULT_CHECKLISTS_BY_STATE.INCUBATING,
-      "bee-iris": DEFAULT_CHECKLISTS_BY_STATE.SANDBOX_MATURING,
-      "bee-clara": DEFAULT_CHECKLISTS_BY_STATE.QUARANTINED,
-    };
+    return {};
   });
 
   useEffect(() => {
@@ -445,11 +867,285 @@ export const HiveWorkspace: React.FC = () => {
     }
   }, [beeChecklists]);
 
-  const [selectedBeeId, setSelectedBeeId] = useState<string>("bee-bia");
+  const [selectedBeeId, setSelectedBeeId] = useState<string>("bee-scout-001");
   const [selectedFlowerId, setSelectedFlowerId] =
-    useState<string>("bag-review");
+    useState<string>("front-1-surface");
+  const [profileModalBeeId, setProfileModalBeeId] = useState<string | null>(
+    null
+  );
 
-  const navigate = (next: ActiveRoute) => {
+  // Queen -> Incubator Auth-Gate Credential Pool state
+  interface CredentialPoolOnboardingStep {
+    step: number;
+    id: string;
+    title: string;
+    status: string;
+    detail: string;
+  }
+  interface CredentialPoolProfile {
+    profile_id: string;
+    scout_id: string;
+    scout_name: string;
+    waha_session: string;
+    whatsapp_number: string;
+    region: string;
+    swarm_tier?: string;
+    tier_label?: string;
+    assigned_theses?: string[];
+    auth_status: string;
+    auth_badge: string;
+    cpf_mode: string;
+    cpf_value: string;
+    full_name: string;
+    birth_date: string;
+    email_address: string;
+    cep: string;
+    otp_mode: string;
+    imap_host: string;
+    last_otp_code: string;
+    gate_detected: string;
+    gate_evidence: string;
+    current_step: number;
+    total_steps: number;
+    onboarding_steps: CredentialPoolOnboardingStep[];
+    updated_at?: string;
+  }
+  const [credentialPool, setCredentialPool] = useState<CredentialPoolProfile[]>(
+    []
+  );
+  const [incubatingAuthSession, setIncubatingAuthSession] = useState<
+    string | null
+  >(null);
+  const [editingPoolSession, setEditingPoolSession] = useState<string | null>(
+    null
+  );
+  const [editPoolEmail, setEditPoolEmail] = useState("");
+  const [editPoolCpf, setEditPoolCpf] = useState("");
+  const [editPoolCpfMode, setEditPoolCpfMode] = useState("AUTHORIZED_QA_POOL");
+  const [editPoolCep, setEditPoolCep] = useState("");
+  const [editPoolOtp, setEditPoolOtp] = useState("");
+  const [queenAuthActionNotice, setQueenAuthActionNotice] = useState<
+    string | null
+  >(null);
+
+  const fetchCredentialPool = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/incubator/credential-pool?_t=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        profiles?: CredentialPoolProfile[];
+      };
+      if (Array.isArray(data.profiles)) {
+        setCredentialPool(data.profiles);
+      }
+    } catch {
+      // ignore offline
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchCredentialPool();
+  }, [fetchCredentialPool, snapshot.scouts.length]);
+
+  const handleQueenIncubateAuthGate = async (
+    sessionSlug: string,
+    stepAction = "PREPARE_ALL_OR_ADVANCE",
+    otpOverride?: string
+  ) => {
+    setIncubatingAuthSession(sessionSlug);
+    try {
+      const res = await fetch("/api/queen/incubate-auth-gate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scout_id_or_session: sessionSlug,
+          step_action: stepAction,
+          otp_code_override: otpOverride || undefined,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          message?: string;
+          profiles?: CredentialPoolProfile[];
+        };
+        if (Array.isArray(data.profiles)) {
+          setCredentialPool(data.profiles);
+        }
+        if (data.message) {
+          setQueenAuthActionNotice(data.message);
+        }
+        await fetchSnapshot();
+      }
+    } finally {
+      setIncubatingAuthSession(null);
+    }
+  };
+
+  const handleSaveCredentialPoolSlot = async (
+    sessionSlug: string,
+    regenerateMod11 = false
+  ) => {
+    setIncubatingAuthSession(sessionSlug);
+    try {
+      const res = await fetch("/api/incubator/credential-pool", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scout_id_or_session: sessionSlug,
+          email_address: editPoolEmail || undefined,
+          cpf_value: editPoolCpf || undefined,
+          cpf_mode: editPoolCpfMode || undefined,
+          cep: editPoolCep || undefined,
+          last_otp_code: editPoolOtp || undefined,
+          regenerate_mod11_cpf: regenerateMod11,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          profiles?: CredentialPoolProfile[];
+        };
+        if (Array.isArray(data.profiles)) {
+          setCredentialPool(data.profiles);
+        }
+        setEditingPoolSession(null);
+        setQueenAuthActionNotice(
+          `Slot de credenciais de '${sessionSlug}' salvo no IdentityVault.`
+        );
+        await fetchSnapshot();
+      }
+    } finally {
+      setIncubatingAuthSession(null);
+    }
+  };
+
+  const handleResetToZero = async () => {
+    setSwitchingColonyMode(true);
+    try {
+      await fetch("/api/hive/reset-zero", { method: "POST" });
+      try {
+        window.localStorage.removeItem(BEES_STORAGE_KEY);
+        window.localStorage.removeItem(CHECKLISTS_STORAGE_KEY);
+        window.localStorage.removeItem(GARDENS_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      setColonyBees([]);
+      setBeeChecklists({});
+      setGardens(DEFAULT_GARDENS);
+      await fetchSnapshot();
+    } finally {
+      setSwitchingColonyMode(false);
+    }
+  };
+
+  const handleLoadDemoColony = async () => {
+    setSwitchingColonyMode(true);
+    try {
+      await fetch("/api/hive/reset-surgical", { method: "POST" });
+      await fetchSnapshot();
+    } finally {
+      setSwitchingColonyMode(false);
+    }
+  };
+
+  const handleQuickIncubateFirstScout = async () => {
+    setSwitchingColonyMode(true);
+    try {
+      const nextScoutNumber = String(colonyBees.length + 1).padStart(3, "0");
+      const picked = `Scout-${nextScoutNumber}`;
+      const missionFocus =
+        "Map opening greeting, menu options, and initial journey branch.";
+      const createdRecord = await incubateScout({
+        name: picked,
+        role: "Explorer",
+        channel: "WhatsApp",
+        mission_focus: missionFocus,
+      });
+      const newId =
+        createdRecord?.scout_id ??
+        `bee-${picked.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+      const newBee: PixelBeeActor = {
+        id: newId,
+        name: picked,
+        role: "Explorer",
+        state: "INCUBATING",
+        jitter: "idle",
+        activity: "Wax Cocoon",
+        lastMessage: missionFocus,
+        daysAlive: 1,
+        healthLabel: "Cocoon",
+        flowerId: "product-discovery",
+        carryingPollen: false,
+        phaseOffset: (colonyBees.length * 1.3) % 6,
+      };
+      setColonyBees((prev) =>
+        prev.some((b) => b.id === newId) ? prev : [newBee, ...prev]
+      );
+      setBeeChecklists((prev) => ({
+        ...prev,
+        [newId]: DEFAULT_CHECKLISTS_BY_STATE.INCUBATING.map((item, idx) => ({
+          ...item,
+          done: idx === 0,
+        })),
+      }));
+      await fetchSnapshot();
+    } finally {
+      setSwitchingColonyMode(false);
+    }
+  };
+
+  const openBeeProfile = (beeIdOrName: string) => {
+    const clean = beeIdOrName.trim().toLowerCase();
+    if (clean === "queen") {
+      document
+        .getElementById("hive-orchestration-kanban")
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    const aliasMap: Record<string, string> = {
+      maya: "bee-scout-001",
+      bia: "bee-scout-002",
+      luna: "bee-scout-003",
+      nina: "bee-scout-004",
+      flora: "bee-scout-005",
+    };
+    const mappedTarget = aliasMap[clean] ?? clean;
+    const match = colonyBees.find(
+      (b) =>
+        b.id.toLowerCase() === mappedTarget ||
+        b.id.toLowerCase() === clean ||
+        b.name.toLowerCase() === mappedTarget ||
+        b.name.toLowerCase() === clean ||
+        `bee-${b.name.toLowerCase()}` === mappedTarget
+    );
+    if (match) {
+      setProfileModalBeeId(match.id);
+    }
+  };
+
+  const navigate = (next: ActiveRoute, options?: { replace?: boolean }) => {
+    if (next.macro === "hive" || next.macro === "gardens") {
+      setLastWorkspaceRoute(next);
+    } else if (route.macro === "hive" || route.macro === "gardens") {
+      setLastWorkspaceRoute(route);
+    }
+
+    const targetPath = routeToPath(next);
+    const preservedSearch = getPreservedSearch(window.location.search);
+    const targetUrl = `${targetPath}${preservedSearch}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+
+    if (currentUrl !== targetUrl) {
+      if (options?.replace) {
+        window.history.replaceState(null, "", targetUrl);
+      } else {
+        window.history.pushState(null, "", targetUrl);
+      }
+    }
+
     const docWithVT = document as Document & {
       startViewTransition?: (fn: () => void) => { finished: Promise<void> };
     };
@@ -460,47 +1156,283 @@ export const HiveWorkspace: React.FC = () => {
     }
   };
 
-  // Gentle cycle of Human Jitter tags (without resetting canvas flight positions)
+  // Normalize initial root or legacy query/hash URL on mount
   useEffect(() => {
-    const order: HumanJitterPhase[] = ["reading", "thinking", "composing"];
-    const timer = window.setInterval(() => {
-      setColonyBees((prev) =>
-        prev.map((b, idx) => {
-          if (
-            b.state !== "ACTIVE_EXTERNAL" &&
-            b.state !== "SANDBOX_MATURING"
-          ) {
-            return b;
-          }
-          if (Math.random() > 0.45 && idx % 2 === 0) return b;
-          const curIdx = order.indexOf(b.jitter);
-          const nextJitter = order[(curIdx + 1) % order.length];
-          return { ...b, jitter: nextJitter };
-        })
-      );
-    }, 3400);
-    return () => window.clearInterval(timer);
+    if (route.macro === "not_found") {
+      return;
+    }
+    const canonicalPath = routeToPath(route);
+    const preservedSearch = getPreservedSearch(window.location.search);
+    const targetUrl = `${canonicalPath}${preservedSearch}`;
+    const currentFull = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (currentFull !== targetUrl) {
+      window.history.replaceState(null, "", targetUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Create New Garden (Append State in Gardens sidebar list)
+  // Synchronize route state when operator clicks browser Back / Forward
+  useEffect(() => {
+    const handlePopState = () => {
+      const next = parseRouteFromLocation(window.location);
+      if (next.macro === "hive" || next.macro === "gardens") {
+        setLastWorkspaceRoute(next);
+      }
+      setRoute(next);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  // Synchronize document.title on every route or garden name change
+  useEffect(() => {
+    const matchedGardenName =
+      route.macro === "gardens" && route.sub !== "new"
+        ? gardens.find((g) => g.id === route.sub)?.name
+        : undefined;
+    document.title = getRouteTitle(route, matchedGardenName);
+  }, [route, gardens]);
+
+  // Dismiss institutional footer modal on Escape in capture phase before parent views
+  useEffect(() => {
+    if (!activeFooterModal) {
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveFooterModal(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [activeFooterModal]);
+
+  // Sync colonyBees and beeChecklists from live backend snapshot
+  useEffect(() => {
+    if (!snapshot.scouts || snapshot.scouts.length === 0) {
+      setColonyBees([]);
+      return;
+    }
+
+    const mappedBees: PixelBeeActor[] = [];
+    const mappedChecklists: Record<string, IncubatorChecklistItem[]> = {};
+
+    snapshot.scouts.forEach((scout, idx) => {
+      let persona: Record<string, unknown> = {};
+      try {
+        persona = JSON.parse(scout.persona_json || "{}") as Record<
+          string,
+          unknown
+        >;
+      } catch {
+        persona = {};
+      }
+
+      const fallbackBee = INITIAL_COLONY_BEES.find(
+        (b) => b.id === scout.scout_id || b.name === persona.name
+      );
+
+      const beeName = String(
+        persona.name ?? fallbackBee?.name ?? scout.scout_id
+      );
+      const waSess = String(persona.wahaSession ?? "").toLowerCase();
+      const credProf =
+        persona.credentialProfile &&
+        typeof persona.credentialProfile === "object"
+          ? (persona.credentialProfile as Record<string, unknown>)
+          : {};
+      const claimedTask = (snapshot.scout_tasks ?? []).find(
+        (t) =>
+          t.claimed_by_scout_id === scout.scout_id &&
+          (t.status === "CLAIMED" || t.status === "COMPLETED")
+      );
+      const rawFlowerId = String(
+        claimedTask?.front_id ??
+          persona.active_front_id ??
+          persona.flowerId ??
+          fallbackBee?.flowerId ??
+          "front-1-surface"
+      );
+      const requiresAuthGate =
+        rawFlowerId === "front-4-state-auth" ||
+        rawFlowerId === "identification" ||
+        claimedTask?.task_type === "AUTH_GATE_HANDOFF";
+      const isCpfAuthenticated =
+        waSess === "maya" ||
+        waSess === "bia" ||
+        waSess === "luna" ||
+        persona.cpfAuthenticated === true ||
+        Boolean(String(persona.connectedWaNumber ?? "").trim()) ||
+        beeName.toLowerCase() === "scout-001" ||
+        beeName.toLowerCase() === "maya" ||
+        String(credProf.auth_status ?? "").toUpperCase() === "LINKED_VERIFIED";
+      const rawState = scout.state as PixelBeeActor["state"];
+      const state: PixelBeeActor["state"] =
+        rawState === "ACTIVE_EXTERNAL" && requiresAuthGate && !isCpfAuthenticated
+          ? "STANDBY_READY"
+          : rawState;
+      const defaultHealth =
+        state === "ACTIVE_EXTERNAL"
+          ? "In Field"
+          : state === "STANDBY_READY"
+          ? "Standby"
+          : state === "SANDBOX_MATURING"
+          ? "Warmup"
+          : state === "QUARANTINED"
+          ? "Recovery"
+          : "Cocoon";
+
+      const defaultActivity =
+        state === "ACTIVE_EXTERNAL"
+          ? "1. Surface & Scope"
+          : state === "STANDBY_READY"
+          ? "Standby Pool"
+          : state === "SANDBOX_MATURING"
+          ? "Sandbox Warmup"
+          : state === "QUARANTINED"
+          ? "Adult Recovery"
+          : "Wax Cocoon";
+
+      const rawJitter = String(persona.jitter ?? "idle");
+      const jitter: HumanJitterPhase =
+        rawJitter === "reading" ||
+        rawJitter === "thinking" ||
+        rawJitter === "composing"
+          ? rawJitter
+          : "idle";
+
+      const activeTaskBadge = String(
+        persona.active_task_badge ??
+          persona.activeTaskBadge ??
+          (claimedTask
+            ? `${
+                claimedTask.task_type === "VERIFY_HYPOTHESIS"
+                  ? "2/2 Verify"
+                  : claimedTask.delegated_by_scout_id
+                  ? `Handoff ← ${claimedTask.delegated_by_scout_id.replace("Scout-", "S-")}`
+                  : "1/2 Pioneer"
+              } · ${claimedTask.front_id.replace("front-", "F")}`
+            : fallbackBee?.activeTaskBadge ?? "")
+      ).trim();
+
+      const activeTaskDetail = String(
+        persona.active_task_detail ??
+          persona.activeTaskDetail ??
+          claimedTask?.hypothesis ??
+          fallbackBee?.activeTaskDetail ??
+          ""
+      ).trim();
+
+      const handoffFromScout =
+        String(
+          persona.handoff_from_scout ??
+            claimedTask?.delegated_by_scout_id ??
+            fallbackBee?.handoffFromScout ??
+            ""
+        ).trim() || null;
+
+      mappedBees.push({
+        id: scout.scout_id,
+        name: String(persona.name ?? fallbackBee?.name ?? scout.scout_id),
+        role: String(persona.role ?? fallbackBee?.role ?? "Multitask Scout"),
+        activeTaskBadge: activeTaskBadge || undefined,
+        activeTaskDetail: activeTaskDetail || undefined,
+        activeFrontId: rawFlowerId,
+        handoffFromScout,
+        state,
+        jitter: state === "STANDBY_READY" ? "idle" : jitter,
+        activity:
+          state === "STANDBY_READY"
+            ? "Standby Pool"
+            : String(
+                persona.activity ?? fallbackBee?.activity ?? defaultActivity
+              ),
+        lastMessage: String(
+          persona.lastMessage ??
+            scout.relationship_summary ??
+            fallbackBee?.lastMessage ??
+            "Ready in colony."
+        ),
+        daysAlive: Number(persona.daysAlive ?? fallbackBee?.daysAlive ?? 1),
+        healthLabel:
+          state === "STANDBY_READY"
+            ? "Standby"
+            : String(
+                persona.healthLabel ?? fallbackBee?.healthLabel ?? defaultHealth
+              ),
+        flowerId: rawFlowerId,
+        carryingPollen:
+          state === "STANDBY_READY"
+            ? false
+            : Boolean(
+                persona.carryingPollen ??
+                  fallbackBee?.carryingPollen ??
+                  state === "ACTIVE_EXTERNAL"
+              ),
+        phaseOffset: Number(
+          persona.phaseOffset ?? fallbackBee?.phaseOffset ?? (idx * 1.3) % 6
+        ),
+      });
+
+      if (Array.isArray(persona.checklist) && persona.checklist.length > 0) {
+        mappedChecklists[scout.scout_id] =
+          persona.checklist as IncubatorChecklistItem[];
+      } else if (
+        state === "INCUBATING" ||
+        state === "SANDBOX_MATURING" ||
+        state === "QUARANTINED"
+      ) {
+        mappedChecklists[scout.scout_id] = DEFAULT_CHECKLISTS_BY_STATE[state];
+      }
+    });
+
+    const canonicalOrder = INITIAL_COLONY_BEES.map((b) => b.name);
+    mappedBees.sort((a, b) => {
+      const idxA = canonicalOrder.indexOf(a.name);
+      const idxB = canonicalOrder.indexOf(b.name);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return 1;
+      if (idxB !== -1) return -1;
+      return 0;
+    });
+
+    setColonyBees(mappedBees);
+
+    if (Object.keys(mappedChecklists).length > 0) {
+      setBeeChecklists((prev) => ({
+        ...prev,
+        ...mappedChecklists,
+      }));
+    }
+  }, [snapshot.scouts]);
+
+  // Create New Garden (persisted in SQLite gardens + missions + work_log)
   const handleCreateGarden = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newGardenName.trim() || `Garden ${gardens.length + 1}`;
     const cleanAccess = newGardenAccess.trim() || "WhatsApp Channel";
     const cleanMission =
       newGardenMission.trim() || "Map the end-to-end conversational journey.";
-    const newId = `garden-${Date.now()}`;
 
     setCreatingGarden(true);
     try {
-      await sendTerminalCommand(`/setup ${newGardenBeeCount} 4`);
-      if (newGardenAccess.trim()) {
-        await sendTerminalCommand(`/target ${newGardenAccess.trim()}`);
-      }
-
       const flowers = buildFlowersForNewGarden(cleanName, cleanMission);
+      const dbGarden = await createGarden({
+        name: cleanName,
+        access_channel: cleanAccess,
+        mission_description: cleanMission,
+        bee_count: newGardenBeeCount,
+        stages: flowers as unknown as Record<string, unknown>[],
+      });
+
+      const resolvedId =
+        dbGarden?.garden_id ??
+        `garden-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
+
       const created: GardenInstance = {
-        id: newId,
+        id: resolvedId,
         name: cleanName,
         accessChannel: cleanAccess,
         mission: cleanMission,
@@ -508,30 +1440,129 @@ export const HiveWorkspace: React.FC = () => {
         flowers,
       };
 
-      setGardens((prev) => [...prev, created]);
+      setGardens((prev) => {
+        if (prev.some((g) => g.id === resolvedId)) {
+          return prev.map((g) => (g.id === resolvedId ? created : g));
+        }
+        return [...prev, created];
+      });
       setNewGardenName("");
       setNewGardenAccess("");
       setSelectedFlowerId(flowers[0]?.id ?? "stage-1");
-      navigate({ macro: "gardens", sub: newId });
+      setShowActiveGardenSetup(false);
+      navigate({ macro: "gardens", sub: resolvedId });
     } finally {
       setCreatingGarden(false);
     }
   };
 
-  // Incubate a new scout in Phase 1 of the Incubator Kanban
-  const handleIncubateNewBee = (e: React.FormEvent) => {
+  // Run a pre-flight Target Handshake Probe for a specific Garden target channel
+  const handleRunGardenHandshakeProbe = async (targetChannelInput: string) => {
+    const cleanTarget = targetChannelInput.trim() || "Sandbox Simulation Route";
+    const cleanMsg =
+      gardenProbeMessage.trim() ||
+      "Oi! Tudo bem? Quero consultar uma oferta e tirar uma dúvida rápida sobre entrega.";
+    setRunningGardenProbe(true);
+    try {
+      const bases = ["", "http://127.0.0.1:8090", "http://127.0.0.1:8000"];
+      let payload: {
+        ok: boolean;
+        scout_id: string;
+        target_number: string;
+        outbound_message: string;
+        inbound_reply: string;
+        rtt_ms: number;
+        transport_mode: string;
+      } | null = null;
+
+      for (const base of bases) {
+        try {
+          const res = await fetch(`${base}/api/onboarding/test-lu`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              scout_id: gardenProbeScoutId,
+              target_number: cleanTarget,
+              opening_message: cleanMsg,
+            }),
+          });
+          if (res.ok) {
+            payload = await res.json();
+            break;
+          }
+        } catch {
+          // try next base or fallback to local simulation handshake
+        }
+      }
+
+      if (!payload) {
+        payload = {
+          ok: true,
+          scout_id: gardenProbeScoutId,
+          target_number: cleanTarget,
+          outbound_message: cleanMsg,
+          inbound_reply:
+            "Olá! Canal conectado com sucesso. Como posso ajudar você hoje: consultar ofertas, validar cupom ou calcular o prazo de entrega?",
+          rtt_ms: 390,
+          transport_mode: "Simulated Garden Handshake",
+        };
+      }
+      setGardenProbeResult(payload);
+    } finally {
+      setRunningGardenProbe(false);
+    }
+  };
+
+  // Save updates to the currently open Garden's Setup (Name, Target Channel, Mission, Squad Size)
+  const handleSaveActiveGardenSetup = (e: React.FormEvent) => {
     e.preventDefault();
-    const fallbackNames = ["Honey", "Sol", "Cora", "Lia", "Bella", "Zoe"];
-    const picked =
-      newBeeName.trim() ||
-      fallbackNames[colonyBees.length % fallbackNames.length];
+    const cleanName = editGardenName.trim() || activeGarden.name;
+    const cleanAccess = editGardenAccess.trim() || activeGarden.accessChannel;
+    const cleanMission = editGardenMission.trim() || activeGarden.mission;
+    const updatedFlowers =
+      cleanMission !== activeGarden.mission
+        ? buildFlowersForNewGarden(cleanName, cleanMission)
+        : activeGarden.flowers;
+
+    setGardens((prev) =>
+      prev.map((g) =>
+        g.id === activeGarden.id
+          ? {
+              ...g,
+              name: cleanName,
+              accessChannel: cleanAccess,
+              mission: cleanMission,
+              beeCount: editGardenBeeCount,
+              flowers: updatedFlowers,
+            }
+          : g
+      )
+    );
+    setGardenSetupSavedNotice(true);
+    window.setTimeout(() => setGardenSetupSavedNotice(false), 2600);
+  };
+
+  // Incubate a new scout in Phase 1 of the Incubator Kanban (persisted in SQLite scouts + identity_triads)
+  const handleIncubateNewBee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextScoutNumber = String(colonyBees.length + 1).padStart(3, "0");
+    const picked = newBeeName.trim() || `Scout-${nextScoutNumber}`;
     const temperamentNotes: Record<typeof newBeeTemperament, string> = {
       Explorer: "Explores open questions and alternative branches.",
       Direct: "Moves straight toward checkout and delivery SLAs.",
       Auditor: "Verifies account gates, shipping rules, and receipts.",
       Coupons: "Audits promo codes, CPF limits, and bag thresholds.",
     };
-    const newId = `bee-${Date.now()}`;
+
+    const createdRecord = await incubateScout({
+      name: picked,
+      role: newBeeTemperament,
+      channel: "WhatsApp",
+      mission_focus: temperamentNotes[newBeeTemperament],
+    });
+
+    const newId =
+      createdRecord?.scout_id ?? `bee-${picked.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
     const newBee: PixelBeeActor = {
       id: newId,
       name: picked,
@@ -546,7 +1577,12 @@ export const HiveWorkspace: React.FC = () => {
       carryingPollen: false,
       phaseOffset: (colonyBees.length * 1.3) % 6,
     };
-    setColonyBees((prev) => [newBee, ...prev]);
+    setColonyBees((prev) => {
+      if (prev.some((b) => b.id === newId)) {
+        return prev;
+      }
+      return [newBee, ...prev];
+    });
     setBeeChecklists((prev) => ({
       ...prev,
       [newId]: DEFAULT_CHECKLISTS_BY_STATE.INCUBATING.map((item, idx) => ({
@@ -573,6 +1609,7 @@ export const HiveWorkspace: React.FC = () => {
         ),
       };
     });
+    void toggleScoutChecklist(beeId, itemId);
   };
 
   // Transition a Scout between states (used by both Queen's Chamber Kanban & Incubator Kanban)
@@ -646,6 +1683,8 @@ export const HiveWorkspace: React.FC = () => {
         })),
       }));
     }
+
+    void transitionScoutState(beeId, nextState);
   };
 
   // Separate Swarm scouts (Active + Standby) vs Incubator scouts (Cocoon, Warmup, Adult Recovery)
@@ -665,19 +1704,46 @@ export const HiveWorkspace: React.FC = () => {
       ? gardens.find((g) => g.id === route.sub) ?? gardens[0]
       : gardens[0];
 
-  // Bind active garden bees to the garden's flower stages
-  const activeGardenBees = colonyBees
-    .slice(0, activeGarden.beeCount)
+  // Bind ONLY genuinely active field bees (ACTIVE_EXTERNAL) to their assigned flower stage
+  const activeFieldBees = colonyBees.filter(
+    (bee) => bee.state === "ACTIVE_EXTERNAL"
+  );
+  const activeGardenBees = activeFieldBees
+    .slice(0, Math.max(activeGarden.beeCount, activeFieldBees.length))
     .map((bee, idx) => {
-      const targetFlower =
-        activeGarden.flowers[idx % activeGarden.flowers.length] ??
+      const aliasMap: Record<string, string> = {
+        "product-discovery": "front-1-surface",
+        "bag-review": "front-2-routing",
+        "bag-coupon": "front-2-routing",
+        "delivery-payment": "front-3-fanout",
+        "delivery-pickup": "front-3-fanout",
+        "identification": "front-4-state-auth",
+        "account-verification": "front-4-state-auth",
+        "order-confirmation": "front-5-stress",
+        "stage-1": "front-1-surface",
+        "stage-2": "front-2-routing",
+        "stage-3": "front-3-fanout",
+        "stage-4": "front-4-state-auth",
+        "stage-5": "front-5-stress",
+      };
+      const normalizedFlowerId = aliasMap[bee.flowerId] ?? bee.flowerId;
+      const matchedFlower =
+        activeGarden.flowers.find((f) => f.id === normalizedFlowerId) ??
+        (activeFieldBees.length > 1
+          ? activeGarden.flowers[idx % activeGarden.flowers.length]
+          : activeGarden.flowers.find((f) => f.status !== "descoberto") ??
+            activeGarden.flowers[activeGarden.flowers.length - 1]) ??
         activeGarden.flowers[0];
       return {
         ...bee,
-        flowerId: targetFlower.id,
-        activity: targetFlower.name,
+        flowerId: matchedFlower.id,
+        activity: matchedFlower.name,
       };
     });
+
+  const validatedFlowersCount = activeGarden.flowers.filter(
+    (f) => f.status === "descoberto"
+  ).length;
 
   const selectedBee =
     activeGardenBees.find((b) => b.id === selectedBeeId) ??
@@ -686,8 +1752,149 @@ export const HiveWorkspace: React.FC = () => {
 
   const selectedFlower =
     activeGarden.flowers.find((f) => f.id === selectedFlowerId) ??
-    activeGarden.flowers.find((f) => f.id === selectedBee.flowerId) ??
+    activeGarden.flowers.find((f) => f.id === selectedBee?.flowerId) ??
     activeGarden.flowers[0];
+
+  const validRecentTurns = (snapshot.recent_turns ?? []).filter(
+    (turn) =>
+      !isMockedLegacyText(turn.response_received) &&
+      !isMockedLegacyText(turn.prompt_sent)
+  );
+
+  const realFieldJournalEntries = (() => {
+    const entries: Array<{
+      id: string;
+      scoutId: string;
+      scoutName: string;
+      scoutRole: string;
+      state: PixelBeeActor["state"];
+      jitter: HumanJitterPhase;
+      carryingPollen: boolean;
+      stageLabel: string;
+      badgeLabel: string;
+      isField: boolean;
+      detail: string;
+      timestamp: string;
+    }> = [];
+
+    validRecentTurns.forEach((turn, idx) => {
+      const matchedBee =
+        colonyBees.find((b) => b.id === turn.scout_id) ??
+        INITIAL_COLONY_BEES.find((b) => b.id === turn.scout_id);
+      const isField = (matchedBee?.state ?? "ACTIVE_EXTERNAL") === "ACTIVE_EXTERNAL";
+      const rawStage =
+        matchedBee?.activity ?? turn.garden_target_id ?? turn.mission_id ?? "1. Discovery";
+      entries.push({
+        id: `turn-${turn.turn_id ?? idx}`,
+        scoutId: turn.scout_id,
+        scoutName: matchedBee?.name ?? turn.scout_id,
+        scoutRole: matchedBee?.role ?? "Explorer",
+        state: matchedBee?.state ?? "ACTIVE_EXTERNAL",
+        jitter: matchedBee?.jitter ?? "idle",
+        carryingPollen: matchedBee?.carryingPollen ?? true,
+        stageLabel: String(rawStage).replace(/_/g, " "),
+        badgeLabel: "VERIFIED TURN",
+        isField,
+        detail: turn.prompt_sent
+          ? `Prompt: "${turn.prompt_sent}" -> Reply: "${turn.response_received}"`
+          : turn.response_received,
+        timestamp: turn.timestamp ? turn.timestamp.slice(11, 19) : "--:--:--",
+      });
+    });
+
+    if (entries.length === 0) {
+      const operationalLogs = (snapshot.work_log ?? []).filter(
+        (entry) =>
+          !isMockedLegacyText(entry.message) &&
+          entry.event_type !== "SURGICAL_CALIBRATION" &&
+          entry.event_type !== "ZERO_STATE_RESET"
+      );
+      operationalLogs.slice(0, 8).forEach((entry, idx) => {
+        const metaScoutId =
+          typeof entry.metadata?.scout_id === "string"
+            ? entry.metadata.scout_id
+            : "";
+        const normalizedMetaId = metaScoutId.toLowerCase();
+        const matchedBee = colonyBees.find(
+          (b) =>
+            b.id === metaScoutId ||
+            b.id.toLowerCase() === `bee-${normalizedMetaId}` ||
+            b.name.toLowerCase() === normalizedMetaId ||
+            entry.actor.includes(b.name) ||
+            entry.message.includes(b.name)
+        );
+        const stepNum =
+          typeof entry.metadata?.current_step === "number"
+            ? entry.metadata.current_step
+            : null;
+        const formattedEvent = entry.event_type.replace(/_/g, " ");
+        const resolvedStageLabel =
+          stepNum !== null
+            ? `Passo ${stepNum}/3 · ${matchedBee?.activity ?? "Auth Gate"}`
+            : matchedBee?.activity ??
+              (typeof entry.metadata?.room_id === "string"
+                ? entry.metadata.room_id.replace(/_/g, " ")
+                : entry.actor || formattedEvent);
+        entries.push({
+          id: `log-${entry.log_id ?? idx}`,
+          scoutId: matchedBee?.id ?? (metaScoutId || "queen"),
+          scoutName: matchedBee?.name ?? entry.actor,
+          scoutRole: matchedBee?.role ?? formattedEvent,
+          state: matchedBee?.state ?? "INCUBATING",
+          jitter: matchedBee?.jitter ?? "idle",
+          carryingPollen: matchedBee?.carryingPollen ?? false,
+          stageLabel: resolvedStageLabel,
+          badgeLabel: formattedEvent,
+          isField: matchedBee?.state === "ACTIVE_EXTERNAL",
+          detail: entry.message,
+          timestamp: entry.timestamp ? entry.timestamp.slice(11, 19) : "--:--:--",
+        });
+      });
+    }
+
+    return entries;
+  })();
+
+  const isZeroState =
+    colonyBees.length === 0 && realFieldJournalEntries.length === 0;
+
+  const matchesBeeIdentifier = (b: PixelBeeActor, targetIdOrName: string) => {
+    const clean = targetIdOrName.trim().toLowerCase();
+    const aliasToCanonical: Record<string, string> = {
+      maya: "scout-001",
+      bia: "scout-002",
+      luna: "scout-003",
+      nina: "scout-004",
+      flora: "scout-005",
+      aurora: "scout-006",
+      iris: "scout-007",
+      clara: "scout-008",
+      "s-1": "scout-001",
+      "s-2": "scout-002",
+      "s-3": "scout-003",
+      "s-4": "scout-004",
+      "s-5": "scout-005",
+      "s-6": "scout-006",
+      "s-7": "scout-007",
+      "s-8": "scout-008",
+    };
+    const canonical = aliasToCanonical[clean] ?? clean;
+    return (
+      b.id.toLowerCase() === canonical ||
+      b.name.toLowerCase() === canonical ||
+      `bee-${b.name.toLowerCase()}` === canonical
+    );
+  };
+
+  const profileModalBee = profileModalBeeId
+    ? (route.macro === "gardens"
+        ? activeGardenBees.find((b) =>
+            matchesBeeIdentifier(b, profileModalBeeId)
+          )
+        : undefined) ??
+      colonyBees.find((b) => matchesBeeIdentifier(b, profileModalBeeId)) ??
+      null
+    : null;
 
   return (
     <div className="hf-app-window" data-chrome="paper">
@@ -973,12 +2180,224 @@ export const HiveWorkspace: React.FC = () => {
               </div>
             </nav>
           </div>
+
+          <div
+            className="hf-sidebar-bottom"
+            style={{
+              position: "relative",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            {showUpdateToast && (
+              <div
+                ref={updateToastRef}
+                {...({ popover: "manual" } as any)}
+                role="status"
+                aria-live="polite"
+                style={{
+                  position: "fixed",
+                  left: 16,
+                  bottom: 64,
+                  margin: 0,
+                  width: 268,
+                  padding: "12px 16px",
+                  borderRadius: 16,
+                  background: "#F5F3EE",
+                  border: "1px solid rgba(25, 25, 24, 0.12)",
+                  boxShadow: "0 12px 32px rgba(25, 25, 24, 0.14)",
+                  color: "#191918",
+                  fontSize: 12.5,
+                  lineHeight: 1.45,
+                  fontWeight: 500,
+                  zIndex: 9999,
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <span>
+                  Downloading the update. Agents Swarm restarts by itself, and
+                  you won&apos;t lose anything.
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close update notification"
+                  {...({ popovertargetaction: "hide" } as any)}
+                  onClick={() => setShowUpdateToast(false)}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "rgba(25, 25, 24, 0.45)",
+                    cursor: "pointer",
+                    fontSize: 14,
+                    lineHeight: 1,
+                    padding: 2,
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className={`hf-sidebar-link ${
+                route.macro === "settings" ? "is-active" : ""
+              }`}
+              onClick={() => navigate({ macro: "settings", sub: "onboarding" })}
+              style={{ flex: 1 }}
+            >
+              <span className="hf-sidebar-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+                  <circle
+                    cx="9"
+                    cy="9"
+                    r="2.4"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  />
+                  <path
+                    d="M9 2.2V4M9 14V15.8M2.2 9H4M14 9H15.8M4.2 4.2L5.5 5.5M12.5 12.5L13.8 13.8M13.8 4.2L12.5 5.5M5.5 12.5L4.2 13.8"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </span>
+              <span className="hf-sidebar-label">Settings</span>
+            </button>
+
+            {(systemUpdateAvailable ||
+              systemUpdateState === "updating" ||
+              systemUpdateState === "restarting" ||
+              systemUpdateState === "done") && (
+              <button
+                type="button"
+                onClick={() => void handleApplySystemUpdate()}
+                title={
+                  systemUpdateState === "updating" ||
+                  systemUpdateState === "restarting"
+                    ? `Atualizando Agents Swarm (${systemUpdateProgress}%)...`
+                    : `Atualização disponível (${systemUpdateChangedCount} arquivo(s)). Clique para atualizar sem perder nada.`
+                }
+                aria-label="Update Agents Swarm"
+                style={{
+                  position: "relative",
+                  width: 34,
+                  height: 34,
+                  borderRadius: "50%",
+                  border: "none",
+                  padding: 0,
+                  background: "#127347",
+                  color: "#FFFFFF",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                  boxShadow: "0 2px 8px rgba(18, 115, 71, 0.28)",
+                }}
+              >
+                <svg
+                  width="34"
+                  height="34"
+                  viewBox="0 0 34 34"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    transform: "rotate(-90deg)",
+                  }}
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="17"
+                    cy="17"
+                    r="14.5"
+                    fill="none"
+                    stroke="rgba(255, 255, 255, 0.22)"
+                    strokeWidth="2.4"
+                  />
+                  <circle
+                    cx="17"
+                    cy="17"
+                    r="14.5"
+                    fill="none"
+                    stroke="#6EE7B7"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeDasharray={91.1}
+                    strokeDashoffset={
+                      91.1 -
+                      (91.1 *
+                        (systemUpdateState === "idle"
+                          ? 100
+                          : Math.min(100, Math.max(8, systemUpdateProgress)))) /
+                        100
+                    }
+                  />
+                </svg>
+                <span
+                  style={{
+                    position: "relative",
+                    fontSize: 10,
+                    fontWeight: 800,
+                    letterSpacing: "-0.02em",
+                  }}
+                >
+                  {systemUpdateState === "updating" ||
+                  systemUpdateState === "restarting" ||
+                  systemUpdateState === "done"
+                    ? `${systemUpdateProgress}%`
+                    : "↑"}
+                </span>
+              </button>
+            )}
+          </div>
         </aside>
 
         {/* ==================================================================
             MAIN WORKSPACE STAGE
             ================================================================== */}
         <main className="hf-stage">
+          {/* ================================================================
+              SETTINGS SCREEN (HYPERFRAMES SHELL + 2-STEP GLOBAL TOOL SETUP)
+              ================================================================ */}
+          {route.macro === "settings" && (
+            <HiveSettingsView
+              initialTab={route.sub}
+              initialOnboardingStep={settingsOnboardingStep}
+              onTabChange={(tab) => navigate({ macro: "settings", sub: tab })}
+              disableEscapeClose={Boolean(profileModalBee || activeFooterModal)}
+              onClose={() => navigate(lastWorkspaceRoute)}
+              isZeroState={isZeroState}
+              switchingColonyMode={switchingColonyMode}
+              onResetToZeroState={handleResetToZero}
+              onLoadDemoColony={handleLoadDemoColony}
+              onSettingsSaved={(saved) => {
+                if (
+                  saved.target_active_scouts === 3 ||
+                  saved.target_active_scouts === 5 ||
+                  saved.target_active_scouts === 8
+                ) {
+                  setNewGardenBeeCount(saved.target_active_scouts);
+                }
+              }}
+              onOpenNewGardenSetup={() => {
+                navigate({ macro: "gardens", sub: "new" });
+              }}
+              onLaunchSwarmInGarden={async () => {
+                await sendTerminalCommand("/target lu-magalu-wa");
+                await fetchSnapshot();
+                const targetGardenId = gardens[0]?.id ?? "sandbox";
+                navigate({ macro: "gardens", sub: targetGardenId });
+              }}
+            />
+          )}
+
           {/* ================================================================
               HIVE -> 1. QUEEN'S CHAMBER (THRONE + HIVE ORCHESTRATION KANBAN)
               ================================================================ */}
@@ -990,14 +2409,28 @@ export const HiveWorkspace: React.FC = () => {
 
               <ComputerUseBanner
                 activeScoutsCount={swarmBees.length}
-                mappedCount={activeGarden.flowers.length}
-                onPrimaryClick={() =>
-                  navigate({ macro: "gardens", sub: gardens[0].id })
+                mappedCount={
+                  activeGarden.flowers.filter((f) => f.status === "descoberto")
+                    .length
                 }
+                bees={colonyBees}
+                onSelectBee={(beeName) => openBeeProfile(beeName)}
+                onSelectChamber={(chamber) => {
+                  if (chamber === "incubator" || chamber === "recovery") {
+                    navigate({ macro: "hive", sub: "incubator" });
+                  } else if (chamber === "standby" || chamber === "swarm") {
+                    navigate({ macro: "hive", sub: "swarm" });
+                  } else {
+                    document
+                      .getElementById("hive-orchestration-kanban")
+                      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                  }
+                }}
               />
 
               {/* BOTTOM: HIVE ORCHESTRATION KANBAN */}
               <section
+                id="hive-orchestration-kanban"
                 className="hf-composer-card"
                 aria-label="Hive Orchestration"
                 style={{ marginTop: 4 }}
@@ -1015,9 +2448,8 @@ export const HiveWorkspace: React.FC = () => {
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(4, minmax(210px, 1fr))",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(205px, 1fr))",
                     gap: 12,
-                    overflowX: "auto",
                     paddingBottom: 4,
                   }}
                 >
@@ -1035,6 +2467,9 @@ export const HiveWorkspace: React.FC = () => {
                         ),
                         nextLabel: "To Standby →",
                         nextState: "STANDBY_READY" as const,
+                        emptyTitle: "No Scouts in Cocoon / Warmup",
+                        emptyHint:
+                          "Newborn scouts start here for credential binding and P2P warmup before joining Standby.",
                       },
                       {
                         key: "standby",
@@ -1046,6 +2481,9 @@ export const HiveWorkspace: React.FC = () => {
                         ),
                         nextLabel: "To Garden →",
                         nextState: "ACTIVE_EXTERNAL" as const,
+                        emptyTitle: "Standby Pool Empty",
+                        emptyHint:
+                          "Matured scouts wait here ready for Queen dispatch into a target Garden.",
                       },
                       {
                         key: "active",
@@ -1057,6 +2495,9 @@ export const HiveWorkspace: React.FC = () => {
                         ),
                         nextLabel: "To Recovery →",
                         nextState: "QUARANTINED" as const,
+                        emptyTitle: "No Scouts in Field",
+                        emptyHint:
+                          "Scouts dispatched to a Garden probe WhatsApp flows in pairs and log verified turns.",
                       },
                       {
                         key: "recovery",
@@ -1068,6 +2509,9 @@ export const HiveWorkspace: React.FC = () => {
                         ),
                         nextLabel: "To Standby →",
                         nextState: "STANDBY_READY" as const,
+                        emptyTitle: "0 Scouts in Cooldown",
+                        emptyHint:
+                          "Returned field scouts rest here for thermal cooldown and session renewal.",
                       },
                     ] as const
                   ).map((col) => (
@@ -1122,103 +2566,199 @@ export const HiveWorkspace: React.FC = () => {
                           display: "flex",
                           flexDirection: "column",
                           gap: 8,
+                          flex: 1,
                         }}
                       >
-                        {col.bees.map((bee) => (
+                        {col.bees.length === 0 ? (
                           <div
-                            key={bee.id}
                             style={{
-                              background: "#FFFFFF",
-                              border: "1px solid var(--line)",
+                              padding: "14px 12px",
                               borderRadius: 10,
-                              padding: "10px 11px",
+                              border: "1px dashed rgba(25, 25, 24, 0.14)",
+                              background: "rgba(255, 255, 255, 0.65)",
                               display: "flex",
                               flexDirection: "column",
-                              gap: 6,
+                              justifyContent: "space-between",
+                              gap: 10,
+                              flex: 1,
                             }}
                           >
+                            <div>
+                              <div
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  color: "var(--ink)",
+                                  marginBottom: 4,
+                                }}
+                              >
+                                {col.emptyTitle}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 11,
+                                  color: "var(--ink3)",
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                {col.emptyHint}
+                              </div>
+                            </div>
+
+                            {col.key === "incubating" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleQuickIncubateFirstScout()
+                                }
+                                style={{
+                                  alignSelf: "flex-start",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  color: "#005A3C",
+                                  background: "rgba(0, 122, 83, 0.10)",
+                                  border: "1px solid rgba(0, 122, 83, 0.24)",
+                                  borderRadius: 6,
+                                  padding: "4px 9px",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                + Incubate Scout
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          col.bees.map((bee) => (
                             <div
+                              key={bee.id}
+                              onClick={() => openBeeProfile(bee.id)}
                               style={{
+                                background: "#FFFFFF",
+                                border: "1px solid var(--line)",
+                                borderRadius: 10,
+                                padding: "10px 11px",
                                 display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
+                                flexDirection: "column",
                                 gap: 6,
+                                cursor: "pointer",
                               }}
                             >
                               <div
                                 style={{
                                   display: "flex",
                                   alignItems: "center",
-                                  gap: 7,
+                                  justifyContent: "space-between",
+                                  gap: 6,
                                 }}
                               >
-                                <ScoutBeeGlyph
-                                  size={20}
-                                  mood={
-                                    bee.state === "QUARANTINED"
-                                      ? "sleepy"
-                                      : "focused"
-                                  }
-                                  carryingPollen={bee.carryingPollen}
-                                />
-                                <span
+                                <div
                                   style={{
-                                    fontWeight: 700,
-                                    fontSize: 13,
-                                    color: "var(--ink)",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 7,
                                   }}
                                 >
-                                  {bee.name}
+                                  <ScoutBeeGlyph
+                                    size={24}
+                                    state={bee.state}
+                                    jitter={bee.jitter}
+                                    mood={
+                                      bee.state === "QUARANTINED"
+                                        ? "sleepy"
+                                        : "focused"
+                                    }
+                                    carryingPollen={bee.carryingPollen}
+                                  />
+                                  <span
+                                    style={{
+                                      fontWeight: 700,
+                                      fontSize: 13,
+                                      color: "var(--ink)",
+                                    }}
+                                  >
+                                    {bee.name}
+                                  </span>
+                                </div>
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    color: col.badgeColor,
+                                    background: col.badgeBg,
+                                    padding: "2px 6px",
+                                    borderRadius: 6,
+                                  }}
+                                >
+                                  {bee.state === "ACTIVE_EXTERNAL" &&
+                                  bee.jitter !== "idle"
+                                    ? bee.jitter.toUpperCase()
+                                    : `Day ${bee.daysAlive}`}
                                 </span>
                               </div>
-                              <span
+
+                              <div
                                 style={{
-                                  fontSize: 10.5,
-                                  fontWeight: 700,
-                                  color: col.badgeColor,
-                                  background: col.badgeBg,
-                                  padding: "2px 6px",
-                                  borderRadius: 6,
+                                  fontSize: 11.5,
+                                  color: "var(--ink2)",
+                                  lineHeight: 1.35,
                                 }}
                               >
-                                {bee.state === "ACTIVE_EXTERNAL"
-                                  ? bee.jitter.toUpperCase()
-                                  : `Day ${bee.daysAlive}`}
-                              </span>
-                            </div>
+                                {bee.activity}
+                              </div>
 
-                            <div
-                              style={{
-                                fontSize: 11.5,
-                                color: "var(--ink2)",
-                                lineHeight: 1.35,
-                              }}
-                            >
-                              {bee.activity}
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  marginTop: 2,
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openBeeProfile(bee.id);
+                                  }}
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: "var(--ink)",
+                                    background: "#FAF9F5",
+                                    border: "1px solid var(--line-strong)",
+                                    borderRadius: 6,
+                                    padding: "3px 8px",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Profile
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleTransitionBeeState(
+                                      bee.id,
+                                      col.nextState
+                                    );
+                                  }}
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: "var(--accent-ink)",
+                                    background: "rgba(0, 122, 83, 0.08)",
+                                    border: "1px solid rgba(0, 122, 83, 0.18)",
+                                    borderRadius: 6,
+                                    padding: "3px 8px",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  {col.nextLabel}
+                                </button>
+                              </div>
                             </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleTransitionBeeState(bee.id, col.nextState)
-                              }
-                              style={{
-                                marginTop: 2,
-                                alignSelf: "flex-start",
-                                fontSize: 11,
-                                fontWeight: 700,
-                                color: "var(--accent-ink)",
-                                background: "rgba(0, 122, 83, 0.08)",
-                                border: "1px solid rgba(0, 122, 83, 0.18)",
-                                borderRadius: 6,
-                                padding: "3px 8px",
-                                cursor: "pointer",
-                              }}
-                            >
-                              {col.nextLabel}
-                            </button>
-                          </div>
-                        ))}
+                          ))
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1237,121 +2777,362 @@ export const HiveWorkspace: React.FC = () => {
               </div>
 
               <section className="hf-gallery-shell">
-                <div
-                  className="hf-gallery-grid"
-                  style={{
-                    gridTemplateColumns: "repeat(auto-fill, minmax(265px, 1fr))",
-                  }}
-                >
-                  {swarmBees.map((bee) => (
-                    <div key={bee.id} className="hf-discovery-card">
-                      <BeeHabitatMiniCanvas bee={bee} />
-
+                {swarmBees.length === 0 ? (
+                  <div
+                    className="hf-composer-card"
+                    style={{
+                      padding: "20px 22px",
+                      border: "1px dashed rgba(25, 25, 24, 0.2)",
+                      background:
+                        "linear-gradient(180deg, rgba(250, 249, 245, 0.96), rgba(255, 255, 255, 0.96))",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 12,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 10,
+                      }}
+                    >
                       <div
                         style={{
                           display: "flex",
                           alignItems: "center",
-                          justifyContent: "space-between",
-                          marginTop: 4,
+                          gap: 10,
                         }}
                       >
-                        <div style={{ fontWeight: 700, fontSize: 15 }}>
-                          {bee.name} · {bee.role}
+                        <ScoutBeeGlyph size={26} mood="focused" />
+                        <div>
+                          <div
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 800,
+                              color: "var(--ink)",
+                            }}
+                          >
+                            Swarm Standby &amp; Field Roster is Empty (0 Scouts)
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: "var(--ink2)",
+                              marginTop: 2,
+                            }}
+                          >
+                            <strong>Current state:</strong> No Scouts have
+                            graduated from the Incubator to{" "}
+                            <code>Standby Pool</code> or <code>In Field</code>{" "}
+                            yet.
+                          </div>
                         </div>
-                        <span
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 600,
-                            color: "var(--accent-ink)",
-                          }}
-                        >
-                          {bee.healthLabel}
-                        </span>
-                      </div>
-
-                      <div style={{ fontSize: 12.5, color: "var(--ink2)" }}>
-                        {bee.activity}
                       </div>
 
                       <div
                         style={{
                           display: "flex",
                           alignItems: "center",
-                          justifyContent: "space-between",
-                          marginTop: 6,
-                          paddingTop: 8,
-                          borderTop: "1px solid var(--line)",
+                          gap: 8,
+                          flexWrap: "wrap",
                         }}
                       >
-                        <span
-                          style={{
-                            fontSize: 11,
-                            color: "var(--ink3)",
-                            fontWeight: 600,
-                          }}
-                        >
-                          Day {bee.daysAlive}
-                        </span>
                         <button
                           type="button"
                           onClick={() =>
-                            handleTransitionBeeState(bee.id, "QUARANTINED")
+                            navigate({ macro: "hive", sub: "incubator" })
                           }
                           style={{
-                            fontSize: 11,
+                            padding: "6px 12px",
+                            borderRadius: 8,
+                            border: "1px solid rgba(0, 122, 83, 0.28)",
+                            background: "#007A53",
+                            color: "#FFFFFF",
+                            fontSize: 12,
                             fontWeight: 700,
-                            color: "#9A3412",
-                            background: "rgba(234, 88, 12, 0.10)",
-                            border: "1px solid rgba(234, 88, 12, 0.22)",
-                            borderRadius: 6,
-                            padding: "3px 8px",
                             cursor: "pointer",
                           }}
                         >
-                          Recovery →
+                          Open Incubator →
                         </button>
                       </div>
                     </div>
-                  ))}
-                </div>
 
-                {/* FIELD JOURNAL */}
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "var(--ink3)",
+                        lineHeight: 1.45,
+                        paddingTop: 8,
+                        borderTop: "1px solid var(--line)",
+                      }}
+                    >
+                      <strong>Where it can go:</strong> Once a Scout completes{" "}
+                      <em>Wax Cocoon</em> (credential + route binding) and{" "}
+                      <em>Sandbox Warmup</em> (natural P2P cadence), promote it
+                      to <strong>Standby Pool</strong> or dispatch it{" "}
+                      <strong>In Field</strong> to audit WhatsApp journeys in
+                      pairs.
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className="hf-gallery-grid"
+                    style={{
+                      gridTemplateColumns:
+                        "repeat(auto-fill, minmax(265px, 1fr))",
+                    }}
+                  >
+                    {swarmBees.map((bee) => (
+                      <div
+                        key={bee.id}
+                        className="hf-discovery-card"
+                        onClick={() => openBeeProfile(bee.id)}
+                        style={{ cursor: "pointer" }}
+                      >
+                        <BeeHabitatMiniCanvas bee={bee} />
+
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            marginTop: 4,
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, fontSize: 15 }}>
+                            {bee.name} · {bee.activeTaskBadge || bee.role}
+                          </div>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: "var(--accent-ink)",
+                            }}
+                          >
+                            {bee.healthLabel}
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: 12.5, color: "var(--ink2)" }}>
+                          {bee.activity}
+                        </div>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            marginTop: 6,
+                            paddingTop: 8,
+                            borderTop: "1px solid var(--line)",
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: "var(--ink3)",
+                              fontWeight: 600,
+                            }}
+                          >
+                            Day {bee.daysAlive}
+                          </span>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openBeeProfile(bee.id);
+                              }}
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: "var(--accent-ink)",
+                                background: "rgba(0, 122, 83, 0.10)",
+                                border: "1px solid rgba(0, 122, 83, 0.24)",
+                                borderRadius: 6,
+                                padding: "3px 8px",
+                                cursor: "pointer",
+                              }}
+                            >
+                              Profile
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleTransitionBeeState(bee.id, "QUARANTINED");
+                              }}
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: "#9A3412",
+                                background: "rgba(234, 88, 12, 0.10)",
+                                border: "1px solid rgba(234, 88, 12, 0.22)",
+                                borderRadius: 6,
+                                padding: "3px 8px",
+                                cursor: "pointer",
+                              }}
+                            >
+                              Recovery →
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* FIELD JOURNAL (REAL LEDGER TURNS & EVENTS ONLY) */}
                 <div
                   className="hf-composer-card"
                   style={{ marginTop: 8, gap: 12 }}
                 >
-                  <div className="hf-card-section-header">
+                  <div
+                    className="hf-card-section-header"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
                     <div
                       style={{ display: "flex", alignItems: "center", gap: 8 }}
                     >
                       <ScoutBeeGlyph size={20} mood="focused" />
                       <span className="hf-section-title">Field Journal</span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background:
+                            realFieldJournalEntries.length > 0
+                              ? "rgba(0, 122, 83, 0.12)"
+                              : "rgba(100, 116, 139, 0.14)",
+                          color:
+                            realFieldJournalEntries.length > 0
+                              ? "#005A3C"
+                              : "#475569",
+                        }}
+                      >
+                        {realFieldJournalEntries.length} verified entries
+                      </span>
                     </div>
                   </div>
 
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
-                  >
-                    {swarmBees.map((bee, idx) => {
-                      const isField = bee.state === "ACTIVE_EXTERNAL";
-                      const jitterLabel = isField
-                        ? bee.jitter === "reading"
-                          ? "READING"
-                          : bee.jitter === "thinking"
-                          ? "THINKING..."
-                          : "COMPOSING▋"
-                        : "STANDBY";
-                      return (
+                  {realFieldJournalEntries.length === 0 ? (
+                    <div
+                      style={{
+                        padding: "16px 18px",
+                        borderRadius: 10,
+                        border: "1px dashed rgba(25, 25, 24, 0.18)",
+                        background: "#FAF9F5",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 10,
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: "var(--ink)",
+                        }}
+                      >
+                        Field Journal is Clean — Waiting for Real WhatsApp Turns
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: "var(--ink2)",
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        <strong>Current state:</strong> No synthetic or mocked
+                        messages are injected here. Entries appear strictly when
+                        a Scout executes a real target handshake probe, records
+                        a turn in <code>honeycomb.sqlite3</code>, or transitions
+                        state.
+                      </div>
+
+                      {/* Architectural format preview so a new user knows what a real entry looks like */}
+                      <div
+                        style={{
+                          padding: "9px 12px",
+                          borderRadius: 8,
+                          background: "rgba(255, 255, 255, 0.8)",
+                          border: "1px solid var(--line)",
+                          fontSize: 11.5,
+                          color: "var(--ink3)",
+                          fontFamily: "var(--font-mono, monospace)",
+                        }}
+                      >
+                        [Expected Format] Scout-001 · VERIFIED TURN · 1.
+                        Discovery · Prompt: &quot;Oi! Quero consultar uma
+                        oferta...&quot; → Reply: &quot;Canal oficial respondeu
+                        menu inicial...&quot; · HH:MM:SS
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                          marginTop: 2,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate({ macro: "gardens", sub: "new" })
+                          }
+                          style={{
+                            padding: "5px 11px",
+                            borderRadius: 7,
+                            border: "1px solid rgba(0, 122, 83, 0.28)",
+                            background: "rgba(0, 122, 83, 0.09)",
+                            color: "#005A3C",
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Test Target Handshake Probe →
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                        overflowX: "auto",
+                      }}
+                    >
+                      {realFieldJournalEntries.map((entry) => (
                         <div
-                          key={bee.id}
+                          key={entry.id}
+                          onClick={() => openBeeProfile(entry.scoutId)}
                           style={{
                             display: "grid",
                             gridTemplateColumns:
-                              "140px 130px 150px minmax(200px, 1fr) 70px",
+                              "140px minmax(140px, 175px) minmax(130px, 165px) minmax(0, 1fr) 76px",
+                            minWidth: 640,
                             alignItems: "center",
                             gap: 12,
                             padding: "10px 14px",
@@ -1359,6 +3140,7 @@ export const HiveWorkspace: React.FC = () => {
                             background: "#FAF9F5",
                             border: "1px solid var(--line)",
                             fontSize: 12.5,
+                            cursor: "pointer",
                           }}
                         >
                           <div
@@ -1368,31 +3150,46 @@ export const HiveWorkspace: React.FC = () => {
                               gap: 8,
                               fontWeight: 700,
                               color: "var(--ink)",
+                              minWidth: 0,
                             }}
                           >
                             <ScoutBeeGlyph
-                              size={18}
+                              size={22}
+                              state={entry.state}
+                              jitter={entry.jitter}
                               mood="focused"
-                              carryingPollen={bee.carryingPollen}
+                              carryingPollen={entry.carryingPollen}
                             />
-                            <span>{bee.name}</span>
+                            <span
+                              style={{
+                                minWidth: 0,
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
+                              }}
+                            >
+                              {entry.scoutName}
+                            </span>
                           </div>
 
-                          <div>
+                          <div style={{ minWidth: 0 }}>
                             <span
                               style={{
                                 display: "inline-block",
-                                fontSize: 10.5,
+                                maxWidth: "100%",
+                                fontSize: 10,
                                 fontWeight: 700,
-                                padding: "3px 8px",
-                                borderRadius: 999,
-                                background: isField
+                                lineHeight: 1.25,
+                                padding: "4px 9px",
+                                borderRadius: 8,
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
+                                background: entry.isField
                                   ? "rgba(0, 122, 83, 0.12)"
                                   : "rgba(100, 116, 139, 0.14)",
-                                color: isField ? "#005A3C" : "#475569",
+                                color: entry.isField ? "#005A3C" : "#475569",
                               }}
                             >
-                              {jitterLabel}
+                              {entry.badgeLabel}
                             </span>
                           </div>
 
@@ -1400,13 +3197,25 @@ export const HiveWorkspace: React.FC = () => {
                             style={{
                               fontWeight: 600,
                               color: "var(--ink)",
+                              minWidth: 0,
+                              lineHeight: 1.3,
+                              overflowWrap: "anywhere",
+                              wordBreak: "break-word",
                             }}
                           >
-                            {bee.activity}
+                            {entry.stageLabel}
                           </div>
 
-                          <div style={{ color: "var(--ink2)" }}>
-                            {bee.lastMessage}
+                          <div
+                            style={{
+                              color: "var(--ink2)",
+                              lineHeight: 1.38,
+                              minWidth: 0,
+                              overflowWrap: "anywhere",
+                              wordBreak: "break-word",
+                            }}
+                          >
+                            {entry.detail}
                           </div>
 
                           <div
@@ -1415,14 +3224,15 @@ export const HiveWorkspace: React.FC = () => {
                               fontSize: 11,
                               color: "var(--ink3)",
                               fontFamily: "var(--font-mono, monospace)",
+                              whiteSpace: "nowrap",
                             }}
                           >
-                            17:4{idx + 2}:1{idx}
+                            {entry.timestamp}
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </section>
             </>
@@ -1472,8 +3282,7 @@ export const HiveWorkspace: React.FC = () => {
                       className="hf-clean-input"
                       value={newBeeName}
                       onChange={(e) => setNewBeeName(e.target.value)}
-                      placeholder="Honey, Sol, Cora, Lia..."
-                      required
+                      placeholder={`Scout-${String(colonyBees.length + 1).padStart(3, "0")} (auto-numbered if blank)`}
                     />
                   </div>
 
@@ -1511,6 +3320,652 @@ export const HiveWorkspace: React.FC = () => {
                 </form>
               )}
 
+              {/* QUEEN -> INCUBATOR AUTH-GATE CREDENTIAL POOL (SPLIT-BRAIN BYPASS & AUTO-ONBOARDING) */}
+              <section
+                className="hf-composer-card"
+                aria-label="Queen Auth-Gate Credential Pool"
+                style={{
+                  marginBottom: 14,
+                  padding: "12px 14px",
+                  border: "1px solid rgba(180, 83, 9, 0.26)",
+                  background:
+                    "linear-gradient(180deg, rgba(254, 243, 199, 0.22), rgba(255, 255, 255, 0.98))",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    marginBottom: 10,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "baseline",
+                      gap: 8,
+                      flexWrap: "wrap",
+                      minWidth: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 800,
+                        color: "var(--ink)",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Pool de Credenciais &amp; Auto-Incubação
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: "var(--ink2)",
+                      }}
+                    >
+                      <strong>1 BYOC</strong> (grafo pós-login) + <strong>N Guest/QA</strong> (E-mail · OTP IMAP · CPF Mod-11)
+                    </span>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 800,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: "rgba(180, 83, 9, 0.14)",
+                      color: "#92400E",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                    }}
+                  >
+                    ENXAME ASSIMÉTRICO · 1 BYOC + N GUEST
+                  </span>
+                </div>
+
+                {queenAuthActionNotice && (
+                  <div
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: 7,
+                      background: "rgba(0, 122, 83, 0.10)",
+                      border: "1px solid rgba(0, 122, 83, 0.25)",
+                      color: "#005A3C",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      marginBottom: 10,
+                    }}
+                  >
+                    {queenAuthActionNotice}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                    gap: 10,
+                  }}
+                >
+                  {credentialPool.map((prof) => {
+                    const isVerified = prof.auth_status === "LINKED_VERIFIED";
+                    const isEditing = editingPoolSession === prof.waha_session;
+                    const isBusy = incubatingAuthSession === prof.waha_session;
+                    const compactBadge = isVerified
+                      ? "BYOC · 5/5 ✓"
+                      : prof.current_step >= 3 ||
+                        prof.auth_status === "READY_FOR_LIVE_BINDING"
+                      ? "INCUBADA 3/3 ✓"
+                      : prof.current_step > 0
+                      ? `PASSO ${prof.current_step}/3`
+                      : "GUEST / QA ✓";
+                    const compactRole = isVerified
+                      ? "Grafo Profundo · BYOC"
+                      : "Fronteira & Guest · Sem Login";
+                    const compactTheses = isVerified
+                      ? ["Catálogo", "Frete/Cupons", "Pós-Venda"]
+                      : ["Discovery", "Auth-Wall", "Guardrails"];
+                    const cleanCpf =
+                      String(prof.cpf_value || "")
+                        .replace(/\s*\(.*\)$/, "")
+                        .trim() || "—";
+                    const rawSteps = prof.onboarding_steps || [];
+                    const compactSteps = [
+                      {
+                        id: "form_4_fields",
+                        shortTitle: "1. Identidade & CPF",
+                        status: rawSteps[0]?.status || (isVerified ? "COMPLETED" : "READY_IN_POOL"),
+                        shortSummary: isVerified
+                          ? "Conta vinculada"
+                          : rawSteps[0]?.status === "COMPLETED" || prof.current_step >= 1
+                          ? "CPF + E-mail OK"
+                          : "Pool QA pronto",
+                        tooltip: rawSteps[0]?.detail || "",
+                      },
+                      {
+                        id: "email_otp",
+                        shortTitle: "2. Verificação OTP",
+                        status: rawSteps[1]?.status || (isVerified ? "COMPLETED" : "READY_IN_POOL"),
+                        shortSummary: isVerified
+                          ? "Sessão ativa"
+                          : prof.last_otp_code
+                          ? `OTP ${prof.last_otp_code}`
+                          : "IMAP / Fila",
+                        tooltip: rawSteps[1]?.detail || "",
+                      },
+                      {
+                        id: "cep_address",
+                        shortTitle: "3. CEP & Catálogo",
+                        status: rawSteps[2]?.status || (isVerified ? "COMPLETED" : "READY_IN_POOL"),
+                        shortSummary: isVerified
+                          ? `CEP ${prof.cep} · 5/5`
+                          : `CEP ${prof.cep}`,
+                        tooltip: rawSteps[2]?.detail || "",
+                      },
+                    ];
+
+                    return (
+                      <div
+                        key={prof.profile_id}
+                        style={{
+                          background: "#FFFFFF",
+                          border: isVerified
+                            ? "1px solid rgba(0, 122, 83, 0.28)"
+                            : "1px solid rgba(180, 83, 9, 0.28)",
+                          borderRadius: 10,
+                          padding: "10px 11px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 7,
+                          minWidth: 0,
+                        }}
+                      >
+                        {/* Header: Scout Name + Compact Single-Line Status Pill */}
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            minWidth: 0,
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontWeight: 800,
+                                fontSize: 13,
+                                color: "var(--ink)",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {prof.scout_name}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 10.5,
+                                color: "var(--ink3)",
+                                fontFamily: "var(--font-mono, monospace)",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {prof.whatsapp_number} · {prof.region}
+                            </div>
+                          </div>
+                          <span
+                            title={prof.auth_badge}
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 800,
+                              padding: "2px 7px",
+                              borderRadius: 999,
+                              whiteSpace: "nowrap",
+                              flexShrink: 0,
+                              background: isVerified
+                                ? "rgba(0, 122, 83, 0.12)"
+                                : "rgba(234, 88, 12, 0.13)",
+                              color: isVerified ? "#005A3C" : "#9A3412",
+                            }}
+                          >
+                            {compactBadge}
+                          </span>
+                        </div>
+
+                        {/* Compact Role + Theses Strip */}
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: 4,
+                            padding: "4px 8px",
+                            borderRadius: 7,
+                            background: isVerified
+                              ? "rgba(0, 122, 83, 0.06)"
+                              : "rgba(180, 83, 9, 0.06)",
+                            border: isVerified
+                              ? "1px solid rgba(0, 122, 83, 0.16)"
+                              : "1px solid rgba(180, 83, 9, 0.20)",
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 800,
+                              color: isVerified ? "#005A3C" : "#92400E",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {compactRole}
+                          </span>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 3,
+                              flexWrap: "wrap",
+                            }}
+                          >
+                            {compactTheses.map((th) => (
+                              <span
+                                key={th}
+                                style={{
+                                  fontSize: 9,
+                                  fontWeight: 700,
+                                  padding: "1px 5px",
+                                  borderRadius: 4,
+                                  background: "#FFFFFF",
+                                  border: "1px solid var(--line)",
+                                  color: "var(--ink2)",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {th}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* 2x2 Credential Metadata Grid (Single-Line Values) */}
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 0.95fr)",
+                            gap: "5px 10px",
+                            padding: "6px 8px",
+                            borderRadius: 7,
+                            background: "#FAF9F5",
+                            border: "1px solid var(--line)",
+                            fontSize: 10.5,
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: 9.5,
+                                fontWeight: 700,
+                                color: "var(--ink3)",
+                              }}
+                            >
+                              E-mail Base
+                            </div>
+                            <div
+                              title={prof.email_address}
+                              style={{
+                                fontWeight: 700,
+                                color: "var(--ink)",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {prof.email_address}
+                            </div>
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: 9.5,
+                                fontWeight: 700,
+                                color: "var(--ink3)",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              CPF ({isVerified ? "Protegido" : prof.cpf_mode === "STAGING_MOD11_MOCK" ? "Mod-11" : "Pool QA"})
+                            </div>
+                            <div
+                              title={prof.cpf_value}
+                              style={{
+                                fontWeight: 700,
+                                color: "var(--ink)",
+                                fontFamily: "var(--font-mono, monospace)",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {cleanCpf}
+                            </div>
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: 9.5,
+                                fontWeight: 700,
+                                color: "var(--ink3)",
+                              }}
+                            >
+                              CEP · Nasc.
+                            </div>
+                            <div
+                              style={{
+                                fontWeight: 700,
+                                color: "var(--ink)",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {prof.cep} · {prof.birth_date}
+                            </div>
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: 9.5,
+                                fontWeight: 700,
+                                color: "var(--ink3)",
+                              }}
+                            >
+                              Código OTP
+                            </div>
+                            <div
+                              style={{
+                                fontWeight: 700,
+                                color: "var(--ink)",
+                                fontFamily: "var(--font-mono, monospace)",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {prof.last_otp_code || "IMAP / Fila"}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Compact 3-Step Single-Line Stepper */}
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 3,
+                            fontSize: 10.5,
+                          }}
+                        >
+                          {compactSteps.map((st) => {
+                            const done = st.status === "COMPLETED";
+                            const active =
+                              st.status === "IN_PROGRESS" ||
+                              st.status === "OTP_READY";
+                            return (
+                              <div
+                                key={st.id}
+                                title={st.tooltip}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 6,
+                                  padding: "3px 7px",
+                                  borderRadius: 5,
+                                  background: done
+                                    ? "rgba(0, 122, 83, 0.07)"
+                                    : active
+                                    ? "rgba(245, 184, 46, 0.16)"
+                                    : "rgba(25, 25, 24, 0.03)",
+                                  border: done
+                                    ? "1px solid rgba(0, 122, 83, 0.20)"
+                                    : active
+                                    ? "1px solid rgba(180, 83, 9, 0.28)"
+                                    : "1px solid var(--line)",
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontWeight: 700,
+                                    whiteSpace: "nowrap",
+                                    color: done
+                                      ? "#005A3C"
+                                      : active
+                                      ? "#92400E"
+                                      : "var(--ink)",
+                                  }}
+                                >
+                                  {done ? "✓ " : active ? "● " : "○ "}
+                                  {st.shortTitle}
+                                </span>
+                                <span
+                                  style={{
+                                    color: "var(--ink2)",
+                                    fontSize: 10,
+                                    fontFamily: "var(--font-mono, monospace)",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                  }}
+                                >
+                                  {st.shortSummary}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {isEditing && !isVerified && (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 5,
+                              padding: 7,
+                              borderRadius: 7,
+                              background: "#FAF9F5",
+                              border: "1px solid var(--line-strong)",
+                            }}
+                          >
+                            <input
+                              type="text"
+                              className="hf-clean-input"
+                              placeholder="E-mail da base (ex: qa.bia@seudominio.com)"
+                              value={editPoolEmail}
+                              onChange={(e) => setEditPoolEmail(e.target.value)}
+                              style={{ fontSize: 11, padding: "4px 7px" }}
+                            />
+                            <div style={{ display: "flex", gap: 5 }}>
+                              <input
+                                type="text"
+                                className="hf-clean-input"
+                                placeholder="CPF de teste ou Mod-11"
+                                value={editPoolCpf}
+                                onChange={(e) => setEditPoolCpf(e.target.value)}
+                                style={{ fontSize: 11, padding: "4px 7px", flex: 1 }}
+                              />
+                              <input
+                                type="text"
+                                className="hf-clean-input"
+                                placeholder="CEP"
+                                value={editPoolCep}
+                                onChange={(e) => setEditPoolCep(e.target.value)}
+                                style={{ fontSize: 11, padding: "4px 7px", width: 96 }}
+                              />
+                            </div>
+                            <input
+                              type="text"
+                              className="hf-clean-input"
+                              placeholder="Código OTP de 6 dígitos (opcional)"
+                              value={editPoolOtp}
+                              onChange={(e) => setEditPoolOtp(e.target.value)}
+                              style={{ fontSize: 11, padding: "4px 7px" }}
+                            />
+                            <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleSaveCredentialPoolSlot(
+                                    prof.waha_session,
+                                    false
+                                  )
+                                }
+                                style={{
+                                  padding: "4px 8px",
+                                  borderRadius: 5,
+                                  background: "#007A53",
+                                  color: "#FFFFFF",
+                                  border: "none",
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Salvar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleSaveCredentialPoolSlot(
+                                    prof.waha_session,
+                                    true
+                                  )
+                                }
+                                style={{
+                                  padding: "4px 8px",
+                                  borderRadius: 5,
+                                  background: "rgba(180, 83, 9, 0.14)",
+                                  color: "#92400E",
+                                  border: "1px solid rgba(180, 83, 9, 0.30)",
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                CPF Mod-11
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPoolSession(null)}
+                                style={{
+                                  padding: "4px 8px",
+                                  borderRadius: 5,
+                                  background: "#FFFFFF",
+                                  color: "var(--ink2)",
+                                  border: "1px solid var(--line-strong)",
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {isVerified ? (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              marginTop: "auto",
+                              padding: "4px 7px",
+                              borderRadius: 6,
+                              background: "rgba(0, 122, 83, 0.05)",
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: "#005A3C",
+                            }}
+                          >
+                            <span>🛡️ Escudo Anti-Ban 5 Camadas</span>
+                            <span style={{ fontFamily: "var(--font-mono, monospace)" }}>
+                              BYOC Protegido
+                            </span>
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              marginTop: "auto",
+                            }}
+                          >
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleQueenIncubateAuthGate(
+                                  prof.waha_session,
+                                  "PREPARE_ALL_OR_ADVANCE"
+                                )
+                              }
+                              style={{
+                                flex: 1,
+                                padding: "5px 9px",
+                                borderRadius: 6,
+                                border: "1px solid rgba(0, 122, 83, 0.32)",
+                                background: "#007A53",
+                                color: "#FFFFFF",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {isBusy
+                                ? "Incubando..."
+                                : prof.current_step >= 3
+                                ? "✓ Re-validar (3/3)"
+                                : `Auto-Incubar (${prof.current_step + 1}/3) →`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPoolSession(prof.waha_session);
+                                setEditPoolEmail(prof.email_address);
+                                setEditPoolCpf(cleanCpf);
+                                setEditPoolCpfMode(prof.cpf_mode);
+                                setEditPoolCep(prof.cep);
+                                setEditPoolOtp(prof.last_otp_code);
+                              }}
+                              style={{
+                                padding: "5px 9px",
+                                borderRadius: 6,
+                                border: "1px solid var(--line-strong)",
+                                background: "#FAF9F5",
+                                color: "var(--ink)",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              Editar Base
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
               {/* 3-PHASE INCUBATOR KANBAN (2-WORD TITLES MAX) */}
               <section
                 className="hf-gallery-shell"
@@ -1519,7 +3974,7 @@ export const HiveWorkspace: React.FC = () => {
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(3, minmax(290px, 1fr))",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
                     gap: 14,
                     alignItems: "start",
                   }}
@@ -1601,146 +4056,284 @@ export const HiveWorkspace: React.FC = () => {
                           </span>
                         </div>
 
-                        {phaseBees.map((bee) => {
-                          const checklist =
-                            beeChecklists[bee.id] ??
-                            DEFAULT_CHECKLISTS_BY_STATE[phase.state];
-                          const completedCount = checklist.filter(
-                            (c) => c.done
-                          ).length;
-                          return (
+                        {phaseBees.length === 0 ? (
+                          <div
+                            style={{
+                              padding: "12px 12px",
+                              borderRadius: 10,
+                              border: "1px dashed rgba(25, 25, 24, 0.18)",
+                              background: "rgba(255, 255, 255, 0.65)",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 6,
+                            }}
+                          >
                             <div
-                              key={bee.id}
-                              className="hf-discovery-card"
-                              style={{ margin: 0 }}
+                              style={{
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: "var(--ink)",
+                              }}
                             >
-                              <BeeHabitatMiniCanvas bee={bee} />
-
+                              {phase.state === "INCUBATING"
+                                ? "0 Scouts in Wax Cocoon"
+                                : phase.state === "SANDBOX_MATURING"
+                                ? "0 Scouts in Sandbox Warmup"
+                                : "0 Scouts in Adult Recovery"}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 11,
+                                color: "var(--ink2)",
+                                lineHeight: 1.35,
+                              }}
+                            >
+                              {phase.state === "INCUBATING"
+                                ? "Pareamento inicial de identidade e sessão WhatsApp QR."
+                                : phase.state === "SANDBOX_MATURING"
+                                ? "Validação de cadência PT-BR e latência antes do enxame."
+                                : "Repouso de Scouts para resetar limites de taxa e sessão."}
+                            </div>
+                            {phase.state === "INCUBATING" && (
                               <div
                                 style={{
                                   display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
+                                  gap: 6,
+                                  flexWrap: "wrap",
                                   marginTop: 4,
                                 }}
                               >
-                                <div style={{ fontWeight: 700, fontSize: 15 }}>
-                                  {bee.name} · {bee.role}
-                                </div>
-                                <span
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickIncubateFirstScout()}
                                   style={{
-                                    fontSize: 11,
+                                    padding: "6px 10px",
+                                    borderRadius: 7,
+                                    border: "1px solid rgba(180, 83, 9, 0.35)",
+                                    background: "rgba(245, 184, 46, 0.2)",
+                                    color: "#92400E",
+                                    fontSize: 11.5,
                                     fontWeight: 700,
-                                    color: phase.accentColor,
-                                    background: phase.accentBg,
-                                    padding: "2px 8px",
-                                    borderRadius: 999,
+                                    cursor: "pointer",
                                   }}
                                 >
-                                  {phase.state === "QUARANTINED"
-                                    ? `Day ${bee.daysAlive}`
-                                    : bee.healthLabel}
-                                </span>
+                                  + Incubate First Scout
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowIncubateForm(true)}
+                                  style={{
+                                    padding: "6px 10px",
+                                    borderRadius: 7,
+                                    border: "1px solid var(--line-strong)",
+                                    background: "#FFFFFF",
+                                    color: "var(--ink2)",
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Custom Scout...
+                                </button>
                               </div>
-
-                              {/* Checklist inside the card */}
+                            )}
+                          </div>
+                        ) : (
+                          phaseBees.map((bee) => {
+                            const checklist =
+                              beeChecklists[bee.id] ??
+                              DEFAULT_CHECKLISTS_BY_STATE[phase.state];
+                            const completedCount = checklist.filter(
+                              (c) => c.done
+                            ).length;
+                            return (
                               <div
-                                style={{
-                                  marginTop: 6,
-                                  paddingTop: 8,
-                                  borderTop: "1px solid var(--line)",
-                                  display: "flex",
-                                  flexDirection: "column",
-                                  gap: 6,
-                                }}
+                                key={bee.id}
+                                className="hf-discovery-card"
+                                style={{ margin: 0, cursor: "pointer" }}
+                                onClick={() => openBeeProfile(bee.id)}
                               >
+                                <BeeHabitatMiniCanvas bee={bee} />
+
                                 <div
                                   style={{
                                     display: "flex",
                                     alignItems: "center",
                                     justifyContent: "space-between",
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    color: "var(--ink3)",
-                                    textTransform: "uppercase",
-                                    letterSpacing: "0.04em",
+                                    marginTop: 4,
                                   }}
                                 >
-                                  <span>Checklist</span>
-                                  <span>
-                                    {completedCount}/{checklist.length}
+                                  <div style={{ fontWeight: 700, fontSize: 15 }}>
+                                    {bee.name} · {bee.activeTaskBadge || bee.role}
+                                  </div>
+                                  <span
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      color: phase.accentColor,
+                                      background: phase.accentBg,
+                                      padding: "2px 8px",
+                                      borderRadius: 999,
+                                    }}
+                                  >
+                                    {phase.state === "QUARANTINED"
+                                      ? `Day ${bee.daysAlive}`
+                                      : bee.healthLabel}
                                   </span>
                                 </div>
 
-                                {checklist.map((item) => (
-                                  <label
-                                    key={item.id}
+                                {/* Checklist inside the card */}
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  style={{
+                                    marginTop: 6,
+                                    paddingTop: 8,
+                                    borderTop: "1px solid var(--line)",
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: 6,
+                                  }}
+                                >
+                                  <div
                                     style={{
                                       display: "flex",
                                       alignItems: "center",
-                                      gap: 8,
-                                      fontSize: 12,
-                                      color: item.done
-                                        ? "var(--ink)"
-                                        : "var(--ink2)",
-                                      cursor: "pointer",
-                                      userSelect: "none",
+                                      justifyContent: "space-between",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      color: "var(--ink3)",
+                                      textTransform: "uppercase",
+                                      letterSpacing: "0.04em",
                                     }}
                                   >
-                                    <input
-                                      type="checkbox"
-                                      checked={item.done}
-                                      onChange={() =>
-                                        handleToggleChecklistItem(
-                                          bee.id,
-                                          item.id,
-                                          phase.state
-                                        )
-                                      }
+                                    <span>Checklist</span>
+                                    <span>
+                                      {completedCount}/{checklist.length}
+                                    </span>
+                                  </div>
+
+                                  {checklist.map((item) => (
+                                    <label
+                                      key={item.id}
                                       style={{
-                                        accentColor: "#007A53",
-                                        width: 14,
-                                        height: 14,
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 8,
+                                        fontSize: 12,
+                                        color: item.done
+                                          ? "var(--ink)"
+                                          : "var(--ink2)",
                                         cursor: "pointer",
-                                      }}
-                                    />
-                                    <span
-                                      style={{
-                                        fontWeight: item.done ? 600 : 400,
+                                        userSelect: "none",
                                       }}
                                     >
-                                      {item.label}
-                                    </span>
-                                  </label>
-                                ))}
-                              </div>
+                                      <input
+                                        type="checkbox"
+                                        checked={item.done}
+                                        onChange={() =>
+                                          handleToggleChecklistItem(
+                                            bee.id,
+                                            item.id,
+                                            phase.state
+                                          )
+                                        }
+                                        style={{
+                                          accentColor: "#007A53",
+                                          width: 14,
+                                          height: 14,
+                                          cursor: "pointer",
+                                        }}
+                                      />
+                                      <span
+                                        style={{
+                                          fontWeight: item.done ? 600 : 400,
+                                        }}
+                                      >
+                                        {item.label}
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleTransitionBeeState(
-                                    bee.id,
-                                    phase.nextState
-                                  )
-                                }
-                                style={{
-                                  marginTop: 6,
-                                  width: "100%",
-                                  padding: "7px 10px",
-                                  borderRadius: 8,
-                                  border: "1px solid rgba(0, 122, 83, 0.24)",
-                                  background: "rgba(0, 122, 83, 0.09)",
-                                  color: "var(--accent-ink)",
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                {phase.actionLabel}
-                              </button>
-                            </div>
-                          );
-                        })}
+                                <div
+                                  style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "auto auto 1fr",
+                                    gap: 6,
+                                    marginTop: 6,
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openBeeProfile(bee.id);
+                                    }}
+                                    style={{
+                                      padding: "7px 10px",
+                                      borderRadius: 8,
+                                      border: "1px solid var(--line-strong)",
+                                      background: "#FAF9F5",
+                                      color: "var(--ink)",
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    Profile
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSettingsOnboardingStep(2);
+                                      navigate({
+                                        macro: "settings",
+                                        sub: "onboarding",
+                                      });
+                                    }}
+                                    style={{
+                                      padding: "7px 10px",
+                                      borderRadius: 8,
+                                      border: "1px solid var(--line-strong)",
+                                      background: "#FFFFFF",
+                                      color: "var(--ink2)",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                    title="Pair WhatsApp QR session for this Scout"
+                                  >
+                                    Pair QR
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleTransitionBeeState(
+                                        bee.id,
+                                        phase.nextState
+                                      );
+                                    }}
+                                    style={{
+                                      width: "100%",
+                                      padding: "7px 10px",
+                                      borderRadius: 8,
+                                      border: "1px solid rgba(0, 122, 83, 0.24)",
+                                      background: "rgba(0, 122, 83, 0.09)",
+                                      color: "var(--accent-ink)",
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    {phase.actionLabel}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
                     );
                   })}
@@ -1750,61 +4343,179 @@ export const HiveWorkspace: React.FC = () => {
           )}
 
           {/* ================================================================
-              GARDENS -> + NEW GARDEN (SETUP & APPEND TO GARDENS LIST)
+              GARDENS -> + NEW GARDEN (GARDEN SETUP, MISSION & TARGET HANDSHAKE)
               ================================================================ */}
           {route.macro === "gardens" && route.sub === "new" && (
             <>
-              <div className="hf-screen-header">
-                <h1 className="hf-display-title">New Garden</h1>
+              <div
+                className="hf-screen-header"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <h1 className="hf-display-title">Garden Setup</h1>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: "var(--ink2)",
+                      marginTop: 4,
+                    }}
+                  >
+                    Configure a target WhatsApp channel, mission hypothesis,
+                    active Scout squad, and pre-flight handshake for this
+                    Garden.
+                  </div>
+                </div>
+              </div>
+
+              {/* Global Colony Readiness Strip (links to Settings -> Tool setup if needed) */}
+              <div
+                style={{
+                  maxWidth: 740,
+                  marginBottom: 16,
+                  padding: "11px 14px",
+                  borderRadius: 12,
+                  border: "1px solid var(--line)",
+                  background: "#FAF8F4",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span
+                    className="hf-badge ok"
+                    style={{ fontSize: 11, padding: "3px 8px" }}
+                  >
+                    Colony Infrastructure
+                  </span>
+                  <span style={{ fontSize: 12.5, color: "var(--ink2)" }}>
+                    Queen Gemini AI +{" "}
+                    <strong style={{ color: "var(--ink)" }}>
+                      {
+                        colonyBees.filter(
+                          (b) =>
+                            b.state === "STANDBY_READY" ||
+                            b.state === "ACTIVE_EXTERNAL"
+                        ).length
+                      }{" "}
+                      Scouts Ready
+                    </strong>{" "}
+                    in pool
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="hf-btn-secondary"
+                    onClick={() => {
+                      setSettingsOnboardingStep(1);
+                      navigate({ macro: "settings", sub: "onboarding" });
+                    }}
+                  >
+                    Global Tool Setup →
+                  </button>
+                  <button
+                    type="button"
+                    className="hf-btn-secondary"
+                    onClick={() => {
+                      setSettingsOnboardingStep(2);
+                      navigate({ macro: "settings", sub: "onboarding" });
+                    }}
+                  >
+                    Scout QR Fleet →
+                  </button>
+                </div>
               </div>
 
               <form
                 onSubmit={(e) => void handleCreateGarden(e)}
                 className="hf-composer-card"
-                style={{ maxWidth: 580 }}
+                style={{ maxWidth: 740 }}
               >
-                <div className="hf-field-group">
-                  <label className="hf-field-label" htmlFor="garden-name-input">
-                    Garden Name
-                  </label>
-                  <input
-                    id="garden-name-input"
-                    type="text"
-                    className="hf-clean-input"
-                    value={newGardenName}
-                    onChange={(e) => setNewGardenName(e.target.value)}
-                    placeholder="Storefront, Support, Checkout..."
-                    required
-                  />
+                {/* SECTION 1: GARDEN IDENTITY & TARGET CHANNEL */}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 14,
+                  }}
+                >
+                  <div className="hf-field-group">
+                    <label
+                      className="hf-field-label"
+                      htmlFor="garden-name-input"
+                    >
+                      1. Garden Name
+                    </label>
+                    <input
+                      id="garden-name-input"
+                      type="text"
+                      className="hf-clean-input"
+                      value={newGardenName}
+                      onChange={(e) => setNewGardenName(e.target.value)}
+                      placeholder="Storefront Checkout, Support Flow, Loyalty..."
+                      required
+                    />
+                  </div>
+
+                  <div className="hf-field-group">
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <label
+                        className="hf-field-label"
+                        htmlFor="garden-access-input"
+                      >
+                        Target WhatsApp Number / Channel
+                      </label>
+                      <span
+                        className="hf-badge"
+                        style={{ fontSize: 10.5, padding: "2px 7px" }}
+                      >
+                        {/^\+?\d{10,15}$/.test(
+                          newGardenAccess.replace(/\s+/g, "")
+                        )
+                          ? "E.164 WhatsApp Route"
+                          : "Channel / Sandbox Route"}
+                      </span>
+                    </div>
+                    <input
+                      id="garden-access-input"
+                      type="text"
+                      className="hf-clean-input"
+                      value={newGardenAccess}
+                      onChange={(e) => setNewGardenAccess(e.target.value)}
+                      placeholder="E.164 WhatsApp number (e.g. 5511999999999) or channel"
+                      required
+                    />
+                  </div>
                 </div>
 
+                {/* SECTION 2: SWARM MISSION & JOURNEY FLOWERS PREVIEW */}
                 <div className="hf-field-group">
-                  <label
-                    className="hf-field-label"
-                    htmlFor="garden-access-input"
-                  >
-                    Access Channel
+                  <label className="hf-field-label">
+                    2. Swarm Mission &amp; Journey Flowers
                   </label>
-                  <input
-                    id="garden-access-input"
-                    type="text"
-                    className="hf-clean-input"
-                    value={newGardenAccess}
-                    onChange={(e) => setNewGardenAccess(e.target.value)}
-                    placeholder="WhatsApp number, @handle, or endpoint"
-                    required
-                  />
-                </div>
-
-                <div className="hf-field-group">
-                  <label className="hf-field-label">Swarm Mission</label>
-                  <div className="hf-prompt-well" style={{ minHeight: 165 }}>
+                  <div className="hf-prompt-well" style={{ minHeight: 155 }}>
                     <textarea
                       className="hf-prompt-textarea"
-                      style={{ minHeight: 105 }}
+                      style={{ minHeight: 95 }}
                       value={newGardenMission}
                       onChange={(e) => setNewGardenMission(e.target.value)}
-                      placeholder="What should the scouts map in this garden?"
+                      placeholder="What should the Scouts map and audit in this Garden?"
                     />
 
                     <div className="hf-prompt-chips">
@@ -1845,15 +4556,74 @@ export const HiveWorkspace: React.FC = () => {
                       </div>
                     </div>
                   </div>
+
+                  {/* Preview of the 5 Journey Flowers generated for this Garden */}
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: "9px 12px",
+                      borderRadius: 10,
+                      border: "1px solid var(--line)",
+                      background: "#FAF8F4",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 6,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: "var(--ink3)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.05em",
+                      }}
+                    >
+                      Planted Flowers (5 Stages):
+                    </span>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 6,
+                      }}
+                    >
+                      {buildFlowersForNewGarden(
+                        newGardenName || "Garden",
+                        newGardenMission
+                      ).map((fl, idx) => (
+                        <span
+                          key={fl.id}
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            padding: "3px 8px",
+                            borderRadius: 999,
+                            background: "#FFFFFF",
+                            border: "1px solid var(--line)",
+                            color: "var(--ink)",
+                          }}
+                        >
+                          {idx + 1}. {fl.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
+                {/* SECTION 3: SQUAD ALLOCATION & PRE-FLIGHT TARGET HANDSHAKE PROBE */}
                 <div className="hf-seq-strip">
                   <div className="hf-seq-head">
-                    <span className="hf-seq-title">Active Scouts</span>
+                    <span className="hf-seq-title">
+                      3. Active Scouts Assigned to this Garden
+                    </span>
                   </div>
 
                   <div className="hf-squad-row">
-                    {([3, 5, 8] as const).map((num) => (
+                    {([1, 3, 5, 8] as const).map((num) => (
                       <button
                         key={num}
                         type="button"
@@ -1862,10 +4632,156 @@ export const HiveWorkspace: React.FC = () => {
                         }`}
                         onClick={() => setNewGardenBeeCount(num)}
                       >
-                        <strong>{num} scouts</strong>
+                        <strong>{num === 1 ? "1 scout" : `${num} scouts`}</strong>
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* Inline Pre-Flight Target Handshake Probe (Per-Garden) */}
+                <div
+                  style={{
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    border: "1px solid var(--line)",
+                    background: "#FAF8F4",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: "var(--ink)",
+                        }}
+                      >
+                        Pre-Flight Target Handshake Probe (Optional)
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: "var(--ink2)",
+                          lineHeight: 1.38,
+                          marginTop: 2,
+                        }}
+                      >
+                        Send an opening message to verify this Garden&apos;s
+                        target channel responds before launching the full squad.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="hf-btn-secondary"
+                      disabled={runningGardenProbe}
+                      onClick={() =>
+                        void handleRunGardenHandshakeProbe(newGardenAccess)
+                      }
+                    >
+                      {runningGardenProbe
+                        ? "Probing Target..."
+                        : "Test Target Handshake"}
+                    </button>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "140px 1fr",
+                      gap: 8,
+                    }}
+                  >
+                    <select
+                      className="hf-clean-input"
+                      style={{ height: 36, fontSize: 12 }}
+                      value={gardenProbeScoutId}
+                      onChange={(e) => setGardenProbeScoutId(e.target.value)}
+                    >
+                      {colonyBees.length === 0 ? (
+                        <option value="Scout-001">
+                          Maya (Scout-001)
+                        </option>
+                      ) : (
+                        colonyBees.map((b) => {
+                          const aliasLabels: Record<string, string> = {
+                            "Scout-001": "Maya (Scout-001)",
+                            "Scout-002": "Bia (Scout-002)",
+                            "Scout-003": "Luna (Scout-003)",
+                            "Scout-004": "Nina (Scout-004)",
+                            "Scout-005": "Flora (Scout-005)",
+                          };
+                          return (
+                            <option key={b.id} value={b.name}>
+                              {aliasLabels[b.name] ?? b.name}
+                            </option>
+                          );
+                        })
+                      )}
+                    </select>
+                    <input
+                      type="text"
+                      className="hf-clean-input"
+                      style={{ height: 36, fontSize: 12 }}
+                      value={gardenProbeMessage}
+                      onChange={(e) => setGardenProbeMessage(e.target.value)}
+                      placeholder="PT-BR opening probe message..."
+                    />
+                  </div>
+
+                  {gardenProbeResult && (
+                    <div
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        background: "#FFFFFF",
+                        border: "1px solid rgba(0, 122, 83, 0.28)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                        }}
+                      >
+                        <span
+                          className="hf-badge ok"
+                          style={{ fontSize: 10.5, padding: "2px 7px" }}
+                        >
+                          Handshake Verified ({gardenProbeResult.rtt_ms}ms)
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            color: "var(--ink3)",
+                            fontFamily: "var(--font-mono)",
+                          }}
+                        >
+                          {gardenProbeResult.scout_id} →{" "}
+                          {gardenProbeResult.target_number}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--ink)" }}>
+                        <strong>Reply:</strong>{" "}
+                        {gardenProbeResult.inbound_reply}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -1873,7 +4789,9 @@ export const HiveWorkspace: React.FC = () => {
                   className="hf-cta-btn"
                   disabled={creatingGarden}
                 >
-                  {creatingGarden ? "Creating..." : "Create Garden"}
+                  {creatingGarden
+                    ? "Planting Garden..."
+                    : "Create & Launch Garden"}
                 </button>
               </form>
             </>
@@ -1894,7 +4812,9 @@ export const HiveWorkspace: React.FC = () => {
                   gap: 10,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
+                <div
+                  style={{ display: "flex", alignItems: "baseline", gap: 12 }}
+                >
                   <h1 className="hf-display-title">{activeGarden.name}</h1>
                   <span
                     style={{
@@ -1905,22 +4825,235 @@ export const HiveWorkspace: React.FC = () => {
                   >
                     {activeGarden.accessChannel}
                   </span>
+                  <span
+                    className="hf-badge"
+                    style={{ fontSize: 11, padding: "2px 8px" }}
+                  >
+                    {activeGardenBees.length} Active / {activeGarden.beeCount}{" "}
+                    Slots
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="hf-btn-secondary"
+                    onClick={() => {
+                      if (!showActiveGardenSetup) {
+                        setEditGardenName(activeGarden.name);
+                        setEditGardenAccess(activeGarden.accessChannel);
+                        setEditGardenMission(activeGarden.mission);
+                        setEditGardenBeeCount(activeGarden.beeCount);
+                      }
+                      setShowActiveGardenSetup((prev) => !prev);
+                    }}
+                  >
+                    {showActiveGardenSetup
+                      ? "Close Garden Setup"
+                      : "Garden Setup"}
+                  </button>
                 </div>
               </div>
+
+              {/* INLINE GARDEN SETUP & TARGET HANDSHAKE DRAWER FOR THIS GARDEN */}
+              {showActiveGardenSetup && (
+                <form
+                  onSubmit={handleSaveActiveGardenSetup}
+                  className="hf-composer-card"
+                  style={{
+                    maxWidth: "100%",
+                    marginBottom: 16,
+                    padding: "16px 18px",
+                    gap: 14,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 700,
+                          color: "var(--ink)",
+                        }}
+                      >
+                        Garden Setup — {activeGarden.name}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--ink2)" }}>
+                        Per-Garden target channel, mission prompt, squad size,
+                        and pre-flight target handshake probe.
+                      </div>
+                    </div>
+                    <div
+                      style={{ display: "flex", alignItems: "center", gap: 8 }}
+                    >
+                      {gardenSetupSavedNotice && (
+                        <span className="hf-badge ok">Garden Updated</span>
+                      )}
+                      <button
+                        type="button"
+                        className="hf-btn-secondary"
+                        onClick={() => {
+                          setSettingsOnboardingStep(2);
+                          navigate({ macro: "settings", sub: "onboarding" });
+                        }}
+                      >
+                        Scout QR Fleet →
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr auto",
+                      gap: 12,
+                      alignItems: "end",
+                    }}
+                  >
+                    <div className="hf-field-group">
+                      <label className="hf-field-label">Garden Name</label>
+                      <input
+                        type="text"
+                        className="hf-clean-input"
+                        value={editGardenName}
+                        onChange={(e) => setEditGardenName(e.target.value)}
+                      />
+                    </div>
+                    <div className="hf-field-group">
+                      <label className="hf-field-label">
+                        Target WhatsApp Number / Channel
+                      </label>
+                      <input
+                        type="text"
+                        className="hf-clean-input"
+                        value={editGardenAccess}
+                        onChange={(e) => setEditGardenAccess(e.target.value)}
+                        placeholder="E.164 WhatsApp number or channel"
+                      />
+                    </div>
+                    <div className="hf-field-group">
+                      <label className="hf-field-label">Active Scouts</label>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        {([1, 3, 5, 8] as const).map((num) => (
+                          <button
+                            key={num}
+                            type="button"
+                            className={`hf-seq-tile ${
+                              editGardenBeeCount === num ? "is-filled" : ""
+                            }`}
+                            style={{ padding: "8px 12px" }}
+                            onClick={() => setEditGardenBeeCount(num)}
+                          >
+                            <strong>{num}</strong>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="hf-field-group">
+                    <label className="hf-field-label">Swarm Mission</label>
+                    <textarea
+                      className="hf-clean-input"
+                      style={{
+                        minHeight: 68,
+                        padding: "9px 12px",
+                        resize: "vertical",
+                      }}
+                      value={editGardenMission}
+                      onChange={(e) => setEditGardenMission(e.target.value)}
+                    />
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 10,
+                      paddingTop: 4,
+                      borderTop: "1px solid var(--line)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="hf-btn-secondary"
+                        disabled={runningGardenProbe}
+                        onClick={() =>
+                          void handleRunGardenHandshakeProbe(editGardenAccess)
+                        }
+                      >
+                        {runningGardenProbe
+                          ? "Probing Target..."
+                          : "Test Target Handshake"}
+                      </button>
+                      {gardenProbeResult && (
+                        <span
+                          style={{
+                            fontSize: 12,
+                            color: "var(--accent-ink)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          Verified ({gardenProbeResult.rtt_ms}ms):{" "}
+                          {gardenProbeResult.inbound_reply.slice(0, 68)}...
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="hf-btn-primary"
+                    >
+                      Save Garden Setup
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <section className="hf-gallery-shell">
                 <GardenInteractivePixelCanvas
                   mode="missao"
                   flowers={activeGarden.flowers}
                   bees={activeGardenBees}
-                  selectedBeeId={selectedBee.id}
+                  selectedBeeId={selectedBee?.id ?? ""}
                   selectedFlowerId={selectedFlower.id}
                   onSelectBee={(beeId) => {
                     setSelectedBeeId(beeId);
                     const found = activeGardenBees.find((b) => b.id === beeId);
                     if (found) setSelectedFlowerId(found.flowerId);
+                    openBeeProfile(beeId);
                   }}
                   onSelectFlower={(flowerId) => setSelectedFlowerId(flowerId)}
+                />
+
+                {/* LANGGRAPH STUDIO BLACK-BOX TOPOLOGY RECONSTRUCTION */}
+                <GardenLangGraphBlueprint
+                  gardenId={activeGarden.id}
+                  gardenName={activeGarden.name}
+                  bees={activeGardenBees}
+                  flowers={activeGarden.flowers}
+                  recentTurns={validRecentTurns}
+                  selectedFlowerId={selectedFlower.id}
+                  onSelectFlower={(flowerId) => setSelectedFlowerId(flowerId)}
+                  onOpenBeeProfile={openBeeProfile}
                 />
 
                 {/* FIELD JOURNAL */}
@@ -1930,138 +5063,572 @@ export const HiveWorkspace: React.FC = () => {
                 >
                   <div className="hf-card-section-header">
                     <div
-                      style={{ display: "flex", alignItems: "center", gap: 8 }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        width: "100%",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
                     >
-                      <BotanicalFlowerGlyph
-                        size={18}
-                        variant="search"
-                        mapped
-                      />
-                      <span className="hf-section-title">Field Journal</span>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <BotanicalFlowerGlyph
+                          size={18}
+                          variant="search"
+                          mapped
+                        />
+                        <span className="hf-section-title">Field Journal</span>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background:
+                            activeGardenBees.length > 0 || validatedFlowersCount > 0
+                              ? "rgba(0, 122, 83, 0.12)"
+                              : "rgba(100, 116, 139, 0.14)",
+                          color:
+                            activeGardenBees.length > 0 || validatedFlowersCount > 0
+                              ? "#005A3C"
+                              : "#475569",
+                        }}
+                      >
+                        {activeGardenBees.length === 0 && validatedFlowersCount === 0
+                          ? "0 Active Scouts · 5 Flowers Unmapped"
+                          : `${activeGardenBees.length} Active Scout${
+                              activeGardenBees.length === 1 ? "" : "s"
+                            } · ${validatedFlowersCount}/${
+                              activeGarden.flowers.length
+                            } Theses Validated`}
+                      </span>
                     </div>
                   </div>
 
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
-                  >
-                    {activeGardenBees.map((bee) => {
-                      const fl =
-                        activeGarden.flowers.find(
-                          (f) => f.id === bee.flowerId
-                        ) ?? activeGarden.flowers[0];
-                      const isMapped = fl.status === "descoberto";
-                      const missionBadge =
-                        bee.state === "STANDBY_READY"
-                          ? "STANDBY"
-                          : isMapped
-                          ? "MAPPED"
-                          : bee.carryingPollen
-                          ? "COLLECTING"
-                          : "VERIFYING";
-                      return (
+                  {activeGardenBees.length === 0 && validatedFlowersCount === 0 ? (
+                    <div
+                      style={{
+                        padding: "16px 18px",
+                        borderRadius: 10,
+                        border: "1px dashed rgba(25, 25, 24, 0.18)",
+                        background: "#FAF9F5",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 12,
+                      }}
+                    >
+                      <div>
                         <div
-                          key={bee.id}
-                          onClick={() => {
-                            setSelectedBeeId(bee.id);
-                            setSelectedFlowerId(fl.id);
-                          }}
                           style={{
-                            display: "grid",
-                            gridTemplateColumns:
-                              "135px 145px 130px minmax(220px, 1fr)",
-                            alignItems: "center",
-                            gap: 12,
-                            padding: "11px 14px",
-                            borderRadius: 10,
-                            background:
-                              bee.id === selectedBee.id
-                                ? "rgba(0, 122, 83, 0.06)"
-                                : "#FAF9F5",
-                            border:
-                              bee.id === selectedBee.id
-                                ? "1.5px solid rgba(0, 122, 83, 0.35)"
-                                : "1px solid var(--line)",
-                            fontSize: 12.5,
+                            fontSize: 13.5,
+                            fontWeight: 700,
+                            color: "var(--ink)",
+                          }}
+                        >
+                          {activeGarden.name} — 5 Journey Stages Planted, Waiting
+                          for First Scout Turn
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: "var(--ink2)",
+                            marginTop: 4,
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          <strong>Where you are now:</strong> The 5 stage
+                          flowers are planted in the meadow above as unmapped
+                          hypotheses (<code>[ ? ]</code>).{" "}
+                          <strong>Where this goes:</strong> Once you assign
+                          Scouts or run a handshake probe, each stage records
+                          real WhatsApp prompts, inbound replies, and consensus
+                          evidence here.
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns:
+                            "repeat(auto-fit, minmax(175px, 1fr))",
+                          gap: 8,
+                        }}
+                      >
+                        {activeGarden.flowers.map((fl) => (
+                          <div
+                            key={fl.id}
+                            onClick={() => setSelectedFlowerId(fl.id)}
+                            style={{
+                              padding: "9px 11px",
+                              borderRadius: 8,
+                              background:
+                                selectedFlower.id === fl.id
+                                  ? "rgba(0, 122, 83, 0.07)"
+                                  : "#FFFFFF",
+                              border:
+                                selectedFlower.id === fl.id
+                                  ? "1px solid rgba(0, 122, 83, 0.35)"
+                                  : "1px solid var(--line)",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 6,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  color: "var(--ink)",
+                                }}
+                              >
+                                {fl.name}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 9.5,
+                                  fontWeight: 700,
+                                  padding: "1px 6px",
+                                  borderRadius: 999,
+                                  background: "rgba(245, 184, 46, 0.2)",
+                                  color: "#92400E",
+                                }}
+                              >
+                                AWAITING SCOUT
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 11,
+                                color: "var(--ink3)",
+                                marginTop: 4,
+                                lineHeight: 1.35,
+                              }}
+                            >
+                              {fl.summary}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleQuickIncubateFirstScout()}
+                          style={{
+                            padding: "6px 12px",
+                            borderRadius: 8,
+                            border: "1px solid rgba(180, 83, 9, 0.35)",
+                            background: "rgba(245, 184, 46, 0.2)",
+                            color: "#92400E",
+                            fontSize: 12,
+                            fontWeight: 700,
                             cursor: "pointer",
                           }}
                         >
+                          + Incubate First Scout
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowActiveGardenSetup(true)}
+                          style={{
+                            padding: "6px 12px",
+                            borderRadius: 8,
+                            border: "1px solid rgba(0, 122, 83, 0.28)",
+                            background: "rgba(0, 122, 83, 0.09)",
+                            color: "#005A3C",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Configure &amp; Probe Target Channel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                        overflowX: "auto",
+                      }}
+                    >
+                      {activeGarden.flowers.map((fl, stageIdx) => {
+                        const bee =
+                          (fl.assignedScout
+                            ? activeGardenBees.find(
+                                (b) =>
+                                  b.id === fl.assignedScout ||
+                                  b.name === fl.assignedScout ||
+                                  b.id === `bee-${fl.assignedScout?.toLowerCase()}`
+                              )
+                            : undefined) ??
+                          activeGardenBees.find((b) => b.flowerId === fl.id) ??
+                          activeGardenBees[stageIdx % Math.max(1, activeGardenBees.length)] ??
+                          selectedBee ??
+                          colonyBees[0];
+                        const orderedTurns = [...validRecentTurns].reverse();
+                        const stageTurn = orderedTurns[stageIdx];
+                        const isMapped = fl.status === "descoberto";
+                        const isProbing12 =
+                          fl.status === "sondando" ||
+                          fl.resolutionState === "PROBING_1_2" ||
+                          (fl.evidenceCount ?? 0) >= 1;
+                        const isCurrentFocus =
+                          bee?.flowerId === fl.id || selectedFlower.id === fl.id;
+                        const missionBadge =
+                          fl.resolutionState === "RESOLVED_BOUNDARY_2_2"
+                            ? "2/2 BOUNDARY ✓"
+                            : isMapped
+                            ? fl.resolutionState === "RESOLVED_OPEN_2_2" ||
+                              (fl.verifiedScouts?.length ?? 0) >= 2
+                              ? "2/2 OPEN ✓"
+                              : "VALIDATED ✓"
+                            : isProbing12
+                            ? "1/2 PROBING"
+                            : isCurrentFocus
+                            ? "ACTIVE PROBE"
+                            : "PENDING THESIS";
+                        const cleanQuote = fl.agentQuote.replace(/^[“"]|[”"]$/g, "");
+                        const collectedSummary =
+                          fl.summary.startsWith("[VALIDATED")
+                            ? fl.summary
+                            : isMapped && fl.promptSent
+                            ? `Prompt: "${fl.promptSent}" → Reply: "${cleanQuote}"${fl.rttMs ? ` (${fl.rttMs}ms)` : ""}`
+                            : isMapped && stageTurn?.response_received
+                            ? `Prompt: "${stageTurn.prompt_sent}" → Reply: "${stageTurn.response_received}" (${stageTurn.timestamp.slice(11, 19)})`
+                            : fl.summary;
+                        return (
                           <div
+                            key={fl.id}
+                            onClick={() => {
+                              if (bee) {
+                                setSelectedBeeId(bee.id);
+                              }
+                              setSelectedFlowerId(fl.id);
+                              if (bee) {
+                                openBeeProfile(bee.id);
+                              }
+                            }}
                             style={{
-                              display: "flex",
+                              display: "grid",
+                              gridTemplateColumns:
+                                "175px 140px 130px minmax(220px, 1fr)",
+                              minWidth: 640,
                               alignItems: "center",
-                              gap: 8,
-                              fontWeight: 700,
-                              color: "var(--ink)",
+                              gap: 12,
+                              padding: "11px 14px",
+                              borderRadius: 10,
+                              background:
+                                fl.id === selectedFlower.id
+                                  ? "rgba(0, 122, 83, 0.06)"
+                                  : "#FAF9F5",
+                              border:
+                                fl.id === selectedFlower.id
+                                  ? "1.5px solid rgba(0, 122, 83, 0.35)"
+                                  : "1px solid var(--line)",
+                              fontSize: 12.5,
+                              cursor: "pointer",
                             }}
                           >
-                            <ScoutBeeGlyph
-                              size={19}
-                              mood="focused"
-                              carryingPollen={bee.carryingPollen}
-                            />
-                            <div>
-                              <div>{bee.name}</div>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 8,
+                                fontWeight: 700,
+                                color: "var(--ink)",
+                                minWidth: 0,
+                              }}
+                            >
+                              {bee && (
+                                <ScoutBeeGlyph
+                                  size={22}
+                                  state={bee.state}
+                                  jitter={bee.jitter}
+                                  mood="focused"
+                                  carryingPollen={isMapped || bee.carryingPollen}
+                                />
+                              )}
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    overflowWrap: "anywhere",
+                                    wordBreak: "break-word",
+                                  }}
+                                >
+                                  {(() => {
+                                    const aliasLabels: Record<string, string> = {
+                                      "Scout-001": "Maya (Scout-001)",
+                                      "Scout-002": "Bia (Scout-002)",
+                                      "Scout-003": "Luna (Scout-003)",
+                                      "Scout-004": "Nina (Scout-004)",
+                                      "Scout-005": "Flora (Scout-005)",
+                                    };
+                                    const rawName = bee?.name ?? "Scout-001";
+                                    return aliasLabels[rawName] ?? rawName;
+                                  })()}
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 500,
+                                    color: "var(--ink3)",
+                                    overflowWrap: "anywhere",
+                                    wordBreak: "break-word",
+                                  }}
+                                >
+                                  {bee?.role ?? "Catalog"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div style={{ minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontWeight: 700,
+                                  color: "var(--ink)",
+                                  overflowWrap: "anywhere",
+                                  wordBreak: "break-word",
+                                }}
+                              >
+                                {fl.name}
+                              </div>
                               <div
                                 style={{
                                   fontSize: 10.5,
-                                  fontWeight: 500,
                                   color: "var(--ink3)",
+                                  overflowWrap: "anywhere",
+                                  wordBreak: "break-word",
                                 }}
                               >
-                                {bee.role}
+                                {fl.subtitle}
                               </div>
                             </div>
-                          </div>
 
-                          <div
-                            style={{
-                              fontWeight: 700,
-                              color: "var(--ink)",
-                            }}
-                          >
-                            {fl.name}
-                          </div>
+                            <div style={{ minWidth: 0 }}>
+                              <span
+                                style={{
+                                  display: "inline-block",
+                                  maxWidth: "100%",
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  padding: "3px 8px",
+                                  borderRadius: 999,
+                                  overflowWrap: "anywhere",
+                                  wordBreak: "break-word",
+                                  background: isMapped
+                                    ? "rgba(0, 122, 83, 0.14)"
+                                    : isCurrentFocus
+                                    ? "rgba(37, 99, 235, 0.12)"
+                                    : "rgba(245, 184, 46, 0.18)",
+                                  color: isMapped
+                                    ? "#005A3C"
+                                    : isCurrentFocus
+                                    ? "#1D4ED8"
+                                    : "#B45309",
+                                }}
+                              >
+                                {missionBadge}
+                              </span>
+                            </div>
 
-                          <div>
-                            <span
+                            <div
                               style={{
-                                display: "inline-block",
-                                fontSize: 10.5,
-                                fontWeight: 700,
-                                padding: "3px 8px",
-                                borderRadius: 999,
-                                background: isMapped
-                                  ? "rgba(0, 122, 83, 0.12)"
-                                  : "rgba(245, 184, 46, 0.18)",
-                                color: isMapped ? "#005A3C" : "#B45309",
+                                color: "var(--ink2)",
+                                lineHeight: 1.35,
+                                minWidth: 0,
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
                               }}
                             >
-                              {missionBadge}
-                            </span>
+                              {collectedSummary}
+                            </div>
                           </div>
-
-                          <div
-                            style={{
-                              color: "var(--ink2)",
-                              lineHeight: 1.35,
-                            }}
-                          >
-                            {fl.summary}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </section>
             </>
           )}
+
+          {/* ================================================================
+              IN-SHELL 404 FALLBACK CARD FOR UNKNOWN CLIENT ROUTES
+              ================================================================ */}
+          {route.macro === "not_found" && (
+            <section
+              className="hf-not-found-card"
+              role="region"
+              aria-labelledby="hf-not-found-title"
+            >
+              <div className="hf-not-found-eyebrow">404 · UNMAPPED HIVE SECTOR</div>
+              <h1 id="hf-not-found-title" className="hf-not-found-title">
+                This path is outside the mapped colony
+              </h1>
+              <p className="hf-not-found-desc">
+                No chamber, garden, or settings category matches{" "}
+                <code className="hf-not-found-path">{route.path}</code>.
+              </p>
+              <div className="hf-not-found-actions">
+                <button
+                  type="button"
+                  className="hf-btn primary"
+                  onClick={() => navigate({ macro: "hive", sub: "queen" })}
+                >
+                  Return to Queen&apos;s Chamber
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* ================================================================
+              INSTITUTIONAL WORKSPACE FOOTER
+              ================================================================ */}
+          <footer className="hf-footer" role="contentinfo">
+            <div className="hf-footer-inner">
+              <span className="hf-footer-copy">
+                © {new Date().getFullYear()} Agents Swarm · Biomimetic Multi-Agent Observability
+              </span>
+              <nav className="hf-footer-links" aria-label="Institutional and documentation links">
+                <button
+                  type="button"
+                  className="hf-footer-link"
+                  onClick={() => setActiveFooterModal("terms")}
+                >
+                  Terms of Use
+                </button>
+                <span className="hf-footer-sep" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  className="hf-footer-link"
+                  onClick={() => setActiveFooterModal("privacy")}
+                >
+                  Privacy Policy
+                </button>
+                <span className="hf-footer-sep" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  className="hf-footer-link"
+                  onClick={() => setActiveFooterModal("documentation")}
+                >
+                  Documentation
+                </button>
+              </nav>
+            </div>
+          </footer>
         </main>
       </div>
+
+      {/* INSTITUTIONAL FOOTER MODAL (TERMS / PRIVACY / DOCUMENTATION) */}
+      {activeFooterModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hf-legal-modal-title"
+          className="hf-legal-modal-backdrop"
+          onClick={() => setActiveFooterModal(null)}
+        >
+          <div
+            className="hf-legal-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="hf-legal-modal-header">
+              <div>
+                <h2 id="hf-legal-modal-title" className="hf-legal-modal-title">
+                  {FOOTER_MODAL_CONTENT[activeFooterModal].title}
+                </h2>
+                <p className="hf-legal-modal-subtitle">
+                  {FOOTER_MODAL_CONTENT[activeFooterModal].subtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="hf-legal-modal-close"
+                aria-label="Close dialog"
+                onClick={() => setActiveFooterModal(null)}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="hf-legal-modal-body">
+              {FOOTER_MODAL_CONTENT[activeFooterModal].sections.map((sec) => (
+                <div key={sec.heading} className="hf-legal-modal-section">
+                  <h3 className="hf-legal-modal-heading">{sec.heading}</h3>
+                  <p className="hf-legal-modal-text">{sec.body}</p>
+                </div>
+              ))}
+            </div>
+            <div className="hf-legal-modal-footer">
+              <button
+                type="button"
+                className="hf-btn primary"
+                onClick={() => setActiveFooterModal(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* UNIVERSAL SCOUT PROFILE MODAL */}
+      {profileModalBee && (
+        <ScoutProfileModal
+          bee={profileModalBee}
+          snapshot={snapshot}
+          checklist={
+            profileModalBee.state === "INCUBATING" ||
+            profileModalBee.state === "SANDBOX_MATURING" ||
+            profileModalBee.state === "QUARANTINED"
+              ? beeChecklists[profileModalBee.id] ??
+                beeChecklists[`bee-${profileModalBee.name.toLowerCase()}`] ??
+                DEFAULT_CHECKLISTS_BY_STATE[profileModalBee.state]
+              : undefined
+          }
+          onClose={() => setProfileModalBeeId(null)}
+          onFetchProfile={fetchScoutProfile}
+          onTransitionState={async (beeId, nextState) => {
+            handleTransitionBeeState(beeId, nextState);
+          }}
+          onToggleChecklist={async (beeId, itemId) => {
+            if (
+              profileModalBee.state === "INCUBATING" ||
+              profileModalBee.state === "SANDBOX_MATURING" ||
+              profileModalBee.state === "QUARANTINED"
+            ) {
+              handleToggleChecklistItem(beeId, itemId, profileModalBee.state);
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

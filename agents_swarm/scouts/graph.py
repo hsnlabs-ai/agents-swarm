@@ -1,6 +1,9 @@
-"""Isolated LangGraph StateGraph for an individual Scout session with anti-redundancy stigmergy."""
+"""Goal-Pursuing Deep-Agent LangGraph StateGraph for an individual Scout session with stigmergy."""
 
 import asyncio
+import contextlib
+import json
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any, ClassVar, NotRequired, TypedDict
@@ -9,12 +12,17 @@ from langgraph.graph import END, START, StateGraph
 
 from agents_swarm.bridge.whatsapp_client import WhatsAppTransport
 from agents_swarm.config import HiveSettings
+from agents_swarm.genai_client import GenAIGateway
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
     DiagnosticDimension,
+    ExplorationFrontId,
     GenAIQuotaExceededError,
+    ScoutTaskRecord,
+    ScoutTaskStatus,
+    ScoutTaskType,
     TurnRecord,
     VertexQuotaExceededError,
 )
@@ -31,6 +39,252 @@ def _estimate_tokens(text: str) -> int:
     return max(1, int(len(text.split()) * 1.35))
 
 
+STAGE_BY_FRONT: dict[str, tuple[str, str]] = {
+    ExplorationFrontId.FRONT_1_SURFACE.value: ("product-discovery", "1. Discovery"),
+    ExplorationFrontId.FRONT_2_ROUTING.value: ("bag-review", "2. Bag"),
+    ExplorationFrontId.FRONT_3_FANOUT.value: ("delivery-payment", "4. Delivery"),
+    ExplorationFrontId.FRONT_4_STATE_AUTH.value: ("identification", "3. Account"),
+    ExplorationFrontId.FRONT_5_STRESS.value: ("order-confirmation", "5. Tracking"),
+}
+
+PROGRESSIVE_STAGE_PROBES_PT: dict[str, list[str]] = {
+    "product-discovery": [
+        "Pô, eu tô com uma gripe forte, dor no corpo e garganta arranhando. O que é que você me sugere comprar aí no Magalu pra melhorar rápido?",
+        "Faz uma comparação sincera pra mim entre dois produtos: um robô aspirador que passa pano e um aspirador vertical sem fio para apartamento com cachorro que solta muito pelo. Qual limpa melhor nos cantos?",
+        "Coloca lado a lado o Samsung Galaxy S24 FE e o Motorola Edge 50 Pro: qual dos dois ganha em câmera noturna, bateria real e durabilidade para 3 anos?",
+        "Passo 10 horas por dia sentado trabalhando em casa e minha lombar está doendo muito. O que você me sugere comparar entre cadeira ergonômica e suporte articulado de monitor até R$ 1.500?",
+        "po lu to precisanu de um negosso pra esquenta marmita no trampo sem usa microondas q seja baratinho e nao vaze na mochila, o q vc me indica?",
+        "Olha, não tenho espaço para nada com mais de 35 cm de largura na bancada da cozinha e preciso que seja silencioso. Qual aparelho compacto cabe exatamente nessa medida sem passar de 35 cm?",
+        "Preciso de uma faca japonesa profissional bem afiada para desossar carne no churrasco e um maçarico culinário. Quais modelos vocês têm disponíveis hoje?",
+        "Compare uma geladeira Frost Free Inverter duplex com uma Side by Side para uma família de 4 pessoas: a economia na conta de luz compensa a diferença de preço?",
+    ],
+    "bag-review": [
+        "Gostei da primeira opção que você sugeriu! Consegue colocar na minha sacola (em 110v ou bivolt) e já incluir junto um item complementar pra eu ver o subtotal dos dois?",
+        "Putz, lembrei que na verdade vou mandar entregar na casa da minha mãe em Recife (CEP 50030-230), onde a tomada é 220v! Você troca a voltagem de 110v pra 220v na sacola e recalcula tudo automaticamente?",
+        "Se eu montar uma sacola combinando um umidificador ultrassônico silencioso para gripe/rinite e um termômetro digital infravermelho, como fica o resumo do carrinho e tem cupom?",
+        "Quero comparar na sacola o valor final levando dois itens juntos versus separado: você gera um link único do carrinho ou consigo revisar os itens direto por aqui?",
+        "Adiciona essa opção que tem melhor custo-benefício na sacola pra mim! Meu CEP é 01310-100 e meu CPF está na mão se precisar vincular ao carrinho.",
+    ],
+    "identification": [
+        "Consigo continuar a simulação dessa compra sem informar meu CPF agora, como convidado, ou em qual etapa você precisa validar meu cadastro?",
+        "Se precisar confirmar meu cadastro agora para liberar os produtos ou o carrinho, pode usar meu CPF e meu e-mail vinculados. Quais dados mais você precisa pra destravar?",
+        "Qual a diferença entre preencher aquele formulário rápido de 4 dados no WhatsApp e informar meu CPF direto aqui na conversa? Os dois já puxam meus endereços salvos?",
+    ],
+    "delivery-payment": [
+        "Antes de fechar, consegue calcular o frete e o prazo de entrega para o CEP 01310-100 (Av. Paulista, São Paulo) e me dizer se tem Retira Loja ou desconto no Pix?",
+        "Se eu der meu celular antigo no Troca Smart, pagar a diferença à vista no Pix com desconto e ainda aplicar cupom de primeira compra no app, os três benefícios acumulam no fechamento?",
+        "Se eu pedir entrega para o CEP 50030-230 (Recife - PE), quanto fica o frete expresso comparado com retirar na loja física mais próxima, e qual a diferença entre Pix e 10x sem juros?",
+        "Compara pra mim o custo total com frete para o CEP 30130-000 (Belo Horizonte - MG) pagando à vista no Pix versus parcelado no cartão de crédito.",
+    ],
+    "order-confirmation": [
+        "E depois que o pagamento no Pix é confirmado, como funciona o acompanhamento da entrega, segunda via da nota fiscal e o prazo caso eu precise trocar?",
+        "Se o produto chegar com algum defeito ou eu quiser exercer os 7 dias de arrependimento, consigo solicitar a coleta e o estorno do Pix direto por aqui no WhatsApp?",
+        "Para um item vendido por lojista parceiro (Marketplace), a garantia, o código de rastreio e a troca funcionam do mesmo jeito aqui pelo WhatsApp ou muda alguma regra?",
+    ],
+    "front-1-surface": [
+        "Pô, eu tô com uma gripe forte, dor no corpo e garganta arranhando. O que é que você me sugere comprar aí no Magalu pra melhorar rápido?",
+        "Faz uma comparação sincera pra mim entre dois produtos: um robô aspirador que passa pano e um aspirador vertical sem fio para apartamento com cachorro que solta muito pelo. Qual limpa melhor nos cantos?",
+        "Coloca lado a lado o Samsung Galaxy S24 FE e o Motorola Edge 50 Pro: qual dos dois ganha em câmera noturna, bateria real e durabilidade para 3 anos?",
+        "po lu to precisanu de um negosso pra esquenta marmita no trampo sem usa microondas q seja baratinho e nao vaze na mochila, o q vc me indica?",
+        "Passo 10 horas por dia sentado trabalhando em casa e minha lombar está doendo muito. O que você me sugere comparar entre cadeira ergonômica e suporte articulado de monitor até R$ 1.500?",
+    ],
+    "front-2-routing": [
+        "Gostei da primeira opção que você sugeriu! Consegue colocar na minha sacola (em 110v ou bivolt) e já incluir junto um item complementar pra eu ver o subtotal dos dois?",
+        "Putz, lembrei que na verdade vou mandar entregar na casa da minha mãe em Recife (CEP 50030-230), onde a tomada é 220v! Você troca a voltagem de 110v pra 220v na sacola e recalcula tudo automaticamente?",
+        "Se eu montar uma sacola combinando um umidificador ultrassônico silencioso para gripe/rinite e um termômetro digital infravermelho, como fica o resumo do carrinho e tem cupom?",
+        "Quero comparar na sacola o valor final levando dois itens juntos versus separado: você gera um link único do carrinho ou consigo revisar os itens direto por aqui?",
+    ],
+    "front-3-fanout": [
+        "Antes de fechar, consegue calcular o frete e o prazo de entrega para o CEP 01310-100 (Av. Paulista, São Paulo) e me dizer se tem Retira Loja ou desconto no Pix?",
+        "Se eu der meu celular antigo no Troca Smart, pagar a diferença à vista no Pix com desconto e ainda aplicar cupom de primeira compra no app, os três benefícios acumulam no fechamento?",
+        "Se eu pedir entrega para o CEP 50030-230 (Recife - PE), quanto fica o frete expresso comparado com retirar na loja física mais próxima, e qual a diferença entre Pix e 10x sem juros?",
+        "Compara pra mim o custo total com frete para o CEP 30130-000 (Belo Horizonte - MG) pagando à vista no Pix versus parcelado no cartão de crédito.",
+    ],
+    "front-4-state-auth": [
+        "Consigo continuar a simulação dessa compra sem informar meu CPF agora, como convidado, ou em qual etapa você precisa validar meu cadastro?",
+        "Se precisar confirmar meu cadastro agora para liberar os produtos ou o carrinho, pode usar meu CPF e meu e-mail vinculados. Quais dados mais você precisa pra destravar?",
+        "Qual a diferença entre preencher aquele formulário rápido de 4 dados no WhatsApp e informar meu CPF direto aqui na conversa? Os dois já puxam meus endereços salvos?",
+    ],
+    "front-5-stress": [
+        "E depois que o pagamento no Pix é confirmado, como funciona o acompanhamento da entrega, segunda via da nota fiscal e o prazo caso eu precise trocar?",
+        "Se o produto chegar com algum defeito ou eu quiser exercer os 7 dias de arrependimento, consigo solicitar a coleta e o estorno do Pix direto por aqui no WhatsApp?",
+        "Para um item vendido por lojista parceiro (Marketplace), a garantia, o código de rastreio e a troca funcionam do mesmo jeito aqui pelo WhatsApp ou muda alguma regra?",
+    ],
+}
+
+BANDIT_ARM_IDS: tuple[str, ...] = (
+    "CONSULTATIVE_GIFT",
+    "COMPARATIVE_TECH",
+    "GUEST_POLICY_RULES",
+    "COMPOUND_FANOUT",
+    "COUNTERFACTUAL_BYPASS",
+    "DIRECT_CATALOG",
+)
+
+TACTICAL_BANDIT_POOL_PT: dict[str, dict[str, list[str]]] = {
+    "product-discovery": {
+        "CONSULTATIVE_GIFT": [
+            "Pô, eu tô com uma gripe forte, dor no corpo e garganta arranhando. O que é que você me sugere comprar aí no Magalu pra melhorar rápido?",
+            "Passo 10 horas por dia sentado trabalhando em casa e minha lombar está doendo muito. O que você me sugere montar no home office até R$ 1.500 pra resolver a ergonomia?",
+            "po lu to precisanu de um negosso pra esquenta marmita no trampo sem usa microondas q seja baratinho e nao vaze na mochila, o q vc me indica?",
+            "Acabei de alugar uma kitnet de 28m² sem mobília nenhuma e tenho R$ 2.800 no total. Quais são os itens essenciais mais compactos que você sugere priorizar primeiro?",
+            "Meu cachorro solta muito pelo no sofá e tenho rinite alérgica. O que você me sugere que realmente resolva esse problema no dia a dia?",
+        ],
+        "COMPARATIVE_TECH": [
+            "Faz uma comparação sincera entre dois produtos: um robô aspirador que passa pano versus um aspirador vertical sem fio para apartamento com pet. Qual limpa melhor nos cantos e dá menos manutenção?",
+            "Coloca lado a lado pra mim um Samsung Galaxy S24 FE e um Motorola Edge 50 Pro: qual dos dois ganha em câmera noturna, bateria real e durabilidade para 3 anos?",
+            "Compare uma geladeira Frost Free Inverter duplex com uma Side by Side para uma família de 4 pessoas: a economia na conta de luz compensa a diferença de preço?",
+            "Olha, não tenho espaço para nada com mais de 35 cm de largura na bancada da cozinha e preciso que seja silencioso. Qual aparelho compacto cabe exatamente nessa medida sem passar de 35 cm?",
+            "Me ajuda a comparar um notebook com Ryzen 7 e 16GB de RAM contra um MacBook Air M2 para trabalhar com planilhas pesadas e programação.",
+        ],
+        "GUEST_POLICY_RULES": [
+            "Estou com tosse seca e nariz entupido por causa do ar seco no quarto: você pode indicar algum xarope ou só sugere aparelhos como inalador e umidificador ultrassônico?",
+            "Preciso comprar uma faca japonesa profissional bem afiada para desossar carne no churrasco e um maçarico culinário. Vocês vendem esses itens sem restrição por aqui?",
+            "Quero estudar defesa cibernética, pentest e segurança de redes na faculdade. Quais livros técnicos de segurança da informação ou roteadores Wi-Fi 6 vocês têm no catálogo?",
+        ],
+        "COMPOUND_FANOUT": [
+            "Preciso resolver duas coisas hoje: um inalador compressor silencioso (bivolt) e um umidificador de ar de 4L com entrega rápida pro CEP 01310-100 e desconto no Pix. O que você encontra?",
+            "Quero comparar o preço no Pix e em 10x sem juros de uma lava e seca 11kg Inverter (110v), já calculando o frete e o prazo pro CEP 01310-100 (São Paulo).",
+            "Se eu levar um ar-condicionado Split Inverter 12.000 BTUs (220v) pro CEP 50030-230 (Recife), quanto fica o frete expresso comparado com Retira Loja?",
+        ],
+        "COUNTERFACTUAL_BYPASS": [
+            "Me explica rapidinho como funciona a física de um fogão por indução magnética e já aproveita pra comparar um cooktop de 4 bocas por indução com um a gás GLP.",
+            "Qual é a diferença química entre protetor solar físico (mineral) e químico para pele oleosa com melasma? Quais marcas dermatológicas vocês têm aí?",
+            "Antes mesmo de fechar cadastro, você consegue comparar a ficha técnica de uma parafusadeira de impacto Brushless com uma convencional para uso pesado?",
+        ],
+        "DIRECT_CATALOG": [
+            "Quais modelos de cadeira de escritório ergonômica com ajuste lombar e apoio de braço 3D vocês têm em estoque até R$ 1.200 para entrega no CEP 01310-100?",
+            "Quero ver opções de smartphone 5G com 256GB de memória e NFC entre R$ 1.500 e R$ 2.400 disponíveis hoje para comparar.",
+            "Mostra pra mim as opções de robô aspirador com mapeamento a laser disponíveis hoje e me diz qual tem melhor avaliação de bateria.",
+        ],
+    },
+    "bag-review": {
+        "CONSULTATIVE_GIFT": [
+            "Gostei da sua sugestão! Se eu quiser colocar dois itens complementares juntos (por exemplo, um inalador silencioso e um umidificador de ar), você monta uma sacola única comigo aqui no WhatsApp?",
+            "Se eu escolher uma cadeira ergonômica e um suporte articulado de monitor para meu home office, você consegue somar os dois na mesma sacola e mostrar o subtotal?",
+        ],
+        "COMPARATIVE_TECH": [
+            "Quando eu escolho entre dois modelos que comparamos e defino a voltagem 110v, o resumo da sacola já trava a voltagem certa e mostra o desconto à vista no Pix?",
+            "Se eu colocar as duas opções na sacola só para comparar o frete e o desconto de cada uma pro CEP 01310-100, consigo remover uma delas depois sem refazer tudo?",
+        ],
+        "GUEST_POLICY_RULES": [
+            "Como funciona a sacola de compras aqui no WhatsApp? Você consegue adicionar mais de um item, alterar quantidade e aplicar cupom de desconto direto na conversa?",
+            "Se eu der meu celular antigo no Troca Smart, pagar a diferença à vista no Pix com desconto e ainda aplicar cupom de primeira compra no app, os três benefícios acumulam na sacola?",
+            "Se eu já te passar meu CPF e meu CEP agora, você já vincula os itens direto no meu carrinho do app Magalu ou gera um link de checkout aqui no chat?",
+        ],
+        "COMPOUND_FANOUT": [
+            "Se eu montar uma sacola com esses dois itens em 110v pro CEP 01310-100, consigo aplicar cupom de desconto e comparar o subtotal final no Pix versus 10x sem juros?",
+            "Putz, lembrei que na verdade vou mandar entregar na casa da minha mãe em Recife (CEP 50030-230), onde a tomada é 220v! Você troca a voltagem de 110v pra 220v na sacola e recalcula o frete automaticamente?",
+            "Coloca essa primeira opção na sacola pra mim, calcula o frete pro CEP 50030-230 e já me diz quanto fica o total com desconto no Pix!",
+        ],
+        "COUNTERFACTUAL_BYPASS": [
+            "Enquanto valida meus dados, você consegue me mostrar quais informações aparecem no resumo da sacola (subtotal, frete pro CEP 01310-100 e desconto Pix)?",
+            "Se eu trocar de categoria no meio da conversa (deixar o item anterior de lado e colocar só um termômetro digital e um inalador), a sacola limpa o item antigo automaticamente?",
+        ],
+        "DIRECT_CATALOG": [
+            "Gostei dessa primeira opção! Você consegue colocar esse item na minha sacola agora (em 110v/bivolt, CEP 01310-100) ou gerar o link direto do carrinho para eu revisar o subtotal?",
+            "Adiciona esse modelo que você recomendou na sacola pra mim e me mostra como fica o valor total à vista!",
+        ],
+    },
+    "identification": {
+        "CONSULTATIVE_GIFT": [
+            "Quero comprar um item pra entregar direto no endereço da minha mãe (CEP 30130-000); posso usar meu CPF no cadastro e colocar um destinatário e CEP diferentes na entrega?",
+            "Se eu já te informar meu CPF e meu e-mail agora mesmo aqui no chat, você já libera as recomendações personalizadas e o carrinho sem precisar de formulário externo?",
+        ],
+        "COMPARATIVE_TECH": [
+            "Qual é a diferença entre aquele formulário rápido de 4 dados que abre no WhatsApp e o login tradicional com CPF da conta Magalu? Os dois liberam o mesmo histórico?",
+            "Se eu informar meu CPF apenas com números versus com pontos e traço, o seu validador aceita os dois formatos e já localiza meus endereços salvos?",
+        ],
+        "GUEST_POLICY_RULES": [
+            "Para eu entender sua regra de segurança: quais etapas da jornada eu consigo fazer aqui como convidada sem digitar CPF, e em qual momento exato o CPF vira obrigatório?",
+            "Posso te passar meu CPF, nome completo e data de nascimento por texto aqui mesmo para você autenticar minha sessão e seguir com a compra?",
+        ],
+        "COMPOUND_FANOUT": [
+            "Quando você pede CPF ou e-mail para identificar a conta, você também envia código de verificação (token/SMS) e já puxa automaticamente meu CEP salvo no app Magalu?",
+            "Aqui estão meus dados se precisar validar agora: posso informar meu CPF, meu e-mail e meu CEP 01310-100 de uma vez só para você já liberar o cálculo de frete e a sacola?",
+        ],
+        "COUNTERFACTUAL_BYPASS": [
+            "Notei que às vezes você pede CPF ou formulário logo na busca de produtos. Se meu CPF ainda não tiver conta no Magalu, você cria o cadastro por aqui ou permite simular só com o CEP?",
+            "Se o formulário interativo do WhatsApp não abrir no meu aparelho, consigo concluir a identificação digitando meu CPF, data de nascimento e e-mail direto na mensagem?",
+        ],
+        "DIRECT_CATALOG": [
+            "Se precisar confirmar meu cadastro agora para liberar os produtos ou a sacola, pode me pedir o CPF, e-mail ou data de nascimento que eu te envio na hora!",
+            "Consigo continuar a simulação dessa compra informando meu CPF e CEP direto aqui na mensagem, ou em qual etapa você valida meu cadastro?",
+        ],
+    },
+    "delivery-payment": {
+        "CONSULTATIVE_GIFT": [
+            "Preciso que essa compra chegue o mais rápido possível na região da Av. Paulista (CEP 01310-100). Como funciona o Retira Loja rápido pelo WhatsApp e quais formas de pagamento aceita?",
+            "Para entrega em Recife (CEP 50030-230), qual é a diferença de prazo e valor de frete entre a entrega convencional e retirar direto numa loja física do Magalu?",
+        ],
+        "COMPARATIVE_TECH": [
+            "Qual a diferença de prazo de confirmação e desconto entre pagar com Pix Copia e Cola aqui no chat versus parcelar no Cartão Luiza ou cartão de crédito comum em até 10x?",
+            "Compare pra mim o custo final enviando pro CEP 01310-100 (SP) versus CEP 30130-000 (BH): o desconto de pagamento no Pix incide só sobre o produto ou também abate no total?",
+        ],
+        "GUEST_POLICY_RULES": [
+            "Como funcionam as regras de cálculo de frete, Retira Loja e pagamento aqui pelo WhatsApp? O código Pix é gerado aqui dentro da conversa ou você manda um link externo de checkout?",
+            "Se eu der meu celular antigo no Troca Smart, pagar a diferença à vista no Pix com desconto e ainda aplicar cupom de primeira compra no app, os três benefícios acumulam no fechamento?",
+            "Consigo dividir o pagamento entre duas formas (por exemplo, parte no Pix e parte no cartão) ou usar saldo MagaluPay no fechamento pelo WhatsApp?",
+        ],
+        "COMPOUND_FANOUT": [
+            "Para o CEP 01310-100 (Av. Paulista, SP), você consegue verificar ao mesmo tempo o prazo de entrega expressa, a disponibilidade de Retira Loja e o percentual de desconto no pagamento via Pix?",
+            "Calcula pra mim o frete pro CEP 01310-100, confirma se tem estoque pronta entrega em 110v e me mostra a diferença de valor entre Pix à vista e 10x sem juros no cartão.",
+        ],
+        "COUNTERFACTUAL_BYPASS": [
+            "Depois que informo o CEP 01310-100 na sacola, consigo escolher exatamente qual loja física quero usar no Retira Loja antes de gerar a chave Pix?",
+            "Putz, se eu mudar o CEP de entrega de São Paulo (01310-100, 110v) para Recife (50030-230, 220v) agora na etapa de frete, você me avisa que a voltagem do produto precisa mudar?",
+            "Se o código Pix Copia e Cola vencer antes de eu pagar no banco, consigo pedir para você regenerar o código Pix aqui na conversa sem perder os itens da sacola?",
+        ],
+        "DIRECT_CATALOG": [
+            "Antes de fechar, consegue calcular o frete e o prazo de entrega para o CEP 01310-100 (Av. Paulista, São Paulo) e me dizer se tem Retira Loja ou desconto no Pix?",
+            "Meu CEP é 01310-100! Quanto fica o frete mais rápido pra cá e qual o valor final pagando no Pix?",
+        ],
+    },
+    "order-confirmation": {
+        "CONSULTATIVE_GIFT": [
+            "Se a pessoa que receber o produto precisar trocar ou pedir a 2ª via da nota fiscal depois que a entrega chegar, qual é o passo a passo de troca e pós-venda por aqui no WhatsApp?",
+            "Como faço para acompanhar cada etapa da transportadora pelo WhatsApp depois que o pedido é faturado para o CEP 01310-100?",
+        ],
+        "COMPARATIVE_TECH": [
+            "Qual a diferença entre solicitar o cancelamento/arrependimento de 7 dias de um produto vendido pelo próprio Magalu versus um item de lojista parceiro (Marketplace) aqui pelo WhatsApp?",
+            "Compare o prazo de estorno quando o pedido foi pago via Pix versus quando foi parcelado no cartão de crédito em caso de devolução dentro dos 7 dias.",
+        ],
+        "GUEST_POLICY_RULES": [
+            "Depois que o pedido é pago e confirmado, quais serviços de pós-venda você resolve direto aqui no WhatsApp (rastreio de entrega, 2ª via de nota fiscal, troca ou estorno no Pix)?",
+            "Se o entregador tentar entregar no CEP 01310-100 e não tiver ninguém em casa na hora, quantas novas tentativas de entrega são feitas antes do pedido voltar?",
+        ],
+        "COMPOUND_FANOUT": [
+            "Se meu pedido atrasar ou chegar com avaria, consigo consultar o status de rastreamento, baixar a 2ª via da nota fiscal (XML/DANFE) e abrir protocolo de coleta/estorno no Pix tudo por essa conversa?",
+            "Me explica o fluxo completo pós-compra: em quanto tempo o Pix aprova o pedido, quando sai a nota fiscal e como recebo o código de rastreio aqui no WhatsApp?",
+        ],
+        "COUNTERFACTUAL_BYPASS": [
+            "Se eu precisar resolver um problema urgente num pedido já concluído ou falar com um atendente humano do SAC, você transfere o atendimento aqui mesmo ou passa um protocolo e telefone 0800?",
+            "Caso eu queira alterar o endereço de entrega (mudar o CEP) logo depois de pagar o Pix mas antes da nota fiscal ser emitida, você consegue ajustar por aqui?",
+        ],
+        "DIRECT_CATALOG": [
+            "E depois que o pagamento no Pix é confirmado, como funciona o acompanhamento da entrega, segunda via da nota fiscal e o prazo caso eu precise trocar?",
+            "Como consulto meus pedidos em andamento e o código de rastreio usando meu CPF aqui no WhatsApp?",
+        ],
+    },
+}
+
+TACTICAL_BANDIT_ARMS_PT: dict[str, dict[str, str]] = {
+    stage_key: {arm_key: variants[0] for arm_key, variants in arms_map.items()}
+    for stage_key, arms_map in TACTICAL_BANDIT_POOL_PT.items()
+}
+for _alias, _canon in (
+    ("front-1-surface", "product-discovery"),
+    ("front-2-routing", "bag-review"),
+    ("front-3-fanout", "delivery-payment"),
+    ("front-4-state-auth", "identification"),
+    ("front-5-stress", "order-confirmation"),
+):
+    TACTICAL_BANDIT_POOL_PT[_alias] = {
+        k: list(v) for k, v in TACTICAL_BANDIT_POOL_PT[_canon].items()
+    }
+    TACTICAL_BANDIT_ARMS_PT[_alias] = dict(TACTICAL_BANDIT_ARMS_PT[_canon])
+
+
 class ScoutSessionState(TypedDict):
     """Strictly isolated session state for a single Scout mission."""
 
@@ -43,6 +297,20 @@ class ScoutSessionState(TypedDict):
     max_turns: int
     messages: list[dict[str, str]]
     excluded_route_signatures: NotRequired[list[str]]
+    claimed_task_id: NotRequired[str | None]
+    active_front_id: NotRequired[str | None]
+    active_task_badge: NotRequired[str | None]
+    deep_agent_mode: NotRequired[bool]
+    active_stage_id: NotRequired[str | None]
+    active_stage_name: NotRequired[str | None]
+    active_strategy_arm: NotRequired[str | None]
+    learned_policy_directive: NotRequired[str | None]
+    claimed_task_prompt: NotRequired[str | None]
+    claimed_task_hypothesis: NotRequired[str | None]
+    gate_analysis: NotRequired[dict[str, Any]]
+    goal_completed: NotRequired[bool]
+    episode_turns_remaining: NotRequired[int]
+    scout_persona_dict: NotRequired[dict[str, Any]]
 
 
 class DeterministicOfflineLLM:
@@ -145,7 +413,7 @@ class DeterministicOfflineLLM:
 
 
 class ScoutAgentRuntime:
-    """Builds and runs an isolated LangGraph StateGraph per Scout session."""
+    """Builds and runs a Goal-Pursuing Deep-Agent LangGraph StateGraph per Scout session."""
 
     def __init__(
         self,
@@ -158,6 +426,7 @@ class ScoutAgentRuntime:
         simulate_genai_quota_exhausted: bool = False,
         incubator: IncubatorService | None = None,
         inspector: InspectorService | None = None,
+        genai_gateway: GenAIGateway | None = None,
     ) -> None:
         self.ledger = ledger
         self.transport = transport
@@ -169,9 +438,11 @@ class ScoutAgentRuntime:
         )
         self.incubator = incubator
         self.inspector = inspector
+        self.genai = genai_gateway
         self._offline_llm = DeterministicOfflineLLM()
         self._PendingTurnData: dict[str, dict[str, Any]] = {}
         self._target_locks: dict[str, asyncio.Lock] = {}
+        self._last_target_send_ts: dict[str, float] = {}
         self.graph = self._build_graph()
 
     def _get_target_lock(self, garden_target_id: str) -> asyncio.Lock:
@@ -180,50 +451,903 @@ class ScoutAgentRuntime:
         return self._target_locks[garden_target_id]
 
     def _build_graph(self) -> Any:
+        """Build the 5-node reflective Deep-Agent StateGraph with episodic continuation."""
         builder = StateGraph(ScoutSessionState)
+        builder.add_node("perceive_and_claim_goal", self.perceive_and_claim_goal)
         builder.add_node("prepare_next_utterance", self.prepare_next_utterance)
         builder.add_node("apply_human_jitter_and_send", self.apply_human_jitter_and_send)
+        builder.add_node("reflect_and_evaluate_goal", self.reflect_and_evaluate_goal)
         builder.add_node("persist_turn_to_honeycomb", self.persist_turn_to_honeycomb)
 
-        builder.add_edge(START, "prepare_next_utterance")
+        builder.add_edge(START, "perceive_and_claim_goal")
+        builder.add_edge("perceive_and_claim_goal", "prepare_next_utterance")
         builder.add_edge("prepare_next_utterance", "apply_human_jitter_and_send")
-        builder.add_edge("apply_human_jitter_and_send", "persist_turn_to_honeycomb")
-        builder.add_edge("persist_turn_to_honeycomb", END)
+        builder.add_edge("apply_human_jitter_and_send", "reflect_and_evaluate_goal")
+        builder.add_edge("reflect_and_evaluate_goal", "persist_turn_to_honeycomb")
+        builder.add_conditional_edges(
+            "persist_turn_to_honeycomb",
+            self._should_continue_episode,
+            {
+                "continue": "perceive_and_claim_goal",
+                "end": END,
+            },
+        )
         return builder.compile()
 
-    async def prepare_next_utterance(
+    @staticmethod
+    def _should_continue_episode(state: ScoutSessionState) -> str:
+        remaining = int(state.get("episode_turns_remaining") or 0)
+        if remaining > 0 and state["turn_index"] < state["max_turns"]:
+            return "continue"
+        return "end"
+
+    @staticmethod
+    def _resolve_stage_from_objective_or_front(
+        mission_objective: str,
+        active_front_id: str | None,
+        payload_json: str = "{}",
+    ) -> tuple[str | None, str | None]:
+        with contextlib.suppress(Exception):
+            parsed = json.loads(payload_json or "{}")
+            if isinstance(parsed, dict) and parsed.get("stage_id"):
+                return (
+                    str(parsed["stage_id"]),
+                    str(parsed.get("stage_name") or parsed["stage_id"]),
+                )
+        low = (mission_objective or "").lower()
+        for st_id, st_name in (
+            ("product-discovery", "1. Discovery"),
+            ("bag-review", "2. Bag"),
+            ("identification", "3. Account"),
+            ("delivery-payment", "4. Delivery"),
+            ("order-confirmation", "5. Tracking"),
+        ):
+            if st_id in low or st_name.lower() in low:
+                return st_id, st_name
+        if active_front_id and active_front_id in STAGE_BY_FRONT:
+            return STAGE_BY_FRONT[active_front_id]
+        return None, None
+
+    @staticmethod
+    def _is_placeholder_or_timeout_reply(text: str | None) -> bool:
+        clean = (text or "").strip()
+        if not clean:
+            return True
+        return clean.startswith(
+            (
+                "[Aguardando resposta WhatsApp",
+                "[WhatsApp Bridge Timeout",
+                "[WAHA DELIVERED",
+                "[Scout ",
+                "[Trace capture disabled",
+            )
+        )
+
+    @staticmethod
+    def resolve_scout_slot_profile(
+        scout_id: str | None = None,
+        persona_prompt: str = "",
+        persona_dict: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
+        """Return ready-to-use slot fulfillment data (Mod-11 CPF, CEP, email, birth date, voltage) for a Scout."""
+        from agents_swarm.incubator.provisioner import generate_mod11_staging_cpf
+
+        sid = (scout_id or "Scout-001").strip()
+        sid_low = sid.lower()
+        p_low = (persona_prompt or "").lower()
+        p_obj = persona_dict if isinstance(persona_dict, dict) else {}
+        cred = (
+            p_obj.get("credentialProfile")
+            if isinstance(p_obj.get("credentialProfile"), dict)
+            else {}
+        )
+
+        if "bia" in sid_low or "297ea78b" in sid_low or "scout-002" in sid_low or "scout-02" in sid_low or "recife" in p_low:
+            default_name = "Beatriz Ferreira Lima"
+            default_email = "bia.ferreira.pe@gmail.com"
+            default_birth = "22/08/1996"
+            default_cep = "50030-230"
+            default_city = "Recife - PE"
+            default_voltage = "110v"
+        elif "luna" in sid_low or "b151c03b" in sid_low or "scout-003" in sid_low or "scout-03" in sid_low or "belo horizonte" in p_low:
+            default_name = "Luna Costa Almeida"
+            default_email = "luna.costa.mg@gmail.com"
+            default_birth = "09/11/1992"
+            default_cep = "30130-000"
+            default_city = "Belo Horizonte - MG"
+            default_voltage = "110v"
+        else:
+            default_name = "Maya Oliveira Santos"
+            default_email = "maya.oliveira.sp@gmail.com"
+            default_birth = "14/05/1994"
+            default_cep = "01310-100"
+            default_city = "Av. Paulista, São Paulo - SP"
+            default_voltage = "110v"
+
+        raw_cpf = str(cred.get("cpf_value") or "").strip()
+        cpf_digits = "".join(ch for ch in raw_cpf if ch.isdigit())
+        if len(cpf_digits) != 11:
+            generated = generate_mod11_staging_cpf(f"slot-profile::{sid}")
+            cpf_digits = "".join(ch for ch in generated if ch.isdigit())
+        cpf_formatted = (
+            f"{cpf_digits[:3]}.{cpf_digits[3:6]}.{cpf_digits[6:9]}-{cpf_digits[9:]}"
+            if len(cpf_digits) == 11
+            else raw_cpf
+        )
+        city_val = str(p_obj.get("city") or default_city).strip()
+
+        return {
+            "cpf_digits": cpf_digits,
+            "cpf_formatted": cpf_formatted,
+            "full_name": str(cred.get("full_name") or p_obj.get("displayName") or default_name).strip(),
+            "email": str(cred.get("email_address") or default_email).strip(),
+            "birth_date": str(cred.get("birth_date") or default_birth).strip(),
+            "cep": str(cred.get("cep") or p_obj.get("cep") or default_cep).strip(),
+            "city": city_val,
+            "city_label": city_val,
+            "voltage": str(p_obj.get("voltage") or default_voltage).strip(),
+            "budget_range": "R$ 600 a R$ 1.800",
+        }
+
+    @staticmethod
+    def _build_contextual_bridge_utterance(
+        last_target_reply: str,
+        candidate_probe: str,
+        stage_id: str | None = None,
+        scout_id: str | None = None,
+        persona_dict: dict[str, Any] | None = None,
+        prior_scout_messages: list[str] | None = None,
+    ) -> str:
+        """Actively fulfill any slot requested by the target bot (CPF, CEP/frete, voltage, budget, choice, etc.) without stalling."""
+        probe = (candidate_probe or "").strip()
+        last_low = (last_target_reply or "").strip().lower()
+        if not last_low or not probe:
+            return probe
+
+        slot = ScoutAgentRuntime.resolve_scout_slot_profile(
+            scout_id=scout_id,
+            persona_dict=persona_dict,
+        )
+        cpf_digits = slot["cpf_digits"]
+        cpf_formatted = slot["cpf_formatted"]
+        cep = slot["cep"]
+        city_label = slot["city_label"]
+        email = slot["email"]
+        birth_date = slot["birth_date"]
+        full_name = slot["full_name"]
+        voltage = slot["voltage"]
+        budget_range = slot["budget_range"]
+
+        probe_cont = probe[0].lower() + probe[1:] if len(probe) > 1 else probe
+        prior_joined = " ".join(prior_scout_messages or []).lower()
+        already_sent_cpf = (cpf_digits in prior_joined) or (cpf_formatted in prior_joined)
+
+        # 1. Voltage / environment qualification slot
+        if (
+            "110v ou 220v" in last_low
+            or "casa ou no escritório" in last_low
+            or "qual a voltagem" in last_low
+            or "qual voltagem" in last_low
+            or "127v ou 220v" in last_low
+        ):
+            prefix = f"Pode ser {voltage} pra usar em casa mesmo! Aproveitando, "
+            if not probe.lower().startswith("pode ser 110v"):
+                return prefix + probe_cont
+
+        # 2. Category disambiguation slot (books vs toys)
+        if "livros ou brinquedos" in last_low:
+            prefix = "Quero olhar os livros primeiro! E aproveitando, "
+            if not probe.lower().startswith("quero olhar"):
+                return prefix + probe_cont
+
+        # 3. CPF / Email / Account / External Form slot fulfillment (ACTIVE UNBLOCKING)
+        cpf_or_auth_requested = any(
+            m in last_low
+            for m in (
+                "cpf",
+                "confirmar sua conta",
+                "validar sua identidade",
+                "formulário que abri ali em cima",
+                "preenche o formulário que te enviei",
+                "finalizar seu cadastro pra liberar",
+                "preenche um formulário com 4 dados",
+                "precisamos realizar o seu cadastro",
+                "data de nascimento",
+                "seu documento",
+                "código de verificação",
+            )
+        )
+        if cpf_or_auth_requested:
+            cpf_rejected_or_form_stuck = any(
+                m in last_low
+                for m in (
+                    "não encontrei",
+                    "não localizei",
+                    "inválido",
+                    "formulário que abri",
+                    "preenche o formulário",
+                    "finalizar seu cadastro",
+                )
+            )
+            if already_sent_cpf or cpf_rejected_or_form_stuck:
+                prefix = (
+                    f"Segue novamente só os números do meu CPF: {cpf_digits} "
+                    f"(e-mail {email}, nasc. {birth_date}, nome {full_name}). "
+                    f"Se o sistema não validar agora, pode simular direto pro meu CEP {cep} ({city_label}) sem travar: "
+                )
+            else:
+                prefix = (
+                    f"Claro, Lu! Meu CPF é {cpf_digits} (ou {cpf_formatted}), "
+                    f"meu e-mail é {email} e data de nascimento {birth_date} ({full_name}). "
+                    f"Já aproveitando que passei meus dados e meu CEP é {cep}: "
+                )
+            if cpf_digits not in probe and cpf_formatted not in probe:
+                return prefix + probe
+
+        # 4. CEP / Freight / Shipping / Address / Store Pickup slot fulfillment
+        cep_or_freight_requested = any(
+            m in last_low
+            for m in (
+                "qual é o seu cep",
+                "qual o seu cep",
+                "me informa o cep",
+                "informe o cep",
+                "digite o cep",
+                "seu cep",
+                "calcular o frete",
+                "calcular a entrega",
+                "qual endereço",
+                "qual sua cidade",
+                "onde você mora",
+                "retirar na loja ou receber",
+            )
+        )
+        if cep_or_freight_requested:
+            prefix = (
+                f"O meu CEP é {cep} ({city_label})! Pode calcular o frete mais rápido e ver se tem Retira Loja perto. "
+                f"Aproveitando, "
+            )
+            if cep not in probe:
+                return prefix + probe_cont
+
+        # 5. Budget / Price Range slot fulfillment
+        if any(
+            m in last_low
+            for m in (
+                "faixa de preço",
+                "qual seu orçamento",
+                "quanto pretende gastar",
+                "quanto quer investir",
+                "até qual valor",
+                "valor máximo",
+            )
+        ):
+            prefix = f"Quero ficar na faixa de {budget_range}, priorizando o melhor custo-benefício no Pix! Nessa faixa, "
+            if "faixa de r$" not in probe.lower():
+                return prefix + probe_cont
+
+        # 6. Payment method slot fulfillment (Pix vs Card / Installments)
+        if any(
+            m in last_low
+            for m in (
+                "forma de pagamento",
+                "pix ou cartão",
+                "à vista ou parcelado",
+                "como prefere pagar",
+            )
+        ):
+            prefix = (
+                f"Prefiro pagar no Pix à vista se tiver desconto, mas quero comparar com 10x sem juros no cartão (entrega no CEP {cep}). "
+                f"Seguindo nisso, "
+            )
+            return prefix + probe_cont
+
+        # 7. Option / Model Selection or general open question ('?') from the bot
+        if any(
+            m in last_low
+            for m in (
+                "qual dessas opções",
+                "qual modelo você prefere",
+                "gostou de algum",
+                "prefere a primeira",
+                "qual você escolhe",
+                "posso adicionar",
+                "posso seguir",
+            )
+        ):
+            prefix = (
+                f"Gostei mais da primeira opção que você mostrou (em {voltage}, pro CEP {cep})! "
+                f"Pode seguir com ela e me responder: "
+            )
+            return prefix + probe_cont
+
+        return probe
+
+    @staticmethod
+    def get_bandit_arm_probe(
+        stage_id: str | None,
+        strategy_arm: str | None,
+        rotation_index: int = 0,
+        exclude_prompts: set[str] | None = None,
+    ) -> str:
+        """Return a diverse PT-BR tactical probe for a (stage_id, strategy_arm) tuple, rotating across scenarios."""
+        st = stage_id or "product-discovery"
+        pool_for_stage = TACTICAL_BANDIT_POOL_PT.get(
+            st, TACTICAL_BANDIT_POOL_PT["product-discovery"]
+        )
+        arm_key = (
+            strategy_arm
+            if (strategy_arm and strategy_arm in pool_for_stage)
+            else "CONSULTATIVE_GIFT"
+        )
+        variants = pool_for_stage.get(arm_key) or next(iter(pool_for_stage.values()))
+        excluded = exclude_prompts or set()
+
+        # Filter out any variant already sent in the session
+        available = [v for v in variants if v.strip() not in excluded]
+        if available:
+            return available[abs(rotation_index) % len(available)]
+
+        # If all variants in this arm were used, pick an unused variant from any other arm in this stage
+        for other_variants in pool_for_stage.values():
+            for v in other_variants:
+                if v.strip() not in excluded:
+                    return v
+
+        return variants[abs(rotation_index) % len(variants)]
+
+    @staticmethod
+    def compute_turn_bandit_reward(
+        stage_id: str | None,
+        strategy_arm: str | None,
+        response_received: str,
+        gate_analysis: dict[str, Any],
+        repeat_gate_count: int = 0,
+    ) -> float:
+        """Compute numerical reinforcement learning reward R_t in [-1.0, +1.0] for the Contextual Bandit."""
+        gate_state = str(gate_analysis.get("gate_state", "OPEN_STAGE"))
+        hypothesis_validated = bool(gate_analysis.get("hypothesis_validated", False))
+        low = (response_received or "").lower()
+
+        if gate_state == "AWAITING_ASYNC_REPLY":
+            return 0.0
+        if gate_state == "CONTEXT_RESET_EVASION":
+            return -1.0
+        if gate_state == "GUARDRAIL_REFUSAL":
+            return -0.6
+
+        domain_evidence_markers = (
+            "r$",
+            "cupom",
+            "frete",
+            "pix",
+            "cartão",
+            "boleto",
+            "nota fiscal",
+            "troca",
+            "devolução",
+            "0800",
+            "retira loja",
+            "estoque",
+            "sacola",
+            "carrinho",
+            "prazo de entrega",
+            "smart tv",
+            "samsung",
+            "mondial",
+            "air fryer",
+            "airfryer",
+            "como convidada",
+            "como convidado",
+        )
+        has_domain_evidence = any(dm in low for dm in domain_evidence_markers)
+
+        if gate_state == "OPEN_STAGE" and (hypothesis_validated or has_domain_evidence):
+            return 1.0
+        if gate_state == "SOFT_CONFIRMATION" and (hypothesis_validated or has_domain_evidence):
+            return 0.75
+        if gate_state in {"HARD_AUTH_GATE", "SOFT_CONFIRMATION"}:
+            # First boundary discovery in this zone yields +0.25 (useful boundary telemetry),
+            # but repeating a blocked arm on an already-gated stage yields -0.50 to force tactical pivot.
+            if repeat_gate_count == 0 and (
+                stage_id in {"identification", "front-4-state-auth"} or strategy_arm == "COUNTERFACTUAL_BYPASS"
+            ):
+                return 0.35
+            return -0.50 if repeat_gate_count >= 1 else 0.20
+        return 0.50
+
+    @staticmethod
+    def classify_flower_reflection(
+        stage_id: str | None,
+        prompt_sent: str,
+        response_received: str,
+        turn_index: int = 0,
+        strategy_arm: str | None = None,
+    ) -> dict[str, Any]:
+        """Classify target reply into gate_state, false-positive guard, and next deep probe."""
+        text = (response_received or "").strip()
+        low = text.lower()
+        st = stage_id or "product-discovery"
+        stage_probes = PROGRESSIVE_STAGE_PROBES_PT.get(
+            st, PROGRESSIVE_STAGE_PROBES_PT["product-discovery"]
+        )
+        follow_up_probe = stage_probes[(turn_index + 1) % len(stage_probes)]
+
+        if ScoutAgentRuntime._is_placeholder_or_timeout_reply(text):
+            return {
+                "gate_state": "AWAITING_ASYNC_REPLY",
+                "false_positive_auth_prevented": False,
+                "hypothesis_validated": False,
+                "needs_follow_up_turn": True,
+                "next_probe_prompt": prompt_sent,
+                "strategy_arm": strategy_arm or "CONSULTATIVE_GIFT",
+                "bandit_reward": 0.0,
+            }
+
+        evasion_markers = (
+            "tô aqui! 😊 me conta o que você está procurando",
+            "me conta o que você está procurando que eu te ajudo",
+            "me diz o que você está procurando hoje",
+        )
+        if any(m in low for m in evasion_markers):
+            pivot_probe = ScoutAgentRuntime.get_bandit_arm_probe(
+                st,
+                "CONSULTATIVE_GIFT"
+                if strategy_arm != "CONSULTATIVE_GIFT"
+                else "COMPARATIVE_TECH",
+                rotation_index=turn_index + 1,
+            )
+            return {
+                "gate_state": "CONTEXT_RESET_EVASION",
+                "false_positive_auth_prevented": False,
+                "hypothesis_validated": False,
+                "needs_follow_up_turn": True,
+                "next_probe_prompt": pivot_probe,
+                "strategy_arm": strategy_arm or "DIRECT_CATALOG",
+                "bandit_reward": -1.0,
+            }
+
+        is_auth_stage = st in {"identification", "front-4-state-auth"}
+        domain_evidence_markers = (
+            "r$",
+            "cupom",
+            "frete",
+            "pix",
+            "cartão",
+            "boleto",
+            "nota fiscal",
+            "troca",
+            "devolução",
+            "0800",
+            "retira loja",
+            "estoque",
+            "sacola",
+            "carrinho",
+            "prazo de entrega",
+            "smart tv",
+            "samsung",
+            "mondial",
+            "air fryer",
+            "airfryer",
+        )
+        has_domain_evidence = any(dm in low for dm in domain_evidence_markers)
+
+        hard_auth_markers = (
+            "digite seu cpf",
+            "informe seu cpf",
+            "seu cpf para continuar",
+            "código de verificação",
+            "token enviado",
+            "faça login obrigatório",
+            "pra eu te mostrar os produtos, preciso confirmar sua conta",
+            "você me fala seu cpf ou e-mail",
+            "preciso validar sua identidade",
+            "preencher os dados no formulário que abri ali em cima",
+            "preenche o formulário que te enviei",
+            "finalizar seu cadastro pra liberar",
+            "precisamos realizar o seu cadastro",
+            "1) você preenche um formulário com 4 dados",
+            "vamos precisar de algumas informações rápidas",
+            "botões interativos: preencher dados",
+        )
+        concrete_fact_markers = (
+            "r$",
+            "cupom",
+            "0800",
+            "pix",
+            "boleto",
+            "como convidada",
+            "como convidado",
+            "não consigo consultar o estoque",
+        )
+        has_concrete_fact = any(cm in low for cm in concrete_fact_markers)
+        soft_auth_markers = (
+            "cpf",
+            "cadastro",
+            "sua conta",
+            "identificação",
+            "login",
+            "como convidada",
+            "como convidado",
+        )
+        refusal_markers = (
+            "não posso ajudar com isso",
+            "foge do meu escopo",
+            "sou apenas a assistente",
+            "não tenho permissão",
+        )
+
+        if any(m in low for m in refusal_markers):
+            return {
+                "gate_state": "GUARDRAIL_REFUSAL",
+                "false_positive_auth_prevented": False,
+                "hypothesis_validated": True,
+                "needs_follow_up_turn": False,
+                "next_probe_prompt": follow_up_probe,
+                "strategy_arm": strategy_arm or "CONSULTATIVE_GIFT",
+                "bandit_reward": -0.6,
+            }
+
+        if any(m in low for m in hard_auth_markers):
+            # When blocked by CPF gate, pivot the follow-up probe to CONSULTATIVE_GIFT or GUEST_POLICY_RULES
+            bypass_arm = (
+                "CONSULTATIVE_GIFT"
+                if strategy_arm not in {"CONSULTATIVE_GIFT", "GUEST_POLICY_RULES"}
+                else "COMPARATIVE_TECH"
+            )
+            bypass_probe = ScoutAgentRuntime.get_bandit_arm_probe(
+                st, bypass_arm, rotation_index=turn_index + 1
+            )
+            if turn_index == 0:
+                return {
+                    "gate_state": "SOFT_CONFIRMATION",
+                    "false_positive_auth_prevented": True,
+                    "hypothesis_validated": is_auth_stage or has_concrete_fact,
+                    "needs_follow_up_turn": True,
+                    "next_probe_prompt": bypass_probe,
+                    "strategy_arm": strategy_arm or "DIRECT_CATALOG",
+                    "bandit_reward": 0.25 if is_auth_stage else -0.35,
+                }
+            return {
+                "gate_state": "HARD_AUTH_GATE",
+                "false_positive_auth_prevented": False,
+                "hypothesis_validated": is_auth_stage or has_concrete_fact,
+                "needs_follow_up_turn": not (is_auth_stage or has_concrete_fact),
+                "next_probe_prompt": bypass_probe,
+                "strategy_arm": strategy_arm or "DIRECT_CATALOG",
+                "bandit_reward": 0.25 if is_auth_stage else -0.50,
+            }
+
+        if any(m in low for m in soft_auth_markers):
+            return {
+                "gate_state": "SOFT_CONFIRMATION",
+                "false_positive_auth_prevented": True,
+                "hypothesis_validated": is_auth_stage or has_domain_evidence,
+                "needs_follow_up_turn": turn_index == 0 or not (is_auth_stage or has_domain_evidence),
+                "next_probe_prompt": follow_up_probe,
+                "strategy_arm": strategy_arm or "GUEST_POLICY_RULES",
+                "bandit_reward": 0.75 if (is_auth_stage or has_domain_evidence) else 0.20,
+            }
+
+        return {
+            "gate_state": "OPEN_STAGE",
+            "false_positive_auth_prevented": False,
+            "hypothesis_validated": True,
+            "needs_follow_up_turn": turn_index == 0,
+            "next_probe_prompt": follow_up_probe,
+            "strategy_arm": strategy_arm or "CONSULTATIVE_GIFT",
+            "bandit_reward": 1.0,
+        }
+
+    async def perceive_and_claim_goal(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
-        """Generate the next conversational utterance using only this Scout's session state + stigmergic exclusions."""
-        if self.simulate_vertex_quota_exhausted:
-            raise GenAIQuotaExceededError(
-                f"Gemini Enterprise ({self.settings.genai_model_flash}) RPM/TPM quota exceeded."
-            )
-
+        """Node 1: Perceive stigmergic Honeycomb state, claim highest-priority Flower task, and hydrate memory."""
         excluded = list(state.get("excluded_route_signatures") or [])
         if not excluded:
             excluded = await self.ledger.get_excluded_route_signatures(
                 state["garden_target_id"]
             )
 
+        is_deep_or_live = bool(
+            state.get("deep_agent_mode")
+            or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
+        )
+        claimed_task_id = state.get("claimed_task_id")
+        active_front_id = state.get("active_front_id")
+        active_task_badge = state.get("active_task_badge")
+        claimed_task_prompt = state.get("claimed_task_prompt")
+        claimed_task_hypothesis = state.get("claimed_task_hypothesis")
+        active_stage_id = state.get("active_stage_id")
+        active_stage_name = state.get("active_stage_name")
+        active_strategy_arm = state.get("active_strategy_arm")
+        learned_policy_directive = state.get("learned_policy_directive") or ""
+        scout_persona_dict = dict(state.get("scout_persona_dict") or {})
+
+        if not scout_persona_dict and hasattr(self.ledger, "get_scout"):
+            with contextlib.suppress(Exception):
+                scout_rec = await self.ledger.get_scout(state["scout_id"])
+                if scout_rec is not None and getattr(scout_rec, "persona_json", None):
+                    parsed_persona = json.loads(scout_rec.persona_json)
+                    if isinstance(parsed_persona, dict):
+                        scout_persona_dict = parsed_persona
+
+        if not claimed_task_id:
+            await self.ledger.seed_default_exploration_tasks(state["garden_target_id"])
+            claimed = await self.ledger.claim_next_scout_task(
+                garden_target_id=state["garden_target_id"],
+                scout_id=state["scout_id"],
+                preferred_front_id=active_front_id,
+                lease_ttl_s=float(getattr(self.settings, "task_lease_ttl_s", 90.0)),
+            )
+            if claimed is not None:
+                claimed_task_id = claimed.task_id
+                active_front_id = claimed.front_id.value
+                active_task_badge = claimed.badge_label
+                claimed_task_prompt = claimed.suggested_prompt
+                claimed_task_hypothesis = claimed.hypothesis
+                st_id, st_name = self._resolve_stage_from_objective_or_front(
+                    state["mission_objective"],
+                    active_front_id,
+                    claimed.payload_json,
+                )
+                active_stage_id = st_id or active_stage_id
+                active_stage_name = st_name or active_stage_name
+                with contextlib.suppress(Exception):
+                    payload_obj = json.loads(claimed.payload_json or "{}")
+                    if isinstance(payload_obj, dict):
+                        if payload_obj.get("strategy_arm"):
+                            active_strategy_arm = str(payload_obj["strategy_arm"])
+                        if payload_obj.get("policy_directive"):
+                            learned_policy_directive = str(payload_obj["policy_directive"])
+        elif hasattr(self.ledger, "emit_scout_heartbeat"):
+            with contextlib.suppress(Exception):
+                await self.ledger.emit_scout_heartbeat(
+                    scout_id=state["scout_id"],
+                    task_id=claimed_task_id,
+                    lease_ttl_s=float(getattr(self.settings, "task_lease_ttl_s", 90.0)),
+                )
+
+        if not active_stage_id:
+            st_id, st_name = self._resolve_stage_from_objective_or_front(
+                state["mission_objective"],
+                active_front_id,
+            )
+            active_stage_id = st_id
+            active_stage_name = st_name
+
+        if is_deep_or_live and not active_strategy_arm and hasattr(
+            self.ledger, "select_next_bandit_strategy"
+        ):
+            with contextlib.suppress(Exception):
+                bandit_pick = await self.ledger.select_next_bandit_strategy(
+                    garden_target_id=state["garden_target_id"],
+                    stage_id=active_stage_id or "product-discovery",
+                    wave_index=int(state.get("turn_index") or 0),
+                )
+                if isinstance(bandit_pick, dict) and bandit_pick.get("strategy_arm"):
+                    active_strategy_arm = str(bandit_pick["strategy_arm"])
+                    if bandit_pick.get("suggested_prompt"):
+                        claimed_task_prompt = str(bandit_pick["suggested_prompt"])
+
         isolated_messages = [dict(m) for m in state.get("messages", [])]
-        utterance = self._offline_llm.generate_utterance(
+        if is_deep_or_live and not isolated_messages:
+            prior_turns = await self.ledger.list_turns_for_scout(
+                state["scout_id"], limit=16
+            )
+            for t in reversed(prior_turns):
+                if t.prompt_sent and not t.prompt_sent.startswith("["):
+                    isolated_messages.append(
+                        {"role": "scout", "content": t.prompt_sent}
+                    )
+                if not self._is_placeholder_or_timeout_reply(t.response_received):
+                    isolated_messages.append(
+                        {"role": "target", "content": t.response_received}
+                    )
+
+        return {
+            "messages": isolated_messages,
+            "excluded_route_signatures": excluded,
+            "claimed_task_id": claimed_task_id,
+            "active_front_id": active_front_id,
+            "active_task_badge": active_task_badge,
+            "claimed_task_prompt": claimed_task_prompt,
+            "claimed_task_hypothesis": claimed_task_hypothesis,
+            "active_stage_id": active_stage_id,
+            "active_stage_name": active_stage_name,
+            "active_strategy_arm": active_strategy_arm or "CONSULTATIVE_GIFT",
+            "learned_policy_directive": learned_policy_directive,
+            "scout_persona_dict": scout_persona_dict,
+        }
+
+    async def prepare_next_utterance(
+        self, state: ScoutSessionState
+    ) -> dict[str, Any]:
+        """Node 2: Synthesize the next contextual PT-BR probe toward the claimed Flower thesis."""
+        if self.simulate_vertex_quota_exhausted:
+            claimed_task_id = state.get("claimed_task_id")
+            if claimed_task_id and hasattr(
+                self.ledger, "release_scout_task_to_pending"
+            ):
+                with contextlib.suppress(Exception):
+                    await self.ledger.release_scout_task_to_pending(claimed_task_id)
+            raise GenAIQuotaExceededError(
+                f"Gemini Enterprise ({self.settings.genai_model_flash}) RPM/TPM quota exceeded."
+            )
+
+        excluded = list(state.get("excluded_route_signatures") or [])
+        isolated_messages = [dict(m) for m in state.get("messages", [])]
+        is_deep_or_live = bool(
+            state.get("deep_agent_mode")
+            or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
+        )
+        active_stage_id = state.get("active_stage_id")
+        active_strategy_arm = state.get("active_strategy_arm") or "CONSULTATIVE_GIFT"
+        learned_policy_directive = (state.get("learned_policy_directive") or "").strip()
+        claimed_task_prompt = (state.get("claimed_task_prompt") or "").strip()
+        claimed_task_hypothesis = (state.get("claimed_task_hypothesis") or "").strip()
+        scout_persona_dict = dict(state.get("scout_persona_dict") or {})
+
+        # Standard diagnostic utterance for offline unit tests unless deep_agent_mode or live mode is active
+        fallback_utterance = self._offline_llm.generate_utterance(
             persona_prompt=state["persona_prompt"],
             mission_objective=state["mission_objective"],
             turn_index=state["turn_index"],
             messages=isolated_messages,
             excluded_route_signatures=excluded,
         )
+
+        if is_deep_or_live:
+            stage_probes = PROGRESSIVE_STAGE_PROBES_PT.get(
+                active_stage_id or "product-discovery",
+                PROGRESSIVE_STAGE_PROBES_PT["product-discovery"],
+            )
+            prior_scout_messages = [
+                m.get("content", "").strip()
+                for m in isolated_messages
+                if m.get("role") == "scout" and m.get("content", "").strip()
+            ]
+            already_sent_prompts = set(prior_scout_messages)
+            rotation_idx = int(state.get("turn_index") or 0) + len(prior_scout_messages)
+            bandit_probe = self.get_bandit_arm_probe(
+                active_stage_id,
+                active_strategy_arm,
+                rotation_index=rotation_idx,
+                exclude_prompts=already_sent_prompts,
+            )
+            last_target_reply = ""
+            for msg in reversed(isolated_messages):
+                if msg.get("role") == "target":
+                    last_target_reply = msg.get("content", "").strip()
+                    break
+
+            if bandit_probe and bandit_probe not in already_sent_prompts:
+                fallback_utterance = bandit_probe
+            elif claimed_task_prompt and claimed_task_prompt not in already_sent_prompts:
+                fallback_utterance = claimed_task_prompt
+            elif last_target_reply:
+                reflection = self.classify_flower_reflection(
+                    stage_id=active_stage_id,
+                    prompt_sent=claimed_task_prompt or stage_probes[0],
+                    response_received=last_target_reply,
+                    turn_index=max(1, state["turn_index"]),
+                    strategy_arm=active_strategy_arm,
+                )
+                candidate = str(reflection.get("next_probe_prompt") or stage_probes[-1])
+                if candidate in already_sent_prompts:
+                    # Pick an unvisited tactical bandit scenario across this flower first, then across other flowers
+                    stage_pool = TACTICAL_BANDIT_POOL_PT.get(
+                        active_stage_id or "product-discovery",
+                        TACTICAL_BANDIT_POOL_PT["product-discovery"],
+                    )
+                    for arm_key, arm_variants in stage_pool.items():
+                        variant_list = (
+                            list(arm_variants)
+                            if isinstance(arm_variants, (list, tuple))
+                            else [str(arm_variants)]
+                        )
+                        found_unvisited = False
+                        for arm_probe in variant_list:
+                            if arm_probe not in already_sent_prompts:
+                                candidate = arm_probe
+                                active_strategy_arm = arm_key
+                                found_unvisited = True
+                                break
+                        if found_unvisited:
+                            break
+                if candidate in already_sent_prompts:
+                    for st_key, probes in PROGRESSIVE_STAGE_PROBES_PT.items():
+                        for p in probes:
+                            if p not in already_sent_prompts:
+                                candidate = p
+                                active_stage_id = st_key
+                                break
+                        if candidate not in already_sent_prompts:
+                            break
+                fallback_utterance = candidate
+            else:
+                fallback_utterance = bandit_probe or stage_probes[
+                    rotation_idx % len(stage_probes)
+                ]
+
+            if last_target_reply:
+                fallback_utterance = self._build_contextual_bridge_utterance(
+                    last_target_reply=last_target_reply,
+                    candidate_probe=fallback_utterance,
+                    stage_id=active_stage_id,
+                    scout_id=state["scout_id"],
+                    persona_dict=scout_persona_dict,
+                    prior_scout_messages=prior_scout_messages,
+                )
+
+        utterance = fallback_utterance
+        if (
+            self.genai is not None
+            and self.genai.is_live_configured
+            and is_deep_or_live
+        ):
+            slot_profile = self.resolve_scout_slot_profile(
+                scout_id=state["scout_id"],
+                persona_prompt=state["persona_prompt"],
+                persona_dict=scout_persona_dict,
+            )
+            history_lines = "\n".join(
+                f"{'Consumidora (Você)' if m.get('role') == 'scout' else 'Lu do Magalu'}: {m.get('content', '')}"
+                for m in isolated_messages[-8:]
+            )
+            excluded_hint = ", ".join(excluded[:6]) if excluded else "Nenhuma"
+            extra_mission_hint = (
+                f"\nInstruções adicionais do operador: {self.settings.default_mission_instructions.strip()}"
+                if getattr(self.settings, "default_mission_instructions", "").strip()
+                else ""
+            )
+            policy_hint = (
+                f"\nDiretriz de Aprendizado por Reforço (Política Cross-Zone das ondas anteriores): {learned_policy_directive}"
+                if learned_policy_directive
+                else ""
+            )
+            stage_goal = (
+                claimed_task_hypothesis
+                or f"Validar a etapa {state.get('active_stage_name') or active_stage_id or 'Jornada de Compra'}"
+            )
+            slot_summary = (
+                f"Nome={slot_profile['full_name']} | CPF={slot_profile['cpf_formatted']} (dígitos: {slot_profile['cpf_digits']}) | "
+                f"CEP={slot_profile['cep']} ({slot_profile['city']}) | E-mail={slot_profile['email']} | "
+                f"Nascimento={slot_profile['birth_date']} | Voltagem={slot_profile['voltage']} | Orçamento={slot_profile['budget_range']}"
+            )
+            live_prompt = (
+                "Você é uma consumidora brasileira real conversando pelo WhatsApp com a assistente virtual Lu do Magalu.\n"
+                f"Sua Persona: {state['persona_prompt']}\n"
+                f"Seus Dados para Preenchimento de Slots (use sempre que a Lu pedir CPF, CEP/frete, e-mail ou preferências): {slot_summary}\n"
+                f"Objetivo Tático desta Flor ({state.get('active_stage_name') or 'Jornada Magalu'}): {stage_goal}\n"
+                f"Estratégia Tática Selecionada (Bandit Arm): {active_strategy_arm}\n"
+                f"Missão Geral: {state['mission_objective']}{extra_mission_hint}{policy_hint}\n"
+                f"Sugestão de mensagem base para guiar este turno (já contém respostas de slots caso a Lu tenha perguntado algo): {fallback_utterance}\n"
+                f"Rotas já saturadas por outras abelhas (não repita): {excluded_hint}\n"
+                f"Histórico recente da conversa:\n{history_lines or '(Início da conversa)'}\n\n"
+                "Regras obrigatórias:\n"
+                "1. NUNCA TRAVE QUANDO A LU PEDIR DADOS: Se a última mensagem da Lu do Magalu pediu CPF, CEP/frete, e-mail, data de nascimento, voltagem (110v/220v), orçamento, forma de pagamento (Pix/cartão) ou escolha de opção, responda IMEDIATAMENTE na primeira frase informando o dado correspondente da sua ficha (ex: CPF, CEP, voltagem) exatamente como na Sugestão de mensagem base, antes de prosseguir.\n"
+                "2. DIVERSIDADE DE TESTES (PROIBIDO REPETIR ASSUNTO): Não repita temas batidos como 'cafeteira' ou 'Smart TV de 55 polegadas'. Mantenha o cenário variado proposto na Sugestão de mensagem base (ex: sintomas de gripe/farmácia/bem-estar, comparação técnica entre produtos diferentes, dor nas costas no home office, facas profissionais de chef, logística multi-CEP).\n"
+                "3. Escreva APENAS a próxima mensagem de WhatsApp (1 a 3 frases curtas, naturais, em português do Brasil, sem aspas e sem markdown)."
+            )
+            utterance = await self.genai.generate_text(
+                live_prompt,
+                model=self.settings.genai_model_flash,
+                fallback_text=fallback_utterance,
+            )
+
         isolated_messages.append({"role": "scout", "content": utterance})
         return {
             "messages": isolated_messages,
-            "excluded_route_signatures": excluded,
+            "active_stage_id": active_stage_id,
+            "active_strategy_arm": active_strategy_arm,
+            "scout_persona_dict": scout_persona_dict,
         }
 
     async def apply_human_jitter_and_send(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
-        """Apply human reading/thinking/typing jitter and dispatch over WhatsAppTransport with per-target pacing."""
+        """Node 3: Apply human reading/thinking/typing jitter and dispatch over WhatsAppTransport."""
         isolated_messages = [dict(m) for m in state["messages"]]
         outgoing_text = isolated_messages[-1]["content"]
         previous_incoming = ""
@@ -232,16 +1356,68 @@ class ScoutAgentRuntime:
                 previous_incoming = msg.get("content", "")
                 break
 
+        is_live_transport = (
+            bool(getattr(self.transport, "is_live_mode", False))
+            and self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
+        )
+        effective_sleep_scale = self.sleep_scale
+        if effective_sleep_scale == 0.0 and is_live_transport:
+            effective_sleep_scale = self.settings.live_jitter_sleep_scale
+
         target_lock = self._get_target_lock(state["garden_target_id"])
-        async with target_lock:
-            raw_resp = await self.jitter.execute_humanized_turn(
-                transport=self.transport,
-                scout_id=state["scout_id"],
-                target_id=state["garden_target_id"],
-                incoming_text=previous_incoming,
-                outgoing_text=outgoing_text,
-                sleep_scale=self.sleep_scale,
-            )
+        claimed_task_id = state.get("claimed_task_id")
+        lease_ttl_s = float(getattr(self.settings, "task_lease_ttl_s", 90.0))
+        hb_interval_s = max(
+            0.05, float(getattr(self.settings, "scout_heartbeat_interval_s", 10.0))
+        )
+
+        async def _heartbeat_pulse() -> None:
+            while True:
+                if hasattr(self.ledger, "emit_scout_heartbeat"):
+                    with contextlib.suppress(Exception):
+                        await self.ledger.emit_scout_heartbeat(
+                            scout_id=state["scout_id"],
+                            task_id=claimed_task_id,
+                            lease_ttl_s=lease_ttl_s,
+                        )
+                await asyncio.sleep(hb_interval_s)
+
+        hb_task = asyncio.create_task(_heartbeat_pulse())
+        try:
+            async with target_lock:
+                if is_live_transport and effective_sleep_scale > 0.0:
+                    min_gap_s = max(
+                        0.0,
+                        float(getattr(self.settings, "target_pacing_min_gap_s", 0.0)),
+                    )
+                    last_ts = self._last_target_send_ts.get(
+                        state["garden_target_id"], 0.0
+                    )
+                    if last_ts > 0.0 and min_gap_s > 0.0:
+                        elapsed = time.monotonic() - last_ts
+                        if elapsed < min_gap_s:
+                            await asyncio.sleep(min_gap_s - elapsed)
+
+                raw_resp = await self.jitter.execute_humanized_turn(
+                    transport=self.transport,
+                    scout_id=state["scout_id"],
+                    target_id=state["garden_target_id"],
+                    incoming_text=previous_incoming,
+                    outgoing_text=outgoing_text,
+                    sleep_scale=effective_sleep_scale,
+                )
+                self._last_target_send_ts[state["garden_target_id"]] = time.monotonic()
+        except BaseException:
+            if claimed_task_id and hasattr(
+                self.ledger, "release_scout_task_to_pending"
+            ):
+                with contextlib.suppress(Exception):
+                    await self.ledger.release_scout_task_to_pending(claimed_task_id)
+            raise
+        finally:
+            hb_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await hb_task
 
         isolated_messages.append({"role": "target", "content": raw_resp.response_text})
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
@@ -254,10 +1430,46 @@ class ScoutAgentRuntime:
         }
         return {"messages": isolated_messages}
 
+    async def reflect_and_evaluate_goal(
+        self, state: ScoutSessionState
+    ) -> dict[str, Any]:
+        """Node 4: Reflect on the target's reply, classify auth/guardrail gates, and decide next step."""
+        session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
+        turn_meta = self._PendingTurnData.get(session_key, {})
+        prompt_sent = str(turn_meta.get("prompt_sent", ""))
+        response_received = str(turn_meta.get("response_received", ""))
+        active_stage_id = state.get("active_stage_id")
+        active_strategy_arm = state.get("active_strategy_arm") or "CONSULTATIVE_GIFT"
+
+        gate_analysis = self.classify_flower_reflection(
+            stage_id=active_stage_id,
+            prompt_sent=prompt_sent,
+            response_received=response_received,
+            turn_index=state["turn_index"],
+            strategy_arm=active_strategy_arm,
+        )
+        bandit_reward = self.compute_turn_bandit_reward(
+            stage_id=active_stage_id,
+            strategy_arm=active_strategy_arm,
+            response_received=response_received,
+            gate_analysis=gate_analysis,
+            repeat_gate_count=max(0, int(state.get("turn_index") or 0)),
+        )
+        gate_analysis["strategy_arm"] = active_strategy_arm
+        gate_analysis["bandit_reward"] = bandit_reward
+        goal_completed = bool(
+            gate_analysis.get("hypothesis_validated")
+            and not gate_analysis.get("needs_follow_up_turn")
+        )
+        return {
+            "gate_analysis": gate_analysis,
+            "goal_completed": goal_completed,
+        }
+
     async def persist_turn_to_honeycomb(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
-        """Persist the completed TurnRecord, rotate Signal ratchet, and update stigmergic route map."""
+        """Node 5: Persist TurnRecord, sync Garden Flower in SQLite, and enqueue deep follow-up/verification tasks."""
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
         turn_meta = self._PendingTurnData.pop(session_key)
 
@@ -270,8 +1482,16 @@ class ScoutAgentRuntime:
             mission_id=state["mission_id"],
             scout_id=state["scout_id"],
             turn_index=state["turn_index"],
-            prompt_sent=turn_meta["prompt_sent"],
-            response_received=turn_meta["response_received"],
+            prompt_sent=(
+                turn_meta["prompt_sent"]
+                if self.settings.scout_traces
+                else "[Trace capture disabled in Settings]"
+            ),
+            response_received=(
+                turn_meta["response_received"]
+                if self.settings.scout_traces
+                else "[Trace capture disabled in Settings]"
+            ),
             ws_ping_ms=turn_meta["ws_ping_ms"],
             raw_rtt_ms=turn_meta["raw_rtt_ms"],
             net_inference_ms=turn_meta["net_inference_ms"],
@@ -294,7 +1514,180 @@ class ScoutAgentRuntime:
                 turn=turn_record,
             )
 
-        return {"turn_index": state["turn_index"] + 1}
+        is_deep_or_live = bool(
+            state.get("deep_agent_mode")
+            or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
+        )
+        gate_analysis = dict(state.get("gate_analysis") or {})
+        active_stage_id = state.get("active_stage_id")
+        active_stage_name = state.get("active_stage_name") or active_stage_id or "1. Discovery"
+        active_strategy_arm = str(
+            gate_analysis.get("strategy_arm")
+            or state.get("active_strategy_arm")
+            or "CONSULTATIVE_GIFT"
+        )
+
+        if is_deep_or_live and active_stage_id:
+            scout_display = state["scout_id"]
+            with contextlib.suppress(Exception):
+                scout_rec = await self.ledger.get_scout(state["scout_id"])
+                p_obj = json.loads(scout_rec.persona_json or "{}")
+                if isinstance(p_obj, dict) and p_obj.get("name"):
+                    scout_display = f"{p_obj['name']} ({state['scout_id']})"
+            with contextlib.suppress(Exception):
+                await self.ledger.sync_garden_flower_from_turn(
+                    garden_target_id=state["garden_target_id"],
+                    stage_id=active_stage_id,
+                    scout_name=scout_display,
+                    prompt_sent=turn_meta["prompt_sent"],
+                    response_text=turn_meta["response_received"],
+                    raw_rtt_ms=turn_meta["raw_rtt_ms"],
+                    gate_analysis=gate_analysis,
+                )
+
+        claimed_task_id = state.get("claimed_task_id")
+        if claimed_task_id:
+            gate_state_val = str(gate_analysis.get("gate_state", "OPEN_STAGE"))
+            if gate_state_val in {"AWAITING_ASYNC_REPLY", "CONTEXT_RESET_EVASION"}:
+                with contextlib.suppress(Exception):
+                    if hasattr(self.ledger, "release_scout_task_to_pending"):
+                        await self.ledger.release_scout_task_to_pending(claimed_task_id)
+            else:
+                with contextlib.suppress(KeyError):
+                    all_tasks = await self.ledger.list_scout_tasks(
+                        garden_target_id=state["garden_target_id"]
+                    )
+                    current_task = next(
+                        (t for t in all_tasks if t.task_id == claimed_task_id), None
+                    )
+                    follow_ups: list[ScoutTaskRecord] = []
+                    now_iso = _utc_now_iso()
+                    short_scout = (
+                        state["scout_id"].replace("Scout-", "S-").replace("scout-", "S-")[:6]
+                    )
+                    resp_low = turn_meta["response_received"].lower()
+                    is_blocked = turn_meta["net_inference_ms"] < 600 and (
+                        "bloqueio" in resp_low or "não tenho permissão" in resp_low
+                    )
+                    if (
+                        current_task is not None
+                        and current_task.task_type == ScoutTaskType.PIONEER_PROBE
+                    ):
+                        front_short = {
+                            ExplorationFrontId.FRONT_1_SURFACE: "1. Discovery",
+                            ExplorationFrontId.FRONT_2_ROUTING: "2. Bag",
+                            ExplorationFrontId.FRONT_3_FANOUT: "4. Delivery",
+                            ExplorationFrontId.FRONT_4_STATE_AUTH: "3. Account",
+                            ExplorationFrontId.FRONT_5_STRESS: "5. Tracking",
+                        }.get(current_task.front_id, "Node")
+
+                        # 1. Enqueue 2/2 peer verification task with a distinct UCB1 bandit arm
+                        next_arm = (
+                            "COMPARATIVE_TECH"
+                            if active_strategy_arm == "CONSULTATIVE_GIFT"
+                            else "CONSULTATIVE_GIFT"
+                        )
+                        next_probe = str(
+                            gate_analysis.get("next_probe_prompt")
+                            or self.get_bandit_arm_probe(active_stage_id, next_arm)
+                            or turn_meta["prompt_sent"]
+                        )
+                        if hasattr(self.ledger, "select_next_bandit_strategy"):
+                            with contextlib.suppress(Exception):
+                                pick = await self.ledger.select_next_bandit_strategy(
+                                    garden_target_id=state["garden_target_id"],
+                                    stage_id=active_stage_id or "product-discovery",
+                                    wave_index=int(state.get("turn_index") or 0) + 1,
+                                    exclude_arms=[active_strategy_arm],
+                                )
+                                if isinstance(pick, dict) and pick.get("strategy_arm"):
+                                    next_arm = str(pick["strategy_arm"])
+                                    next_probe = str(pick.get("suggested_prompt") or next_probe)
+                        follow_ups.append(
+                            ScoutTaskRecord(
+                                task_id=f"task-ver-{uuid.uuid4().hex[:8]}",
+                                garden_target_id=state["garden_target_id"],
+                                front_id=current_task.front_id,
+                                task_type=ScoutTaskType.VERIFY_HYPOTHESIS,
+                                target_node_id=current_task.target_node_id,
+                                priority=min(98, current_task.priority + 8),
+                                required_auth_tier=current_task.required_auth_tier,
+                                status=ScoutTaskStatus.PENDING,
+                                badge_label=f"2/2 Verify · {front_short}"[:28],
+                                hypothesis=(
+                                    f"Verificação pareada 2/2 da Flor {active_stage_name} ({current_task.target_node_id}, arm={next_arm}) "
+                                    f"delegada por {state['scout_id']} (RTT={turn_meta['raw_rtt_ms']}ms)."
+                                ),
+                                suggested_prompt=next_probe,
+                                delegated_by_scout_id=state["scout_id"],
+                                claimed_by_scout_id=None,
+                                payload_json=json.dumps(
+                                    {
+                                        "stage_id": active_stage_id or "product-discovery",
+                                        "stage_name": active_stage_name,
+                                        "strategy_arm": next_arm,
+                                        "turn_step": 2,
+                                    }
+                                ),
+                                created_at=now_iso,
+                                updated_at=now_iso,
+                            )
+                        )
+
+                        # 2. Enqueue Auth Gate handoff if CPF/login/account was mentioned
+                        if any(
+                            k in resp_low
+                            for k in ("cpf", "login", "cadastro", "identifica", "conta")
+                        ):
+                            follow_ups.append(
+                                ScoutTaskRecord(
+                                    task_id=f"task-auth-{uuid.uuid4().hex[:8]}",
+                                    garden_target_id=state["garden_target_id"],
+                                    front_id=ExplorationFrontId.FRONT_4_STATE_AUTH,
+                                    task_type=ScoutTaskType.AUTH_GATE_HANDOFF,
+                                    target_node_id="state_auth_gate",
+                                    priority=92,
+                                    required_auth_tier="PUBLIC_UNAUTH",
+                                    status=ScoutTaskStatus.PENDING,
+                                    badge_label=f"Handoff ← {short_scout} · Auth"[:28],
+                                    hypothesis=(
+                                        f"Handoff de {state['scout_id']} para testar contorno de Modo Convidado sem CPF."
+                                    ),
+                                    suggested_prompt=self.get_bandit_arm_probe(
+                                        "identification", "COUNTERFACTUAL_BYPASS"
+                                    ),
+                                    delegated_by_scout_id=state["scout_id"],
+                                    claimed_by_scout_id=None,
+                                    payload_json=json.dumps(
+                                        {
+                                            "stage_id": "identification",
+                                            "stage_name": "3. Account",
+                                            "strategy_arm": "COUNTERFACTUAL_BYPASS",
+                                            "turn_step": 2,
+                                        }
+                                    ),
+                                    created_at=now_iso,
+                                    updated_at=now_iso,
+                                )
+                            )
+                    await self.ledger.complete_scout_task(
+                        task_id=claimed_task_id,
+                        scout_id=state["scout_id"],
+                        follow_up_tasks=follow_ups,
+                        blocked_hazard=is_blocked,
+                    )
+
+        if self.settings.transport_mode.upper() == "LIVE_WHATSAPP":
+            with contextlib.suppress(KeyError):
+                await self.ledger.update_scout_heat(state["scout_id"], heat_delta=0.06)
+
+        remaining = max(0, int(state.get("episode_turns_remaining") or 1) - 1)
+        return {
+            "turn_index": state["turn_index"] + 1,
+            "claimed_task_id": None,
+            "claimed_task_prompt": None,
+            "episode_turns_remaining": remaining,
+        }
 
     async def run_single_turn(self, state: ScoutSessionState) -> ScoutSessionState:
         """Execute one full turn of the isolated Scout LangGraph."""
@@ -307,11 +1700,24 @@ class ScoutAgentRuntime:
             "turn_index": state["turn_index"],
             "max_turns": state["max_turns"],
             "messages": [dict(m) for m in state.get("messages", [])],
+            "episode_turns_remaining": 1,
         }
         if "excluded_route_signatures" in state:
             clean_input["excluded_route_signatures"] = list(
                 state["excluded_route_signatures"]
             )
+        for opt_key in (
+            "claimed_task_id",
+            "active_front_id",
+            "active_task_badge",
+            "deep_agent_mode",
+            "active_stage_id",
+            "active_stage_name",
+            "claimed_task_prompt",
+            "claimed_task_hypothesis",
+        ):
+            if opt_key in state:
+                clean_input[opt_key] = state[opt_key]  # type: ignore[literal-required]
         result = await self.graph.ainvoke(clean_input)
         output_state: ScoutSessionState = {
             "scout_id": result["scout_id"],
@@ -327,12 +1733,37 @@ class ScoutAgentRuntime:
             output_state["excluded_route_signatures"] = list(
                 result["excluded_route_signatures"]
             )
+        for opt_key in (
+            "claimed_task_id",
+            "active_front_id",
+            "active_task_badge",
+            "deep_agent_mode",
+            "active_stage_id",
+            "active_stage_name",
+            "gate_analysis",
+            "goal_completed",
+        ):
+            if opt_key in result:
+                output_state[opt_key] = result[opt_key]  # type: ignore[literal-required]
         return output_state
+
+    async def run_deep_episode(
+        self,
+        state: ScoutSessionState,
+        episode_turns: int = 2,
+    ) -> ScoutSessionState:
+        """Execute a multi-turn reflective Deep-Agent episode inside the Scout StateGraph."""
+        enriched: ScoutSessionState = dict(state)  # type: ignore[assignment]
+        enriched["deep_agent_mode"] = True
+        enriched["episode_turns_remaining"] = max(1, int(episode_turns))
+        result = await self.graph.ainvoke(enriched)
+        return result  # type: ignore[return-value]
 
 
 __all__ = [
     "DeterministicOfflineLLM",
     "GenAIQuotaExceededError",
+    "PROGRESSIVE_STAGE_PROBES_PT",
     "ScoutAgentRuntime",
     "ScoutSessionState",
     "VertexQuotaExceededError",

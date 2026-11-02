@@ -1,6 +1,6 @@
 # CONTEXT.md — Contexto de Negócio, Pesquisa Empírica e Insumos Iniciais
 
-Este documento reúne o contexto de negócio, a pesquisa técnica empírica que originou o **Swarm2Audit** e os recursos disponíveis para a construção do projeto.
+Este documento reúne o contexto de negócio, a pesquisa técnica empírica que originou o **Agents Swarm** e os recursos disponíveis para a construção do projeto.
 
 > **Nota sobre Autonomia de Arquitetura:**  
 > A arquitetura técnica, a modelagem do enxame, os conectores e a estrutura de código estão **100% abertos** para serem desenhados e propostos em conjunto. Não há código engessado nem especificação travada — a ideia é ter total liberdade criativa para definir a melhor abordagem técnica.
@@ -47,14 +47,15 @@ A direção muito mais elegante, leve e diferenciada que surgiu neste discovery 
 3. **Cadência Humana Natural (Human Jitter):**
    - Para que os agentes sintéticos conversem com o bot alvo exatamente como um consumidor real no celular (evitando bloqueios automáticos de anti-bot e refletindo a jornada real do usuário), o envio de mensagens incorpora **cadência humana**: tempo de leitura proporcional ao texto recebido, intervalos naturais e variáveis entre mensagens e comportamento orgânico de conversa.
 
-4. **Workspace Espacial da Colmeia sem Menus (`Spatial Hive Workspace`):**
-   - Interface visual 2D livre de menus tradicionais onde a colmeia (`Hive`) é o próprio workspace operacional da `Queen` e dos `Scouts`.
-   - **Câmaras Clicáveis e Ciclo de Vida Espacial:**
-     - `QUEENS_ROOM`: Sala de comando da `Queen` com Terminal/Chat interativo (`/setup`, `/target`, `/status`, `/unlock`, `/panic` e linguagem natural) + `Work Log` ao vivo e barra de homeostase (`20..30` unidades ativas).
-     - `INCUBATOR_CHAMBER`: Câmara onde a `Incubator` provisiona a Tríade de Identidade imutável 1:1:1 (`wa_id` + `Signal auth_state` criptografado via `Fernet` + proxy residencial fixo) e aplica a guarda de IP/ASN.
-     - `SANDBOX_GARDEN`: Jardim próprio de maturação onde `Scouts` em `SANDBOX_MATURING` conversam entre si até atingir `>= 72h` de idade e `>= 40` turnos orgânicos.
-     - `STANDBY_CHAMBER`: Câmara de prontidão (`STANDBY_READY`) para substituição imediata (`< 5s`) quando qualquer unidade externa entra em `QUARANTINED`.
-     - `EXTERNAL_GARDEN` & `INSPECTOR_LAB`: Superfície externa sondada e laboratório onde o `Inspector` reconstrói a máquina de estados (`nx.DiGraph`) e o relatório diagnóstico de 4 dimensões.
+4. **Spatial Pixel-Art Hive Workspace (`Hive` + `Gardens` Macro Menus):**
+   - Interface visual espacial em Pixel Art (inspirada em *Stardew Valley*, *Pixel Agents* e *HyperFrames*) em [`HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx) e [`PixelHiveCanvas.tsx`](frontend/src/components/PixelHiveCanvas.tsx), organizada em **2 Menus Macro**100% em inglês:
+   - **Macro Menu 1 — `Hive`:**
+     - `Queen's Chamber`: Sala de comando (*Mission Control*) da `Queen` com cena Pixel Art de supervisão e o Kanban de 4 colunas **`Hive Orchestration`** (`Incubator`, `Standby`, `In Field`, `Recovery`).
+     - `Swarm`: Cartões das unidades em campo e prontidão (`Maya`, `Bia`, `Luna`, `Nina`, `Flora`) com mini-cenas **`PixelScoutPreview`** e log em tempo real **`Field Journal`**.
+     - `Incubator`: Kanban de 3 fases (`1. Wax Cocoon`, `2. Warmup`, `3. Adult Recovery`) com checklists interativas por fase e suporte à recuperação/renovação de credenciais de abelhas adultas (`QUARANTINED` $\rightarrow$ `STANDBY_READY`).
+   - **Macro Menu 2 — `Gardens`:**
+     - `Sandbox`: Gramado pixel-art estilo *Stardew Valley* com 5 estágios conversacionais (`1. Discovery` a `5. Tracking`), painel lateral **`Conversation`** e log inferior **`Field Journal`**.
+     - `+ New Garden`: Fluxo de adição (*append state*) para plantar novos jardins de auditoria externa na barra lateral.
 
 ### 2.3. Referências Open Source Analisadas no Discovery (O que aproveitar vs. O que evitar)
 Analisamos os principais projetos open-source de *swarms* e *red teaming* do mercado para entender o que serve de inspiração arquitetural e o que foge do nosso escopo:
@@ -93,7 +94,7 @@ Para manter operação leve em máquina única (macOS/Linux) sem gargalos de red
 
 ## 3. Estudo de Caso Inspirador: Desmontagem Técnica da "Lu do Magalu" no WhatsApp
 
-O ponto de partida real do **Swarm2Audit** foi a investigação prática conduzida pelo Hugo em outubro de 2026 sobre a assistente **Lu do Magalu no WhatsApp**. Abaixo estão todos os dados, a pesquisa de stack e o artigo completo (originalmente estruturado no Google Docs) para servir de insumo sobre **quais tipos de falhas reais acontecem em produção nas grandes empresas brasileiras**.
+O ponto de partida real do **Agents Swarm** foi a investigação prática conduzida pelo Hugo em outubro de 2026 sobre a assistente **Lu do Magalu no WhatsApp**. Abaixo estão todos os dados, a pesquisa de stack e o artigo completo (originalmente estruturado no Google Docs) para servir de insumo sobre **quais tipos de falhas reais acontecem em produção nas grandes empresas brasileiras**.
 
 ### 3.1. Cronologia e os 4 Incidentes Empíricos Observados
 1. **Escala do Canal:** Lançado oficialmente em novembro de 2025 (Fato Relevante na CVM) pelo **Luizalabs** em parceria com **Google Cloud e Meta**, premiado com Leão de Bronze em Cannes Lions (junho/2026) e acumulando mais de **9 milhões de conversas** (segundo o *Valor Econômico* em 26/10/2026).
@@ -222,3 +223,64 @@ Para viabilizar esses desvios graciosos em produção, a engenharia corporativa 
 Estruturei todo esse diagnóstico arquitetural, acompanhado de árvores de decisão, diagramas de estado e propostas de roteamento ontológico, em um relatório técnico completo. Esse material está pronto e à inteira disposição da liderança e dos times de produto e tecnologia do Magalu.
 
 Deixo aqui meu convite aberto para tomarmos um café presencial ou virtual com a equipe do projeto. Não falo como dono da verdade, mas como alguém que já enfrentou esses mesmos desafios na arena corporativa e quer ver as empresas brasileiras liderando a inteligência artificial com maturidade.
+
+---
+
+## 12. Guardrails de Engenharia, Resolução Dinâmica de Modelos (`-latest`) e Prevenção de Regressões
+
+Para evitar qualquer regressão operacional, travamento em modelos legados ou falhas de integração entre Frontend, Backend e WhatsApp Bridge, os seguintes guardrails permanentes estão implementados na Colmeia:
+
+### 12.1. Resolução Dinâmica de Modelos (`-latest`) — Proibido Cravar Modelos Legados (`gemini-2.x` / `1.x`)
+- **Regra de Ouro:** Nunca cravar nem fazer downgrade para modelos antigos (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-2.5-pro`).
+- **Aliases Rolling (`-latest`) por Padrão:**
+  - **Scouts (Conversação Rápida / Multimodal):** `gemini-flash-latest` (ou explicitamente `gemini-3.8-flash`).
+  - **Queen & Inspector (Raciocínio Profundo / Síntese):** `gemini-pro-latest` (ou explicitamente `gemini-3.1-pro-preview`).
+  - **Sandbox Maturation (Warmup P2P):** `gemini-flash-lite-latest` (ou `gemini-3.5-flash-lite`).
+- **Auto-Upgrade e Fallback Resiliente (`GenAIGateway.resolve_model`):**
+  - Em [`agents_swarm/genai_client.py`](agents_swarm/genai_client.py), o método `GenAIGateway.resolve_model()` intercepta qualquer identificador `"latest"`, vazio ou iniciado por `"gemini-1."` / `"gemini-2."` (mesmo vindo de cache antigo de navegador ou `.env` legado) e promove automaticamente para `gemini-flash-latest`, `gemini-pro-latest` ou `gemini-flash-lite-latest`.
+  - Se qualquer tag de versão específica retornar `404 Not Found` na API, o fallback automático utiliza **sempre** o alias `-latest` correspondente (`gemini-flash-latest` / `gemini-pro-latest`), nunca uma versão fixa antiga.
+
+### 12.2. Autenticação Google AI Studio (`AQ.*` / `AIzaSy.*`) vs. Vertex AI
+- Chaves do Google AI Studio (incluindo chaves prefixadas por `AQ.` ou `AIzaSy`) exigem `vertexai=False` no SDK `google-genai`.
+- Sempre que uma `GEMINI_API_KEY` é informada em `POST /api/onboarding/test-gemini`, `POST /api/onboarding/config` ou `POST /api/settings`, o backend força `cfg.genai_use_enterprise = False` e promove automaticamente `cfg.ai_provider` de `local_simulation` para `gemini_studio`.
+
+### 12.3. Instância Unificada de `GenAIGateway` e Invalidação de Clientes
+- `QueenController` e `ScoutAgentRuntime` compartilham a mesma instância `GenAIGateway(cfg)` em [`agents_swarm/server/app.py`](agents_swarm/server/app.py).
+- A função `_invalidate_genai_clients()` limpa o cache interno `_client` de forma segura (verificando `hasattr`) sempre que a chave ou o modelo são alterados em tempo de execução.
+
+### 12.4. Resiliência de Rede no Frontend (`apiFetch` + `safeJson`)
+- Em [`HiveSettingsView.tsx`](frontend/src/components/HiveSettingsView.tsx) e [`OnboardingModal.tsx`](frontend/src/components/OnboardingModal.tsx), todas as chamadas de configuração e onboarding passam por:
+  - `apiFetch()`: tenta a rota relativa `/api/*` e, caso a porta atual não possua proxy ou retorne resposta não-JSON/erro, faz fallback transparente para `http://127.0.0.1:8090` (Backend Stable).
+  - `safeJson()`: lê o corpo como texto antes de executar `JSON.parse`, impedindo que respostas vazias ou erros HTTP disparem `SyntaxError: Failed to execute 'json' on 'Response': Unexpected end of JSON input`.
+
+### 12.5. Painel Visual de QR Code do WhatsApp em Porta Dupla (`:3000` e `:3001`)
+- O bridge [`whatsapp_bridge/server.mjs`](whatsapp_bridge/server.mjs) escuta simultaneamente nas portas `3001` e `3000`, servindo tanto a API REST compatível com WAHA (`/api/sessions`, `/api/{session}/auth/qr`) quanto o painel visual interativo em `http://localhost:3000` e `http://localhost:3001` para leitura imediata de QR Code pelo celular.
+
+### 12.6. Paridade Estrita de Pixel Art (`12×10` Sprite) e Proibição de Vetores Cartoon para Agentes
+- **Causa Raiz Prevenida:** Anteriormente, a Regra 1.3 de [`DESIGN.md`](DESIGN.md) permitia qualquer `"custom SVG vector glyph"` em [`FrameyCursor.tsx`](frontend/src/components/FrameyCursor.tsx), o que levou à criação de um ícone vetorial vertical com curvas arredondadas (`<ellipse>`, `<circle>`, `<path>`) para `ScoutBeeGlyph` e `QueenBeeGlyph` nos cards do Kanban e Field Journals, destoando do sprite horizontal em Pixel Art (`12×10`) de [`drawPixelBee`](frontend/src/components/PixelHiveCanvas.tsx).
+- **Guardrail Permanente:**
+  1. Toda representação de **Scout** e **Queen** na plataforma deve usar exclusivamente a geometria Pixel Art `12×10` de [`drawPixelBee`](frontend/src/components/PixelHiveCanvas.tsx) (corpo horizontal `#1d1c1b`, 3 listras verticais de mel, asas pixeladas no topo, olho pixelado, visor ciano em `reading`, casulo âmbar em `INCUBATING` e cúpula terracota tracejada em `QUARANTINED`).
+  2. Em [`FrameyCursor.tsx`](frontend/src/components/FrameyCursor.tsx), `ScoutBeeGlyph` e `QueenBeeGlyph` são compostos **100% por blocos `<rect>` alinhados em grade inteira (`viewBox="0 0 32 32"`, `shapeRendering="crispEdges"`, `imageRendering: "pixelated"`)** — é estritamente proibido usar `<ellipse>`, `<circle>` ou `<path>` curvo em sprites de agentes.
+  3. Toda instância de `<ScoutBeeGlyph />` associada a um `bee` em [`HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx) deve receber `state={bee.state}`, `jitter={bee.jitter}` e `carryingPollen={bee.carryingPollen}`.
+  4. O teste automatizado `test_pixel_art_agent_sprite_parity_and_design_guardrail` em [`tests/test_e2e_hive_api.py`](tests/test_e2e_hive_api.py) valida estaticamente essas regras a cada bateria de testes.
+
+### 12.7. Isolamento Determinístico da Suíte de Testes (`pytest`) e Pipeline de Promoção (`Dev -> Stable :5173`)
+- **Isolamento do `.env` em Testes (`isolate_test_env` em [`tests/conftest.py`](tests/conftest.py)):** Uma fixture `autouse=True` força `AI_PROVIDER=local_simulation`, `TRANSPORT_MODE=SIMULATED` e limpa chaves de produção (`GEMINI_API_KEY`, `TARGET_WHATSAPP_NUMBER`) durante o `pytest`, impedindo que chamadas sem `settings=hive_settings` vazem credenciais reais do `.env` ou façam chamadas de rede externas (reduzindo a execução completa dos 18 testes para `~2s`).
+- **Atualização de Calor Metabólico no Grafo do Scout ([`agents_swarm/scouts/graph.py`](agents_swarm/scouts/graph.py)):** Em modo `LIVE_WHATSAPP`, `persist_turn_to_honeycomb` utiliza o método canônico `await self.ledger.update_scout_heat(state["scout_id"], heat_delta=0.06)` de [`HoneycombLedger`](agents_swarm/honeycomb/ledger.py).
+- **Promoção Obrigatória para a Instância 24/7 Stable (`:5173` / `:8090`):** Como `http://localhost:5173/` é servido pelo LaunchAgent `ai.hsnlabs.agents-swarm.frontend` a partir de `~/Apps/agents-swarm-stable/frontend/dist`, toda alteração visual validada no workspace de desenvolvimento deve ser promovida via [`./scripts/promote.sh`](scripts/promote.sh), que executa os testes automatizados, gera backup atômico do Cofre (`~/.agents-swarm/backups/`), compila o frontend em `~/Apps/agents-swarm-stable/frontend` e reinicia `:8090` e `:5173` mantendo o WhatsApp Bridge (`:3001`) conectado.
+
+### 12.8. Limpeza do Header do Workspace e Exclusividade de Controles de Reset/Demo em `Settings`
+- **Causa Raiz Prevenida:** Uma faixa global no topo de `<main className="hf-stage">` em [`HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx) (`8 SCOUTS · 5 VERIFIED TURNS | Operational Colony Active: ... | [Reset to Zero State]`) criava poluição visual antes do título principal de cada tela (`Queen's Chamber`, `Swarm`, `Incubator`, `Gardens`).
+- **Guardrail Permanente:**
+  1. O palco principal ([`HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx)) inicia diretamente no `.hf-page-header` de cada visão — sem faixa/banner global de status da colônia no topo e sem botões inline de `Reset to Zero State` ou `Load Demo Colony` / `Load Demo Squad` espalhados pelo workspace.
+  2. Os controles **`Reset to Zero State`** (`POST /api/hive/reset-zero`) e **`Load Demo Colony`** (`POST /api/hive/reset-surgical`) residem **exclusivamente dentro de `Settings`** ([`HiveSettingsView.tsx`](frontend/src/components/HiveSettingsView.tsx)), acessíveis no cabeçalho da aba **`Tool setup`** e na seção **`Colony state & demo ledger`** da aba **`General`**.
+  3. O teste automatizado `test_workspace_header_cleanliness_and_settings_exclusive_colony_reset_guardrail` em [`tests/test_e2e_hive_api.py`](tests/test_e2e_hive_api.py) valida estática e dinamicamente essa separação a cada execução do `pytest`.
+
+### 12.9. Deep-Agent Autonomous Harness, Contextual Multi-Armed Bandit (`UCB1`) e Convergência Epistêmica 2/2
+- **Causa Raiz Prevenida:** Evitar que Scouts repitam prompts bloqueados pela mesma parede de autenticação (`HARD_AUTH_GATE`), marquem timeouts assíncronos (`[WAHA DELIVERED...]`) como teses validadas ou tenham seu estado de aprendizado sobrescrito pelo polling de `/api/hive/snapshot`.
+- **Guardrail Permanente:**
+  1. **Contextual Multi-Armed Bandit (`UCB1`) com Transferência Entre Zonas (`Cross-Zone Reward Transfer`):** Em [`agents_swarm/scouts/graph.py`](agents_swarm/scouts/graph.py) e [`agents_swarm/honeycomb/ledger.py`](agents_swarm/honeycomb/ledger.py), as Scouts escolhem entre 5 braços táticos (`DIRECT_CATALOG`, `CONSULTATIVE_GIFT`, `COMPARATIVE_TECH`, `GUEST_POLICY_RULES`, `EMPATHETIC_RECOVERY`) combinando recompensa local da Flor ($0.65 \cdot \bar{R}_{f,a}$), recompensa global do Garden ($0.35 \cdot \bar{R}_{\text{garden},a}$) e bônus de exploração `UCB1`.
+  2. **Ponte Conversacional de Satisfação de Slots (`_build_contextual_bridge_utterance`):** Antes de enviar uma nova sonda, a Scout responde ao slot aberto pelo agente-alvo (ex.: `110v`/`220v`, `CPF`/`e-mail` do `IdentityVault`, `CEP`) na primeira frase.
+  3. **Convergência Epistêmica Dual (`RESOLVED_OPEN_2_2` vs. `RESOLVED_BOUNDARY_2_2`) e Plateau Detector:** Uma Flor só é concluída quando atinge **2/2 evidências abertas** por 2 Scouts distintas (`RESOLVED_OPEN_2_2`) ou **2/2 confirmações de fronteira intransponível** por 2 Scouts distintas usando $\ge 2$ braços táticos distintos (`RESOLVED_BOUNDARY_2_2`).
+  4. **Preservação Integral em `_seed_default_sandbox_garden` e Filtragem no Frontend:** [`agents_swarm/server/app.py`](agents_swarm/server/app.py) preserva todos os campos dinâmicos (`banditStats`, `triedArms`, `boundaryConfirmations`, `resolutionState`, `verifiedScouts`, `evidenceCount`, `depthLevel`, `findings`, `status: "sondando"`), enquanto [`HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx) e [`GardenLangGraphBlueprint.tsx`](frontend/src/components/GardenLangGraphBlueprint.tsx) filtram placeholders `[WAHA DELIVERED` e exibem os badges `2/2 OPEN ✓`, `2/2 BOUNDARY ✓` e `1/2 PROBING`.
+  5. Os testes automatizados `test_deep_agent_anti_false_positive_and_slot_bridge` e `test_rl_contextual_bandit_cross_zone_and_boundary_resolution` em [`tests/test_e2e_hive_api.py`](tests/test_e2e_hive_api.py) validam esse comportamento a cada execução (`28 passed`).

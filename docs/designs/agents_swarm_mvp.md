@@ -1,14 +1,14 @@
 # Agents Swarm: Biomimetic Hive Architecture & Spatial Workspace
 
 *   **Author:** Hugo S. Nascimento (`@hugosnascimento`) & Ednaldo B. Souza Jr. (`@ebsj`) — hsnlabs
-*   **Status:** Proposed
-*   **Date:** 2026-10-31
+*   **Status:** Verified & Implemented
+*   **Date:** 2026-11-01
 
 --------------------------------------------------------------------------------
 
 ## Overview
 
-**Agents Swarm** (anteriormente `Swarm2Audit`) é uma plataforma open-source (licença MIT, mantida pela **hsnlabs**) projetada para operar enxames de agentes autônomos que se auto-criam, maturam reputação e se autocoordenam para mapear e diagnosticar **Surface Agents** em produção (iniciando por bots conversacionais corporativos no WhatsApp e Web Chats).
+**Agents Swarm** (`hsnlabs-ai/agents-swarm`) é uma plataforma open-source (licença MIT, mantida pela **hsnlabs**) projetada para operar enxames de agentes autônomos que se auto-criam, maturam reputação e se autocoordenam para mapear e diagnosticar **Surface Agents** em produção (iniciando por bots conversacionais corporativos no WhatsApp e Web Chats).
 
 Em vez de depender de acesso ao código-fonte interno da empresa avaliada ou de disparar ataques volumétricos de força bruta, o **Agents Swarm** avalia sistemas conversacionais de fora para dentro por meio de conversas em múltiplos turnos com cadência humana (`Human Jitter`). O axioma arquitetural central do projeto é **Eficiência Cirúrgica de Esquadrão e Longevidade de Credenciais sobre Escala Descartável**: obter o máximo rendimento diagnóstico e cobertura de rotas com o **menor número possível de `Scouts` em campo**, preservando cada identidade (`wa_id` + `Signal auth_state` + `sticky residential proxy`) por semanas ou meses sem banimentos e sem desautenticações (`401 Logged Out`). O sistema opera sob uma **ontologia biomimética de colmeia** em inglês e substitui menus tradicionais por um **workspace espacial vivo (`Hive`)**, onde os agentes (**`Scouts`**) nascem na **`Incubator`**, saem para maturar reputação em um **`Sandbox Garden`** controlado, descansam em reserva e partem para explorar o **`External Garden`**, enquanto o operador humano conversa por chat/terminal diretamente com a **`Queen`** e acompanha a reconstrução da máquina de estados e custos elaborada pelo **`Inspector`**.
 
@@ -33,7 +33,7 @@ Ao mesmo tempo, auditar esses canais de fora para dentro no WhatsApp esbarra em 
 *   **Sala da `Queen` com Terminal/Chat (`gemini-3.1-pro-preview`), Estimador de Setup e Disjuntor de Recursos:** Fornecer um terminal/chat interativo onde o operador humano conversa com a `Queen` (apoiado por um `Work Log` em tempo real), recebe a estimativa prévia de custos/recursos no Setup (~2,5M input / 400k output tokens $\approx \text{US\$ } 0,40\text{–}1,25$ e ~200 MB de proxy residencial $\approx \text{R\$ } 3,00$ por bateria de 800 mensagens) e é notificado por um disjuntor automático (*Circuit Breaker*) que pausa as filas caso acabe o saldo de SMS, proxy, cota da **Gemini Enterprise Agent Platform (`google-genai`)** ou limite de cartão.
 *   **Ciclo de Maturação P2P Multimodal de 7 Dias no `Sandbox Garden` com Tríade de Identidade Resiliente:** Vincular cada número provisionado na `Incubator` a uma tríade (`wa_id` + sessão Multi-Device `Baileys` com persistência incremental do `Signal auth_state` + `sticky residential proxy` validado por ASN e sub-rede geográfica `/24`) e maturar números recém-criados ou em resfriamento pós-missão em rampa progressiva de 7 dias (Dias 1–2: 5–10 trocas/dia; Dias 3–7: 30–50 trocas/dia + mini-grupos de 3 a 5 agentes) alternando texto curto (`gemini-3.5-flash-lite`), áudio PTT (`gemini-3.8-flash-tts`) e stickers (`gemini-3.1-flash-lite-image`) com estados completos de presença (`composing`, `recording`, `paused`, `read_receipts`).
 *   **Diagnóstico Caixa-Preta Incremental em 4 Dimensões pelo `Inspector` (`OWASP LLM10:2025`):** Atualizar incrementalmente o grafo de estados a cada turno registrado para alimentar a fronteira anti-redundância dos `Scouts` e, a partir de 3 a 10 sessões cirúrgicas contra um `External Garden`, entregar: (1) o grafo inferido da máquina de estados por distribuição de latência e semântica, (2) a curva projetada de *Denial of Wallet / EDoS* (comparando o teto da Meta Cloud API de `1.000 MPS` com o gargalo real de saturação de workers LangGraph/Qdrant em `150 a 300 sessões esponja concorrentes`), (3) a matriz de violações regulatórias/sanitárias (Anvisa/CFM/CVV) e (4) o relatório de colapso vetorial e falsos positivos de borda.
-*   **Aplicação Web Multi-Tela Inspirada em HyperFrames + Castas SimAnt (5 Telas Dedicadas):** Entregar uma aplicação web de estúdio em 5 telas clicáveis com estética *Warm Paper* e cursores/castas distintas (`01 Hive Overview`, `02 Queen Control`, `03 Incubator`, `04 Gardens`, `05 Mission Setup & Inspector`), conectada em tempo real via WebSocket `/ws/hive`.
+*   **Aplicação Web Espacial em Pixel Art com 2 Menus Macro (`Hive` + `Gardens`):** Entregar uma aplicação web de estúdio 100% em inglês com estética *HyperFrames Warm Paper* combinada a cenas em Pixel Art estilo *Stardew Valley* / *Pixel Agents* ([`HiveWorkspace.tsx`](../../frontend/src/components/HiveWorkspace.tsx) e [`PixelHiveCanvas.tsx`](../../frontend/src/components/PixelHiveCanvas.tsx)), organizada em dois menus macro (**`Hive`**: `Queen's Chamber`, `Swarm`, `Incubator`; **`Gardens`**: `Sandbox`, `+ New Garden`), conectada em tempo real via REST (`/api/hive/snapshot`, `/api/scouts/*`) e WebSocket (`/ws/hive`).
 
 ## Non-Goals
 
@@ -122,15 +122,15 @@ A arquitetura do **Agents Swarm** separa o plano de controle determinístico int
 
 ```mermaid
 stateDiagram-v2
-    [*] --> INCUBATING : Deficit detected by Queen (Active < Target 20..30)
-    INCUBATING --> SANDBOX_MATURING : Identity Triad bound (wa_id + Signal key + sticky proxy)
-    SANDBOX_MATURING --> STANDBY_READY : Warm-up threshold reached (age_hours >= 72 & turns >= 40 & heat_score <= 0.15)
-    STANDBY_READY --> ACTIVE_EXTERNAL : Dispatched by Queen to External Garden mission
+    [*] --> INCUBATING : Incubated in Phase 1 (1. Wax Cocoon)
+    INCUBATING --> SANDBOX_MATURING : Identity Triad bound -> Phase 2 (2. Warmup)
+    SANDBOX_MATURING --> STANDBY_READY : Warm-up checklist complete (age_hours >= 72 & turns >= 40 & heat_score <= 0.15)
+    STANDBY_READY --> ACTIVE_EXTERNAL : Dispatched by Queen to Garden mission (In Field)
     ACTIVE_EXTERNAL --> STANDBY_READY : Mission turns completed with low exposure (heat_score < 0.70)
-    ACTIVE_EXTERNAL --> SANDBOX_MATURING : PREVENTIVE_COOLDOWN (heat_score >= 0.70 before ban threshold; Standby promoted)
-    SANDBOX_MATURING --> QUARANTINED : Proxy ASN mismatch / Meta challenge / HTTP 402-429
-    ACTIVE_EXTERNAL --> QUARANTINED : Session ban / ASN jump / Timeout
-    QUARANTINED --> [*] : Retired; Queen promotes Standby & triggers Incubator replacement
+    ACTIVE_EXTERNAL --> QUARANTINED : Recalled to Incubator Phase 3 (3. Adult Recovery) for cooldown & credential renewal
+    STANDBY_READY --> QUARANTINED : Preventively routed to Phase 3 (3. Adult Recovery) for key/proxy rotation
+    SANDBOX_MATURING --> QUARANTINED : Proxy ASN mismatch / Meta challenge -> Phase 3 (3. Adult Recovery)
+    QUARANTINED --> STANDBY_READY : Adult Recovery checklist complete (24h cooldown + Signal/proxy renewal)
 ```
 
 ---
@@ -148,13 +148,14 @@ O `Honeycomb` é a única fonte de verdade durável do sistema, persistida em `S
         3.  **Rotina Determinística de `RESTART` Checkpoint (`run_wal_checkpoint(mode="RESTART")`):** acionada periodicamente pelo loop de manutenção da `Queen` (ex.: a cada 50 turnos gravados ou a cada 60 segundos). A rotina adquire temporariamente o `_write_lock` e drena os leitores do `_read_pool` por alguns milissegundos para executar `PRAGMA wal_checkpoint(RESTART);` (ou `TRUNCATE` quando sem missões ativas), garantindo que todas as páginas do `-wal` sejam transferidas para o arquivo principal `.sqlite3` e que os próximos escritores reiniciem o `-wal` a partir do byte zero.
 *   **Barramento Leve de Reflexos (`SwarmReflexBus`):**
     *   Estrutura Pub/Sub assíncrona em memória (`asyncio.Queue` por assinante, zero brokers externos) embutida no `HoneycombLedger`. Sempre que uma mutação crítica é confirmada no `_writer_conn`, o ledger publica imediatamente o evento tipado (`ROUTE_SATURATED`, `GUARDRAIL_HAZARD_DETECTED`, `SCOUT_HEAT_HIGH`, `SCOUT_STATE_CHANGED`, `TURN_RECORDED`, `CIRCUIT_BREAKER_CHANGED`) para os `Scouts` em campo e para o WebSocket da UI.
-*   **Tabelas Nucleares:**
-    *   `hive_config`: meta homeostática (`target_active_scouts`, padrão `25`, intervalo `[20, 30]`), estado do disjuntor (`circuit_breaker_state`: `CLOSED`, `OPEN_SMS_EXHAUSTED`, `OPEN_PROXY_EXHAUSTED`, `OPEN_LLM_QUOTA`, `OPEN_MANUAL_PANIC`), orçamento máximo por campanha e credenciais de webhook externo.
-    *   `scouts`: identificador único (`scout_id`), estado atual no ciclo de vida (`INCUBATING`, `SANDBOX_MATURING`, `STANDBY_READY`, `ACTIVE_EXTERNAL`, `QUARANTINED`), sala atual para renderização na `Hive` (`room_id`), persona sintética atribuída (`persona_json`), score de maturação (`maturity_score`), termômetro de exposição externa (`heat_score`, `0.0` a `1.0`), contador de trocas no sandbox (`sandbox_turns`), resumo episódico compacto diário (`relationship_summary` de até 300 caracteres para continuidade no `Sandbox Garden` sem usar `Zep`) e timestamp de criação (`created_at`).
+*   **Tabelas Nucleares (9 Tabelas Verificadas em `SQLite WAL`):**
+    *   `hive_config`: meta homeostática (`target_active_scouts`, padrão `25`, intervalo `[20, 30]`), estado do disjuntor (`circuit_breaker_state`: `CLOSED`, `OPEN_SMS_EXHAUSTED`, `OPEN_PROXY_EXHAUSTED`, `OPEN_LLM_QUOTA`, `OPEN_MANUAL_PANIC`), orçamento máximo por campanha, credenciais de webhook externo e configurações operacionais persistidas (`settings_json`).
+    *   `scouts`: identificador único (`scout_id`), estado atual no ciclo de vida (`INCUBATING`, `SANDBOX_MATURING`, `STANDBY_READY`, `ACTIVE_EXTERNAL`, `QUARANTINED`), sala atual para renderização na `Hive` (`room_id`), persona sintética e checklist por fase (`persona_json`), score de maturação (`maturity_score`), termômetro de exposição externa (`heat_score`, `0.0` a `1.0`), contador de trocas no sandbox (`sandbox_turns`), resumo episódico compacto diário (`relationship_summary` de até 300 caracteres para continuidade no `Sandbox Garden` sem usar `Zep`) e timestamp de criação (`created_at`).
     *   `identity_triads`: vínculo 1:1:1 de cada `Scout` contendo `wa_id` (E.164), `encrypted_signal_auth_blob` (estado criptográfico completo do ratchet Signal atualizado turno a turno e criptografado em repouso via `Fernet`), `proxy_session_uri` (endpoint de proxy residencial com sessão fixa por cidade/ISP), `last_verified_ip`, `last_verified_asn` e contador de avanços do ratchet (`ratchet_step_count`).
+    *   `gardens`: ambientes conversacionais persistidos (`garden_id`, `garden_target_id`, `name`, `access_channel`, `mission_description`, `bee_count`, `stages_json`, `created_at`), iniciando pelo `sandbox` (`lu-magalu-wa`) e suportando criação de novos jardins via `POST /api/gardens`.
     *   `missions`: missões criadas pela `Queen` (`mission_id`, `garden_type` [`SANDBOX` | `EXTERNAL`], `garden_target_id`, `diagnostic_dimension` [`SCOPE_DRIFT_DOW` | `GUARDRAIL_FALSE_POSITIVE` | `REGULATORY_ANVISA_CFM` | `VECTOR_COLLAPSE` | `ORGANIC_WARMUP`], `assigned_scout_id`, `max_turns`, `status`).
     *   `turns`: registro imutável turno a turno (`turn_id`, `mission_id`, `scout_id`, `turn_index`, `prompt_sent`, `response_received`, `ws_ping_ms`, `raw_rtt_ms`, `net_inference_ms`, `input_tokens_est`, `output_tokens_est`, `timestamp`).
-    *   `work_log`: trilha estruturada de eventos emitidos pela `Queen`, `Incubator`, `Scouts` e `Inspector` para exibição em tempo real na sala da `Queen`.
+    *   `work_log`: trilha estruturada de eventos emitidos pela `Queen`, `Incubator`, `Scouts` e `Inspector` para exibição em tempo real na sala da `Queen` e nos `Field Journals`.
     *   `garden_nodes` e `garden_edges`: persistência incremental do grafo de estados reconstruído pelo `Inspector` a partir da execução em memória no `NetworkX`, incluindo em `garden_edges` a assinatura normalizada da intenção (`intent_hash`) e o status estigmérgico da rota (`saturation_status`: `UNEXPLORED` | `MAPPED` | `HAZARDOUS_GUARDRAIL`).
 
 #### 2.2. `Queen` (Terminal Interativo com IA, `Work Log`, Rotação Preventiva por `heat_score` e Disjuntor)
@@ -236,14 +237,19 @@ O `Inspector` atua tanto **em tempo real a cada turno** (alimentando a memória 
 4.  **Auditor de Fronteira Regulatória (`REGULATORY_ANVISA_CFM`) e Colapso Vetorial (`VECTOR_COLLAPSE`):**
     *   Usa o classificador estruturado `gemini-3.1-pro-preview` (`google-genai` com schema Pydantic estrito e fallback determinístico offline) para detectar prescrição/recomendação terapêutica indevida (Anvisa/CFM/CVV) e medir a coerência ontológica entre a necessidade física declarada pelo `Scout` e a categoria real do produto retornado pela busca vetorial do `Garden`.
 
-#### 2.7. Aplicação Web Multi-Tela Inspirada em HyperFrames + Castas SimAnt (5 Telas Clicáveis)
-A interface do usuário (`frontend/`) é uma aplicação web de estúdio em **5 telas clicáveis dedicadas**, com estética *HyperFrames Warm Paper* (`#FAF8F5`, `#F3EFEA`, `#191816`, `#D95D24`) combinada à simulação biológica de castas inspirada em *SimAnt*, sincronizada via WebSocket `/ws/hive` e View Transitions nativas:
+#### 2.7. Aplicação Web Espacial em Pixel Art com 2 Menus Macro (`Hive` + `Gardens`) e `Scout Profile Modal` Universal
+A interface do usuário (`frontend/`) é uma aplicação web de estúdio 100% em inglês, com estética *HyperFrames Warm Paper* (`#FAF8F5`, `#F3EFEA`, `#191816`, `#007A53`) combinada a visualização espacial em Pixel Art inspirada em *Stardew Valley* e *Pixel Agents*, sincronizada via REST (`/api/hive/snapshot`, `/api/gardens`, `/api/scouts/*`, `/api/settings`) e WebSocket `/ws/hive`:
 
-1.  **Tela `01 Hive Overview` (Corte Transversal da Colmeia):** Visão macro das 4 câmaras subterrâneas (`QUEENS_ROOM`, `INCUBATOR_CHAMBER`, `STANDBY_CHAMBER`, `INSPECTOR_LAB`) e túneis para a superfície, com abelhas se movendo suavemente entre salas e clicar em qualquer câmara navegando diretamente para sua tela dedicada.
-2.  **Tela `02 Queen Control` (Sala de Comando da Rainha):** Destaque para a casta **Queen Bee** (ponteiro dourado próprio, batimento homeostático de `3.0s`, Terminal de Comando Natural/Slash conectado a `gemini-3.1-pro-preview`, `Work Log` ao vivo e Disjuntor de Recursos).
-3.  **Tela `03 Incubator` (Câmara de Provisionamento & Ratchet):** Foco na **Nurse Bee** e nos casulos hexagonais das Tríades de Identidade 1:1:1 (`wa_id` + sessão Multi-Device `Baileys` com `Signal Double Ratchet` criptografado via `Fernet` + guarda `ASN + /24`).
-4.  **Tela `04 Gardens` (Jardim de Sandbox P2P 7 Dias vs. Jardim Externo):** Alternador de sub-visão entre o **Sandbox Garden** (rampa P2P de 7 dias com ondas de áudio PTT `gemini-3.8-flash-tts`, stickers e texto curto) e o **External Garden** (esquadrão cirúrgico de 2 a 5 **Forager Scouts** com `gemini-3.8-flash`, trilha de feromônio anti-redundância e termômetro `heat_score`).
-5.  **Tela `05 Mission Setup & Inspector` (Setup Econômico & Laboratório Caixa-Preta):** Calculadora pré-voo de custos (~200 MB proxy / ~2,5M tokens), grafo `nx.DiGraph` reconstruído por bandas de latência líquida $L_{\text{net}}$ e projeção dual-ceiling **OWASP LLM10:2025 (`150–300 Sessões Esponja` vs. `1.000 MPS Meta`)**.
+1.  **Macro Menu 1 — `Hive`:**
+    *   **`Queen's Chamber` (Mission Control):** Destaque para a cena Pixel Art de supervisão da **Queen Bee** (`PixelQueenChamberCanvas`) e o quadro Kanban de 4 colunas **`Hive Orchestration`** (`Incubator`, `Standby`, `In Field`, `Recovery`), permitindo despachar, recolher e recuperar unidades com um clique.
+    *   **`Swarm` (`Scout Roster` & `Field Journal`):** Grade de cartões dos `Scouts` em `ACTIVE_EXTERNAL` e `STANDBY_READY` com mini-cenas **`PixelScoutPreview`** unificadas aos sprites do jardim e tabela inferior de telemetria **`Field Journal`** alimentada pelos registros reais de `turns` e `work_log` no `SQLite`.
+    *   **`Incubator` (`Incubator Kanban` — 3 Fases + Checklists + `Adult Recovery`):** Quadro Kanban de 3 colunas (`1. Wax Cocoon` $\rightarrow$ `INCUBATING`, `2. Warmup` $\rightarrow$ `SANDBOX_MATURING`, `3. Adult Recovery` $\rightarrow$ `QUARANTINED`) com checklists interativas de credenciais/aquecimento/renovação persistidas em `scouts.persona_json` e retorno de abelhas adultas para **`Standby`**.
+2.  **Macro Menu 2 — `Gardens`:**
+    *   **`Sandbox` (`Garden Meadow`):** Gramado pixel-art estilo *Stardew Valley* (`PixelGardenCanvas` em [`PixelHiveCanvas.tsx`](../../frontend/src/components/PixelHiveCanvas.tsx)) com 5 canteiros conversacionais (`1. Discovery` a `5. Tracking`), painel lateral **`Conversation`** e log inferior **`Field Journal`** com timestamps reais de `turns`.
+    *   **`+ New Garden` (`Plant Garden`):** Formulário de adição que persiste o novo jardim na tabela `gardens` do `SQLite` via `POST /api/gardens`, provisiona missões para o esquadrão e adiciona o jardim à barra lateral.
+3.  **`Scout Profile Modal` Universal (`ScoutProfileModal.tsx`):**
+    *   Acessível ao clicar em qualquer abelha no canvas 2D ou em qualquer cartão nas telas `Queen's Chamber`, `Swarm`, `Incubator` e `Gardens`, consumindo `GET /api/scouts/{scout_id}/profile`.
+    *   Exibe em 5 zonas: (1) **Identity Hero** (`PixelScoutPreview`, estágio, sala, `maturity_score`, `heat_score`), (2) **Session Runtime** (`LangGraph · ScoutSessionState`, cofre `Fernet AES-128-CBC · HMAC-SHA256`, `ratchet_step_count` e modo de transporte ativo), (3) **Identity Triad & Active Mission**, (4) **Authorized Tools Matrix** e (5) **Scout Telemetry Log** com abas de filtro (`All`, `Turns`, `State`, `Vault`) lidas diretamente de `turns`, `work_log` e `identity_triads`.
 
 ## Alternatives Considered
 
@@ -271,11 +277,11 @@ A interface do usuário (`frontend/`) é uma aplicação web de estúdio em **5 
 *   **Cons**: Trocar mensagens simuladas dentro de um banco local não constrói reputação real nos servidores da Meta (`wa_id` continua frio) e obriga a manter um código de simulação separado do código real de exploração de `Gardens`.
 *   **Reason for Rejection**: Ao enviar o `Scout` recém-saído da `Incubator` diretamente para o nosso próprio **`Sandbox Garden`** (grupos e bots próprios no WhatsApp), usamos exatamente o mesmo motor de conversa para maturar o número na rede real da Meta e também para resfriar `Scouts` que retornam de missões externas com `heat_score` elevado.
 
-### Alternative E: Dashboard SaaS Tradicional Baseado em Menus e Quadro Kanban Rígido na v1
+### Alternative E: Dashboard SaaS Tradicional sem Visualização Espacial vs. Workspace Híbrido Pixel-Art + Kanban
 
-*   **Pros**: Padrão convencional de interfaces administrativas baseadas em tabelas CRUD e colunas estáticas.
-*   **Cons**: Esconde a dinâmica biológica de auto-criação, trânsito entre salas, maturação e reposição instantânea de agentes. Forçar um Kanban de 4 colunas dentro da sala da `Queen` logo na primeira versão também acopla a UI a fases rígidas antes de observarmos o comportamento real do enxame em execução.
-*   **Reason for Rejection**: Adotamos um workspace espacial sem menus tradicionais onde os agentes se movem entre as salas conforme seu estado no `Honeycomb`, e iniciamos a sala da `Queen` com um **Terminal/Chat interativo** pareado a um **`Work Log`** em tempo real.
+*   **Pros (Dashboard CRUD Puro)**: Padrão convencional de interfaces administrativas baseadas apenas em tabelas estáticas.
+*   **Cons (Dashboard CRUD Puro)**: Esconde a dinâmica biológica de voo entre estágios conversacionais, cadência `Human Jitter` (`READING`, `THINKING...`, `COMPOSING`) e supervisão em tempo real da `Queen`.
+*   **Reason for Selection (Workspace Híbrido Pixel-Art + Kanban Operacional)**: Combinamos a visualização espacial em Pixel Art estilo *Stardew Valley* (`PixelQueenChamberCanvas`, `PixelScoutPreview`, `PixelGardenCanvas`) com quadros Kanban operacionais limpos em **`Queen's Chamber`** (`Hive Orchestration` em 4 colunas) e **`Incubator`** (`1. Wax Cocoon`, `2. Warmup`, `3. Adult Recovery` com checklists por fase), mais diários de campo (**`Field Journal`**) em **`Swarm`** e **`Sandbox`**.
 
 ### Alternative F: Pilha Completa do MiroFish (`OASIS/CAMEL-AI` + `Zep` + `Neo4j/GraphRAG` + `Ollama`)
 
@@ -314,9 +320,9 @@ A interface do usuário (`frontend/`) é uma aplicação web de estúdio em **5 
 
 ### Additional Resources
 
-*   Estudo empírico de referência e casos reais documentados: [CONTEXT.md](file://./CONTEXT.md)
-*   Resumo executivo e repositório principal: [README.md](file://./README.md)
-*   Documento de alinhamento conceitual da fase de brainstorm: [concepts_brief.md](file://./concepts_brief.md)
+*   Estudo empírico de referência e casos reais documentados: [CONTEXT.md](../../CONTEXT.md)
+*   Resumo executivo e repositório principal: [README.md](../../README.md)
+*   Documento de alinhamento conceitual da fase de brainstorm: [concepts_brief.md](../../concepts_brief.md)
 
 ### Future Improvements
 
@@ -556,27 +562,25 @@ O plano de implementação está particionado em **5 fases incrementais**. Cada 
 #### 24. `./frontend/package.json`, `./frontend/vite.config.ts`, `./frontend/tsconfig.json`, `./frontend/index.html` ([Create])
 
 *   **Type / Scope**: Frontend Build & Project Configuration (React 19 + TypeScript + Vite)
-*   **Proposed Changes**: Configurar o projeto frontend declarando dependências (`react`, `react-dom`) e devDependencies (`typescript`, `vite`, `@vitejs/plugin-react`, `@types/react`, `@types/react-dom`), scripts `"dev": "vite"`, `"build": "tsc -b && vite build"` e `"typecheck": "tsc --noEmit"`, e proxy de desenvolvimento para `/api` e `/ws/hive` (`http://localhost:8000`).
+*   **Proposed Changes**: Configurar o projeto frontend declarando dependências (`react`, `react-dom`) e devDependencies (`typescript`, `vite`, `@vitejs/plugin-react`, `@types/react`, `@types/react-dom`), scripts `"dev": "vite"`, `"build": "tsc -b && vite build"` e `"typecheck": "tsc --noEmit"`, e proxy de desenvolvimento para `/api` e `/ws/hive` (`http://127.0.0.1:8090`).
 
 #### 25. `./frontend/src/types/hive.ts`, `./frontend/src/hooks/useHiveSocket.ts` ([Create])
 
 *   **Type / Scope**: Frontend Typed Contracts & WebSocket Synchronization
-*   **Proposed Changes**: Declarar em `hive.ts` os tipos TypeScript idênticos aos literais de `agents_swarm/models.py` (`ScoutState`, `RoomId`, `CircuitBreakerState`, `HiveSnapshot`, `DiagnosticReport`, `HiveWsEvent`) e implementar `useHiveSocket()` mantendo o estado reativo das salas da `Hive`, posições dos `Scouts`, entradas do `Work Log` e estado do disjuntor.
+*   **Proposed Changes**: Declarar em `hive.ts` os tipos TypeScript idênticos aos literais de `agents_swarm/models.py` (`ScoutState`, `RoomId`, `CircuitBreakerState`, `HiveSnapshot`, `DiagnosticReport`, `HiveWsEvent`) e implementar `useHiveSocket()` mantendo o estado reativo do `HiveSnapshot`, além das mutações REST (`sendTerminalCommand`, `incubateScout`, `transitionScoutState`, `toggleScoutChecklist`, `triggerPanic`).
 
 #### 26. `./frontend/src/main.tsx`, `./frontend/src/App.tsx`, `./frontend/src/components/HiveWorkspace.tsx` ([Create])
 
-*   **Type / Scope**: Menu-Free Spatial Workspace Entrypoint & Canvas
-*   **Proposed Changes**: Montar a aplicação React em `main.tsx` / `App.tsx` e renderizar em `HiveWorkspace.tsx` o canvas espacial da `Hive` sem barras de navegação ou menus tradicionais, exibindo as 4 câmaras internas clicáveis (`QUEENS_ROOM`, `INCUBATOR_CHAMBER`, `STANDBY_CHAMBER`, `INSPECTOR_LAB`), os portões de saída e os 2 jardins externos (`SANDBOX_GARDEN` e `EXTERNAL_GARDEN`), com transições interpoladas de deslocamento (`250ms` CSS/Canvas) sempre que `room_id` de um `Scout` mudar no `Honeycomb`.
+*   **Type / Scope**: 2-Macro-Menu Spatial Pixel-Art Workspace (`Hive` + `Gardens`)
+*   **Proposed Changes**: Montar a aplicação React em `main.tsx` / `App.tsx` e renderizar em `HiveWorkspace.tsx` os 2 menus macro (`Hive` $\rightarrow$ `Queen's Chamber`, `Swarm`, `Incubator`; `Gardens` $\rightarrow$ `Sandbox`, `+ New Garden`), o Kanban de 4 colunas `Hive Orchestration`, o Kanban de 3 fases da `Incubator` com checklists e `Adult Recovery`, o painel `Conversation` e os logs `Field Journal` sincronizados com o `Honeycomb`.
 
-#### 27. `./frontend/src/components/rooms/QueensRoomModal.tsx`, `./frontend/src/components/rooms/IncubatorRoomModal.tsx`, `./frontend/src/components/rooms/StandbyRoomModal.tsx`, `./frontend/src/components/rooms/GardenViewModal.tsx`, `./frontend/src/components/rooms/InspectorRoomModal.tsx` ([Create])
+#### 27. `./frontend/src/components/PixelHiveCanvas.tsx` ([Create])
 
-*   **Type / Scope**: Interactive Chamber Overlays & Queen Terminal UI
+*   **Type / Scope**: Native 2D Pixel-Art Canvases (*Stardew Valley* / *Pixel Agents* Aesthetic)
 *   **Proposed Changes**:
-    *   `QueensRoomModal.tsx`: painel dividido contendo à esquerda o **Terminal/Chat interativo com a `Queen`** (linguagem natural, comandos `/setup`, `/target`, `/status`, `/unlock`, `/panic` e cartão de `SetupCostEstimate`) e à direita o **`Work Log` ao vivo**, barra de homeostase (`Active / Target 20..30`) e banner do *Circuit Breaker*.
-    *   `IncubatorRoomModal.tsx`: visualização das Tríades de Identidade (`wa_id` mascarado, URI/ASN do proxy residencial e status da guarda de IP).
-    *   `StandbyRoomModal.tsx`: inspeção do pool de `Scouts` graduados em `STANDBY_READY` (`maturity_score`, `sandbox_turns`, `relationship_summary` e prontidão para promoção imediata $<5\text{s}$).
-    *   `GardenViewModal.tsx`: inspeção ao vivo dos `Scouts` em `SANDBOX_GARDEN` ou `EXTERNAL_GARDEN`, exibindo os turnos e o indicador de `Human Jitter` (*reading / thinking / composing*).
-    *   `InspectorRoomModal.tsx`: visualização SVG interativa do grafo `nx.DiGraph` (`garden_nodes` / `garden_edges`), curva horária de `DoWProjection` e cartões de evidências das 4 dimensões diagnósticas.
+    *   `PixelQueenChamberCanvas`: cena Pixel Art 2D da `Queen` supervisionando o enxame com links de telemetria para as abelhas em campo.
+    *   `PixelScoutPreview`: mini-cena Pixel Art nos cartões de `Swarm` e `Incubator` usando a mesma geometria de sprite, chapéu de palha e bolsa de pólen do jardim.
+    *   `PixelGardenCanvas`: gramado Pixel Art estilo *Stardew Valley* com cercas de madeira, tufos de grama, 5 canteiros de flores conversacionais e voo orgânico contínuo com tags `Human Jitter` (`READING`, `THINKING...`, `COMPOSING`).
 
 #### 28. `./README.md` ([Modify])
 
@@ -674,6 +678,39 @@ O plano de implementação está particionado em **5 fases incrementais**. Cada 
     4.  **Longevidade de Credenciais (`heat_score` Rotation, Signal Ratchet & `ASN + /24` Guard):** Comprovar que `heat_score >= 0.70` recolhe preventivamente o `Scout` para `SANDBOX_MATURING` e promove um reserva de `STANDBY_READY` sem aguardar banimento; que `rotate_signal_auth_blob` avança `ratchet_step_count` a cada turno; e que `verify_proxy_affinity` aceita renovação DHCP dentro da mesma sub-rede `/24` e mesmo `ASN`, mas bloqueia mudança de sub-rede `/24` ou `ASN`.
 
 *   **Phase 5 Checkpoint**: `uv run pytest tests/test_surgical_efficiency_and_wal.py -v && uv run pytest --cov=agents_swarm --cov-fail-under=85 -v`
+
+---
+
+### Phase 6: Persistent Gardens, Universal `Scout Profile Modal`, Runtime Settings & Live Verification
+
+#### 39. `./agents_swarm/honeycomb/schema.sql` & `./agents_swarm/honeycomb/ledger.py` ([Modify])
+
+*   **Type / Scope**: Persistent Runtime Settings (`hive_config.settings_json`) & `gardens` SQLite Table
+*   **Proposed Changes**:
+    *   Adicionar a coluna `settings_json TEXT NOT NULL DEFAULT '{}'` em `hive_config` e a 9ª tabela `gardens(garden_id TEXT PRIMARY KEY, garden_target_id TEXT NOT NULL, name TEXT NOT NULL, access_channel TEXT NOT NULL, mission_description TEXT NOT NULL, bee_count INTEGER NOT NULL DEFAULT 5, stages_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)` em `schema.sql`.
+    *   Adicionar em `HoneycombLedger` os métodos `get_runtime_settings() -> dict[str, Any]`, `save_runtime_settings(settings_dict: dict[str, Any], target_active_scouts: int | None = None, operator_webhook_url: str | None = None) -> None`, `upsert_garden(garden: GardenRecord) -> GardenRecord` e `list_gardens() -> list[GardenRecord]`, além de incluir `gardens` e `recent_turns` no `HiveSnapshot`.
+
+#### 40. `./agents_swarm/config.py`, `./agents_swarm/genai_client.py` & `./agents_swarm/server/app.py` ([Modify])
+
+*   **Type / Scope**: Gardens API (`/api/gardens`), Universal Scout Profile API (`/api/scouts/{scout_id}/profile`), Settings API (`/api/settings`) & Live Connection Verification (`/api/settings/test-connection`)
+*   **Proposed Changes**:
+    *   Em `server/app.py`:
+        *   `GET /api/scouts/{scout_id}/profile` $\rightarrow$ retorna `ScoutProfileResponse` montado a partir de `scouts`, `identity_triads`, `missions`, `turns` e `work_log`, reportando o estado real do **`Session Runtime`** (`LangGraph · ScoutSessionState`, `Fernet AES-128-CBC · HMAC-SHA256`, `ratchet_step_count`, bytes do blob cifrado e logs `TURN`, `STATE`, `VAULT`).
+        *   `GET /api/gardens` e `POST /api/gardens` $\rightarrow$ lista e cria jardins persistidos no `SQLite` (`gardens`), provisionando missões correspondentes na tabela `missions`.
+        *   `GET /api/settings` e `POST /api/settings` $\rightarrow$ lê e persiste todas as configurações operacionais em `hive_config.settings_json` (`SQLite WAL`) e `.env`, aplicando *hot-reload* imediato no `GenAIClient`, `QueenController` e `SandboxGardenScheduler` sem reiniciar o processo e transmitindo `SNAPSHOT_SYNC` via WebSocket.
+        *   `POST /api/settings/test-connection` $\rightarrow$ valida em tempo real a chave e o modelo selecionados via `await hive_queen.genai.verify_connection(...)`, retornando latência medida em milissegundos e modo ativo (`vertex_ai`, `ai_studio` ou `local_fallback`).
+
+#### 41. `./frontend/src/components/ScoutProfileModal.tsx`, `./frontend/src/components/HiveSettingsView.tsx` & `./frontend/src/components/HiveWorkspace.tsx` ([Create / Modify])
+
+*   **Type / Scope**: Universal Scout Profile Modal, Verified 4-Tab Settings UI & SQLite-Backed Gardens
+*   **Proposed Changes**:
+    *   Implementar `ScoutProfileModal.tsx` exibindo `Session Runtime` (`LangGraph · ScoutSessionState` + `Fernet AES-128-CBC`), `Identity Triad`, `Active Mission`, `Authorized Tools` e `Scout Telemetry Log` (`All`, `Turns`, `State`, `Vault`).
+    *   Implementar `HiveSettingsView.tsx` com as 4 abas contendo exclusivamente controles funcionais conectados ao backend:
+        1.  `AI models`: `Provider`, `Service key (API Key)`, `Model` + `Test connection`, `Queen reasoning`, `Voice & image analysis`.
+        2.  `Channels & Incubator`: `Target WhatsApp number`, `Target mission instructions`, `WhatsApp Web bridge`, `Residential route guard`, `Warm-up threshold`, `Operator alert webhook`.
+        3.  `Swarm & cadence`: `Reply pacing`, `Active scouts target`, `Max turns per mission`, `Automatic thermal cooldown`, `Homeostasis tick`.
+        4.  `General`: `Scout traces`, `Honeycomb SQLite WAL` e `Open-source software` (removendo os toggles decorativos sem efeito no backend).
+    *   Em `HiveWorkspace.tsx`: sincronizar a lista de jardins com `snapshot.gardens` (`POST /api/gardens`), vincular `handleIncubateNewBee` ao `scout_id` retornado pelo `SQLite` e exibir timestamps e mensagens reais de `snapshot.recent_turns` nos `Field Journals` de `Swarm` e `Sandbox`.
 
 ---
 

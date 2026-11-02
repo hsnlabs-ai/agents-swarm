@@ -81,17 +81,37 @@ class HumanJitterEngine:
     ) -> RawTurnResponse:
         """Execute biometric read/think/composing delays and send the message."""
         scale = max(0.0, float(sleep_scale))
+        is_live = bool(getattr(transport, "is_live_mode", False))
+        if is_live and hasattr(transport, "resolve_safe_target_number"):
+            try:
+                safe_digits = transport.resolve_safe_target_number(target_id)
+                if hasattr(transport, "_last_target_digits_by_scout"):
+                    transport._last_target_digits_by_scout[scout_id] = safe_digits
+            except Exception:
+                pass
+
         read_delay = self.compute_read_delay_s(incoming_text)
         think_delay = self.compute_think_delay_s()
         if scale > 0.0 and not math.isclose(scale, 0.0):
-            await asyncio.sleep((read_delay + think_delay) * scale)
+            if is_live and incoming_text.strip():
+                await asyncio.sleep(read_delay * scale)
+                await transport.send_read_receipt(
+                    scout_id, "last-inbound", read_delay * scale
+                )
+                await asyncio.sleep(think_delay * scale)
+            else:
+                await asyncio.sleep((read_delay + think_delay) * scale)
 
         bursts = self.compute_typing_plan(outgoing_text)
         for burst in bursts:
             await transport.send_composing(scout_id, burst.typing_duration_s)
             if scale > 0.0:
-                await asyncio.sleep(
-                    (burst.typing_duration_s + burst.pause_after_s) * scale
-                )
+                if is_live:
+                    if burst.pause_after_s > 0.0:
+                        await asyncio.sleep(burst.pause_after_s * scale)
+                else:
+                    await asyncio.sleep(
+                        (burst.typing_duration_s + burst.pause_after_s) * scale
+                    )
 
         return await transport.send_and_receive(scout_id, target_id, outgoing_text)

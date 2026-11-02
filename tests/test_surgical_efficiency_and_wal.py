@@ -253,6 +253,13 @@ async def test_multimodal_p2p_warmup_and_efficiency_endpoint(
     gateway = GenAIGateway(hive_settings)
     assert gateway.active_models()["queen_inspector"] == "gemini-3.1-pro-preview"
     assert gateway.active_models()["scout_external"] == "gemini-3.8-flash"
+    assert gateway.resolve_model("latest") == "gemini-flash-latest"
+    assert gateway.resolve_model("gemini-2.5-flash") == "gemini-flash-latest"
+    assert gateway.resolve_model("gemini-2.0-flash") == "gemini-flash-latest"
+    assert gateway.resolve_model("gemini-2.5-pro") == "gemini-pro-latest"
+    assert gateway.resolve_model("gemini-2.5-flash-lite") == "gemini-flash-lite-latest"
+    assert gateway.resolve_model("gemini-flash-latest") == "gemini-flash-latest"
+    assert gateway.resolve_model("gemini-3.8-flash") == "gemini-3.8-flash"
     gen_cfg = gateway.build_generation_config(
         use_thinking=True, response_schema=StructuredProbePlan
     )

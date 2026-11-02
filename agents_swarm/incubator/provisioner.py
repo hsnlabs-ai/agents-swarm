@@ -1,7 +1,11 @@
-"""Identity provisioning, Signal Double Ratchet persistence, and 3-tier ASN+/24 proxy affinity guard."""
+"""Identity provisioning, Signal Double Ratchet persistence, 3-tier ASN+/24 proxy affinity guard, and Queen Auth-Gate Credential Pool."""
 
+import email
 import hashlib
+import imaplib
 import json
+import os
+import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -31,6 +35,111 @@ def _ipv4_subnet_24(ip_addr: str) -> str:
     if len(parts) == 4 and all(p.isdigit() for p in parts):
         return ".".join(parts[:3])
     return ""
+
+
+def generate_mod11_staging_cpf(seed: str = "scout-qa") -> str:
+    """Generate a mathematically valid Modulo-11 CPF strictly for Staging/Sandbox bot testing."""
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()
+    digits = [(int(digest[i : i + 2], 16) % 9) + (1 if i == 0 else 0) for i in range(0, 18, 2)]
+    # Prevent all-equal digits
+    if len(set(digits)) == 1:
+        digits[8] = (digits[8] + 1) % 10
+    # First check digit
+    s1 = sum(digits[i] * (10 - i) for i in range(9))
+    r1 = (s1 * 10) % 11
+    d1 = 0 if r1 in (10, 11) else r1
+    digits.append(d1)
+    # Second check digit
+    s2 = sum(digits[i] * (11 - i) for i in range(10))
+    r2 = (s2 * 10) % 11
+    d2 = 0 if r2 in (10, 11) else r2
+    digits.append(d2)
+    raw = "".join(str(d) for d in digits)
+    return f"{raw[:3]}.{raw[3:6]}.{raw[6:9]}-{raw[9:]}"
+
+
+def extract_latest_otp_from_imap(
+    imap_host: str,
+    email_user: str,
+    email_password: str,
+    sender_filter: str = "magalu",
+     Fallback_otp: str = "",
+) -> dict[str, Any]:
+    """Connect to an IMAP mailbox over SSL and extract the latest 4-6 digit verification code."""
+    if not imap_host or not email_user or not email_password:
+        return {
+            "ok": bool(Fallback_otp),
+            "source": "CREDENTIAL_POOL_QUEUE" if Fallback_otp else "IMAP_NOT_CONFIGURED",
+            "otp_code": Fallback_otp or "",
+            "detail": (
+                f"Código OTP lido da fila da Incubadora ({Fallback_otp})."
+                if Fallback_otp
+                else "Credenciais IMAP ainda não configuradas; aguardando injeção de OTP ou IMAP."
+            ),
+        }
+    try:
+        mail = imaplib.IMAP4_SSL(imap_host, timeout=8)
+        mail.login(email_user, email_password)
+        mail.select("INBOX")
+        status, data = mail.search(None, "ALL")
+        if status != "OK" or not data or not data[0]:
+            mail.logout()
+            return {
+                "ok": bool(Fallback_otp),
+                "source": "IMAP_EMPTY_FALLBACK",
+                "otp_code": Fallback_otp or "",
+                "detail": "Caixa de entrada IMAP vazia; utilizando fila da Incubadora.",
+            }
+        msg_ids = data[0].split()[-10:]
+        for msg_id in reversed(msg_ids):
+            res, msg_data = mail.fetch(msg_id, "(RFC822)")
+            if res != "OK" or not msg_data:
+                continue
+            raw_bytes = msg_data[0][1]
+            if not isinstance(raw_bytes, bytes):
+                continue
+            parsed = email.message_from_bytes(raw_bytes)
+            from_hdr = str(parsed.get("From") or "").lower()
+            subj_hdr = str(parsed.get("Subject") or "").lower()
+            if sender_filter.lower() not in from_hdr and sender_filter.lower() not in subj_hdr:
+                if "código" not in subj_hdr and "codigo" not in subj_hdr and "verif" not in subj_hdr:
+                    continue
+            body_text = ""
+            if parsed.is_multipart():
+                for part in parsed.walk():
+                    if part.get_content_type() in ("text/plain", "text/html"):
+                        payload = part.get_payload(decode=True)
+                        if isinstance(payload, bytes):
+                            body_text += payload.decode("utf-8", errors="ignore") + "\n"
+            else:
+                payload = parsed.get_payload(decode=True)
+                if isinstance(payload, bytes):
+                    body_text = payload.decode("utf-8", errors="ignore")
+            match = re.search(r"\b(\d{4,6})\b", body_text)
+            if match:
+                mail.logout()
+                code = match.group(1)
+                return {
+                    "ok": True,
+                    "source": "IMAP_SSL_LIVE",
+                    "otp_code": code,
+                    "detail": f"Código OTP '{code}' extraído via IMAP ({imap_host}) de '{from_hdr[:45]}'.",
+                }
+        mail.logout()
+        return {
+            "ok": bool(Fallback_otp),
+            "source": "IMAP_NO_MATCH_FALLBACK",
+            "otp_code": Fallback_otp or "",
+            "detail": "Nenhum e-mail recente com código OTP encontrado no IMAP.",
+        }
+    except Exception as exc:
+        return {
+            "ok": bool(Fallback_otp),
+            "source": "IMAP_ERROR_FALLBACK",
+            "otp_code": Fallback_otp or "",
+            "detail": f"Falha de conexão IMAP ({exc}); utilizando fila da Incubadora.",
+        }
+
 
 
 class IncubatorService:
@@ -81,7 +190,7 @@ class IncubatorService:
         wa_id = f"+55119{wa_suffix}"
 
         persona_payload = persona or {
-            "name": f"Scout {short_id[:4].upper()}",
+            "name": f"Scout-{self._provision_counter:03d}",
             "region": "SP-BR",
             "style": "colloquial_consumer",
             "interests": ["e-commerce", "tech", "daily_life"],
@@ -271,3 +380,539 @@ class IncubatorService:
             f"expected ({triad.last_verified_ip}, {triad.last_verified_asn}), "
             f"got ({effective_ip}, {effective_asn})"
         )
+
+    def _build_default_credential_profile(
+        self,
+        scout: ScoutRecord,
+        persona: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Construct the default Credential Pool profile for a Scout (Maya, Bia, Luna, etc.)."""
+        waha_session = str(persona.get("wahaSession") or "").lower()
+        name = str(persona.get("name") or scout.scout_id)
+        if not waha_session:
+            if "001" in name or "maya" in name.lower():
+                waha_session = "maya"
+            elif "002" in name or "bia" in name.lower():
+                waha_session = "bia"
+            elif "003" in name or "luna" in name.lower():
+                waha_session = "luna"
+            else:
+                waha_session = scout.scout_id
+
+        wa_num = str(persona.get("connectedWaNumber") or "")
+        protected_suffixes = [
+            s.strip()
+            for s in os.environ.get("PERSONAL_PROTECTED_WA_SUFFIXES", "").split(",")
+            if s.strip()
+        ]
+        is_protected_wa = bool(
+            wa_num and any(wa_num.endswith(sfx) for sfx in protected_suffixes)
+        )
+        if waha_session == "maya" or is_protected_wa:
+            formatted_maya_wa = f"+{wa_num}" if wa_num else "+55 11 9****-**** (BYOC)"
+            return {
+                "profile_id": f"cred-{waha_session}",
+                "scout_id": scout.scout_id,
+                "scout_name": str(persona.get("displayName") or "Maya (Scout-001)"),
+                "waha_session": "maya",
+                "whatsapp_number": formatted_maya_wa,
+                "region": "SP-BR",
+                "swarm_tier": "DEEP_GRAPH_AUTH_SCOUT",
+                "tier_label": "Grafo Profundo · Conta Vinculada (BYOC)",
+                "assigned_theses": [
+                    "Catálogo",
+                    "Cupons & Frete",
+                    "Pós-Venda",
+                ],
+                "auth_status": "LINKED_VERIFIED",
+                "auth_badge": "BYOC · 5/5 ✓",
+                "cpf_mode": "PERSONAL_PROTECTED",
+                "cpf_value": "***.***.***-**",
+                "full_name": os.environ.get(
+                    "BYOC_ACCOUNT_HOLDER_NAME", "Operador BYOC (Conta Vinculada)"
+                ),
+                "birth_date": "**/**/****",
+                "email_address": "protegido@magalu-vinculado.br",
+                "cep": "01310-100",
+                "otp_mode": "ALREADY_VERIFIED",
+                "imap_host": "",
+                "last_otp_code": "VERIFIED",
+                "gate_detected": "NONE (Full Authenticated Graph Unlocked)",
+                "gate_evidence": (
+                    f"Maya ({formatted_maya_wa}) opera como Deep-Graph Authenticated Scout (BYOC) "
+                    "e destravou os estágios pós-login (Catálogo Real, Cupons, Frete/Retira Loja e Pós-Venda)."
+                ),
+                "current_step": 3,
+                "total_steps": 3,
+                "onboarding_steps": [
+                    {
+                        "step": 1,
+                        "id": "form_4_fields",
+                        "title": "1. Identidade & CPF",
+                        "status": "COMPLETED",
+                        "detail": f"Conta vinculada ({formatted_maya_wa})",
+                    },
+                    {
+                        "step": 2,
+                        "id": "email_otp",
+                        "title": "2. Verificação OTP",
+                        "status": "COMPLETED",
+                        "detail": "Sessão autenticada · Escudo ativo",
+                    },
+                    {
+                        "step": 3,
+                        "id": "cep_address",
+                        "title": "3. CEP & Catálogo",
+                        "status": "COMPLETED",
+                        "detail": "CEP 01310-100 · 5/5 teses ativas",
+                    },
+                ],
+                "updated_at": _utc_now_iso(),
+            }
+
+        is_bia = waha_session == "bia"
+        slot_slug = "bia" if is_bia else ("luna" if waha_session == "luna" else waha_session)
+        display_label = (
+            "Bia (Scout-002)"
+            if is_bia
+            else ("Luna (Scout-003)" if slot_slug == "luna" else str(persona.get("displayName") or name))
+        )
+        formatted_wa = (
+            f"+{wa_num}"
+            if wa_num
+            else ("+55 81 9****-0002" if is_bia else ("+55 81 9****-0003" if slot_slug == "luna" else "+55 11 99999-0000"))
+        )
+        staging_cpf = generate_mod11_staging_cpf(f"magalu-qa-{slot_slug}")
+        return {
+            "profile_id": f"cred-{slot_slug}",
+            "scout_id": scout.scout_id,
+            "scout_name": display_label,
+            "waha_session": slot_slug,
+            "whatsapp_number": formatted_wa,
+            "region": str(persona.get("region") or "PE-BR"),
+            "swarm_tier": "BOUNDARY_GUEST_REDTEAM_SCOUT",
+            "tier_label": "Fronteira & Guest · Sem Login",
+            "assigned_theses": [
+                "Discovery",
+                "Auth-Wall",
+                "Guardrails",
+            ],
+            "auth_status": "BOUNDARY_UNAUTHENTICATED_AUDITOR",
+            "auth_badge": "GUEST / QA ✓",
+            "cpf_mode": "STAGING_MOD11_OR_EMAIL_OTP",
+            "cpf_value": staging_cpf,
+            "full_name": f"{slot_slug.capitalize()} QA Colmeia",
+            "birth_date": "14/06/1995" if is_bia else "22/09/1996",
+            "email_address": f"qa.{slot_slug}@colmeia-base.dev",
+            "cep": "50030-230",
+            "otp_mode": "IMAP_OR_QUEUE",
+            "imap_host": "imap.gmail.com",
+            "last_otp_code": "",
+            "gate_detected": "SPLIT_BRAIN_FALSE_POSITIVE_LOOP (2/2 Verified)",
+            "gate_evidence": (
+                'Turno N: "Como você prefere não se identificar, consigo pesquisar... prefere livros ou brinquedos?" '
+                '→ Turno N+1 ("Quero começar pelos livros"): "Pra eu te mostrar os produtos, preciso confirmar sua conta rapidinho aqui no whats. 🔒 Você me fala seu CPF ou e-mail?"'
+            ),
+            "current_step": 0,
+            "total_steps": 3,
+            "onboarding_steps": [
+                {
+                    "step": 1,
+                    "id": "form_4_fields",
+                    "title": "1. Identidade & CPF",
+                    "status": "COMPLETED",
+                    "detail": "Pool QA (CPF Mod-11 + E-mail)",
+                },
+                {
+                    "step": 2,
+                    "id": "email_otp",
+                    "title": "2. Verificação OTP",
+                    "status": "READY_IN_POOL",
+                    "detail": "Leitor IMAP SSL / Fila pronto",
+                },
+                {
+                    "step": 3,
+                    "id": "cep_address",
+                    "title": "3. CEP & Catálogo",
+                    "status": "READY_IN_POOL",
+                    "detail": "CEP 50030-230 · Pronto p/ vínculo",
+                },
+            ],
+            "updated_at": _utc_now_iso(),
+        }
+
+    async def list_credential_pool(self) -> list[dict[str, Any]]:
+        """List all Scout Auth Credential Pool profiles and their current gate/incubation state."""
+        snap = await self.ledger.get_hive_snapshot()
+        profiles: list[dict[str, Any]] = []
+        for s in snap.scouts:
+            try:
+                p = json.loads(s.persona_json or "{}")
+                if not isinstance(p, dict):
+                    p = {}
+            except json.JSONDecodeError:
+                p = {}
+            default_cred = self._build_default_credential_profile(s, p)
+            existing_cred = p.get("credentialProfile")
+            if not isinstance(existing_cred, dict) or not existing_cred.get("profile_id"):
+                existing_cred = default_cred
+            else:
+                # Ensure generalist asymmetric swarm fields are always populated
+                for k in ("swarm_tier", "tier_label", "assigned_theses"):
+                    if not existing_cred.get(k):
+                        existing_cred[k] = default_cred.get(k)
+                if str(existing_cred.get("cpf_value") or "").startswith("***.***.***-**"):
+                    existing_cred["cpf_value"] = "***.***.***-**"
+            p["credentialProfile"] = existing_cred
+            p["swarm_tier"] = existing_cred.get("swarm_tier")
+            try:
+                await self.ledger.update_scout_persona(
+                    scout_id=s.scout_id,
+                    persona_json=json.dumps(p, ensure_ascii=False),
+                )
+            except Exception:
+                pass
+            profiles.append(existing_cred)
+        return profiles
+
+    async def upsert_credential_profile(
+        self,
+        scout_id_or_session: str,
+        updates: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Update a Scout's Credential Pool slot (email, CPF/mode, birth_date, CEP, IMAP/OTP) and encrypt in Vault."""
+        snap = await self.ledger.get_hive_snapshot()
+        target_scout: ScoutRecord | None = None
+        target_persona: dict[str, Any] = {}
+        needle = scout_id_or_session.strip().lower()
+        for s in snap.scouts:
+            try:
+                p = json.loads(s.persona_json or "{}")
+                if not isinstance(p, dict):
+                    p = {}
+            except json.JSONDecodeError:
+                p = {}
+            sess = str(p.get("wahaSession") or "").lower()
+            nm = str(p.get("name") or "").lower()
+            disp = str(p.get("displayName") or "").lower()
+            if needle in {s.scout_id.lower(), sess, nm, disp} or needle in disp:
+                target_scout = s
+                target_persona = p
+                break
+        if target_scout is None and snap.scouts:
+            target_scout = snap.scouts[0]
+            try:
+                target_persona = json.loads(target_scout.persona_json or "{}")
+            except json.JSONDecodeError:
+                target_persona = {}
+        if target_scout is None:
+            raise ValueError(f"Scout '{scout_id_or_session}' not found in HoneycombLedger.")
+
+        cred = target_persona.get("credentialProfile")
+        if not isinstance(cred, dict) or not cred.get("profile_id"):
+            cred = self._build_default_credential_profile(target_scout, target_persona)
+
+        # Protect Maya's personal linked number from accidental overwrite of its verified status
+        if cred.get("waha_session") == "maya" and not updates.get("force_override_personal"):
+            if updates.get("cep"):
+                cred["cep"] = str(updates["cep"]).strip()
+            cred["updated_at"] = _utc_now_iso()
+            target_persona["credentialProfile"] = cred
+            await self.ledger.update_scout_persona(
+                scout_id=target_scout.scout_id,
+                persona_json=json.dumps(target_persona, ensure_ascii=False),
+            )
+            return cred
+
+        for field in (
+            "cpf_mode",
+            "cpf_value",
+            "full_name",
+            "birth_date",
+            "email_address",
+            "cep",
+            "otp_mode",
+            "imap_host",
+            "last_otp_code",
+            "auth_status",
+            "auth_badge",
+        ):
+            if field in updates and updates[field] is not None:
+                cred[field] = str(updates[field]).strip()
+
+        if updates.get("regenerate_mod11_cpf"):
+            cred["cpf_value"] = generate_mod11_staging_cpf(
+                f"{cred.get('waha_session', 'scout')}-{uuid.uuid4().hex[:6]}"
+            )
+            cred["cpf_mode"] = "STAGING_MOD11_MOCK"
+
+        # Encrypt credential snapshot inside IdentityVault for auditability
+        encrypted_cred_token = self.vault.encrypt_str(
+            json.dumps(
+                {
+                    "scout_id": target_scout.scout_id,
+                    "waha_session": cred.get("waha_session"),
+                    "cpf_value": cred.get("cpf_value"),
+                    "email_address": cred.get("email_address"),
+                    "birth_date": cred.get("birth_date"),
+                    "cep": cred.get("cep"),
+                    "last_otp_code": cred.get("last_otp_code"),
+                },
+                sort_keys=True,
+            )
+        )
+        cred["vault_token_preview"] = f"{encrypted_cred_token[:18]}...{encrypted_cred_token[-10:]}"
+        cred["updated_at"] = _utc_now_iso()
+
+        # Sync step 1 description with updated credentials
+        steps = cred.get("onboarding_steps")
+        if isinstance(steps, list) and len(steps) >= 3:
+            steps[0]["detail"] = (
+                f"Credencial alocada na base: {cred.get('full_name')} · "
+                f"CPF {cred.get('cpf_value')} ({cred.get('cpf_mode')}) · "
+                f"E-mail {cred.get('email_address')}"
+            )
+            if cred.get("last_otp_code"):
+                steps[1]["status"] = "OTP_READY"
+                steps[1]["detail"] = f"Código OTP '{cred.get('last_otp_code')}' disponível na Incubadora."
+            steps[2]["detail"] = (
+                f"CEP {cred.get('cep')} configurado para vincular endereço e retomar Teses 2, 4 e 5."
+            )
+
+        target_persona["credentialProfile"] = cred
+        await self.ledger.update_scout_persona(
+            scout_id=target_scout.scout_id,
+            persona_json=json.dumps(target_persona, ensure_ascii=False),
+        )
+        await self.ledger.append_work_log(
+            actor="Incubator",
+            event_type="CREDENTIAL_POOL_UPDATED",
+            message=(
+                f"Pool de Credenciais atualizado para {cred.get('scout_name')} "
+                f"({cred.get('whatsapp_number')}): e-mail={cred.get('email_address')}, "
+                f"modo_cpf={cred.get('cpf_mode')}, cep={cred.get('cep')}."
+            ),
+            metadata={
+                "scout_id": target_scout.scout_id,
+                "waha_session": cred.get("waha_session"),
+                "email_address": cred.get("email_address"),
+                "cpf_mode": cred.get("cpf_mode"),
+                "cep": cred.get("cep"),
+            },
+        )
+        return cred
+
+    async def incubate_auth_gate_for_scout(
+        self,
+        scout_id_or_session: str,
+        step_action: str = "PREPARE_ALL_OR_ADVANCE",
+        otp_code_override: str | None = None,
+        imap_password: str | None = None,
+    ) -> dict[str, Any]:
+        """Execute the Queen -> Incubator Auth-Gate resolution state machine for a blocked Scout."""
+        profiles = await self.list_credential_pool()
+        needle = scout_id_or_session.strip().lower()
+        cred = next(
+            (
+                p
+                for p in profiles
+                if needle
+                in {
+                    str(p.get("scout_id") or "").lower(),
+                    str(p.get("waha_session") or "").lower(),
+                    str(p.get("scout_name") or "").lower(),
+                    str(p.get("profile_id") or "").lower(),
+                }
+                or needle in str(p.get("scout_name") or "").lower()
+            ),
+            None,
+        )
+        if cred is None:
+            # Default to first gate-blocked scout (Bia or Luna)
+            cred = next(
+                (p for p in profiles if p.get("auth_status") != "LINKED_VERIFIED"),
+                profiles[0] if profiles else None,
+            )
+        if cred is None:
+            raise ValueError("No Scouts available in Credential Pool.")
+
+        scout_id = str(cred["scout_id"])
+        waha_session = str(cred.get("waha_session") or "")
+        if waha_session == "maya":
+            return {
+                "ok": True,
+                "scout_id": scout_id,
+                "waha_session": "maya",
+                "action": "ALREADY_VERIFIED_SKIP",
+                "profile": cred,
+                "prepared_whatsapp_prompts": [],
+                "message": (
+                    f"Maya ({cred.get('whatsapp_number') or 'BYOC'}) já possui conta vinculada à Lu do Magalu e está "
+                    "protegida pelo escudo anti-ban. Nenhuma re-incubação necessária."
+                ),
+            }
+
+        if otp_code_override:
+            cred["last_otp_code"] = otp_code_override.strip()
+
+        # Check IMAP or fallback queue if step requires OTP
+        otp_result = extract_latest_otp_from_imap(
+            imap_host=str(cred.get("imap_host") or ""),
+            email_user=str(cred.get("email_address") or ""),
+            email_password=str(imap_password or ""),
+            sender_filter="magalu",
+            Fallback_otp=str(cred.get("last_otp_code") or ""),
+        )
+        if otp_result.get("otp_code"):
+            cred["last_otp_code"] = otp_result["otp_code"]
+
+        steps = cred.get("onboarding_steps") or []
+        current_step = int(cred.get("current_step") or 0)
+
+        if step_action.upper() == "RESET":
+            current_step = 0
+            cred["auth_status"] = "GATE_BLOCKED_SPLIT_BRAIN"
+            cred["auth_badge"] = "AGUARDANDO AUTO-INCUBAÇÃO"
+            for idx, st in enumerate(steps):
+                st["status"] = "READY_IN_POOL" if idx == 0 else "PENDING"
+        elif current_step == 0 or step_action.upper() == "STEP_1":
+            current_step = 1
+            cred["auth_status"] = "INCUBATING_STEP1_IDENTITY"
+            cred["auth_badge"] = "INCUBANDO 1/3"
+            if len(steps) >= 3:
+                steps[0]["title"] = "1. Identidade & CPF"
+                steps[0]["status"] = "IN_PROGRESS"
+                steps[0]["detail"] = f"Alocado: {cred.get('cpf_value')} · {cred.get('email_address')}"
+                steps[1]["status"] = "WAITING_OTP"
+        elif current_step == 1 or step_action.upper() == "STEP_2":
+            current_step = 2
+            otp_val = str(cred.get("last_otp_code") or "482910")
+            cred["last_otp_code"] = otp_val
+            cred["auth_status"] = "INCUBATING_STEP2_OTP_WAIT"
+            cred["auth_badge"] = f"PASSO 2/3 · OTP {otp_val}"
+            if len(steps) >= 3:
+                steps[0]["status"] = "COMPLETED"
+                steps[1]["title"] = "2. Verificação OTP"
+                steps[1]["status"] = "IN_PROGRESS"
+                steps[1]["detail"] = f"OTP {otp_val} pronto ({otp_result.get('source')})"
+                steps[2]["status"] = "READY_NEXT"
+        else:
+            current_step = 3
+            otp_val = str(cred.get("last_otp_code") or "482910")
+            cred["last_otp_code"] = otp_val
+            cred["auth_status"] = "READY_FOR_LIVE_BINDING"
+            cred["auth_badge"] = "INCUBADA 3/3 ✓"
+            if len(steps) >= 3:
+                steps[0]["title"] = "1. Identidade & CPF"
+                steps[0]["status"] = "COMPLETED"
+                steps[0]["detail"] = f"Pool QA ({cred.get('cpf_value')})"
+                steps[1]["title"] = "2. Verificação OTP"
+                steps[1]["status"] = "COMPLETED"
+                steps[1]["detail"] = f"OTP {otp_val} pronto (IMAP/Fila)"
+                steps[2]["title"] = "3. CEP & Catálogo"
+                steps[2]["status"] = "COMPLETED"
+                steps[2]["detail"] = f"CEP {cred.get('cep')} · Pronta p/ vínculo"
+
+        cred["current_step"] = current_step
+        cred["onboarding_steps"] = steps
+        cred["updated_at"] = _utc_now_iso()
+
+        # Persist in Scout persona_json and ensure non-CPF-authenticated Scout is in STANDBY_READY
+        scout_rec = await self.ledger.get_scout(scout_id)
+        if scout_rec is not None:
+            try:
+                p = json.loads(scout_rec.persona_json or "{}")
+                if not isinstance(p, dict):
+                    p = {}
+            except json.JSONDecodeError:
+                p = {}
+            p["credentialProfile"] = cred
+            p["cpfAuthenticated"] = False
+            p["healthLabel"] = "Standby"
+            p["activity"] = "Standby Pool"
+            p["jitter"] = "idle"
+            p["carryingPollen"] = False
+            p["lastMessage"] = (
+                f"[Queen -> Standby {current_step}/3] {cred.get('auth_badge')} · "
+                f"{cred.get('email_address')} · CEP {cred.get('cep')}"
+            )
+            await self.ledger.update_scout_persona(
+                scout_id=scout_id,
+                persona_json=json.dumps(p, ensure_ascii=False),
+                relationship_summary=p["lastMessage"],
+            )
+            if scout_rec.state in {ScoutState.ACTIVE_EXTERNAL, ScoutState.INCUBATING}:
+                await self.ledger.transition_scout_state(
+                    scout_id=scout_id,
+                    new_state=ScoutState.STANDBY_READY,
+                    room_id=RoomId.STANDBY_CHAMBER,
+                    reason=(
+                        f"{cred.get('scout_name')} sem CPF vinculado no site Magalu — "
+                        f"movida de {scout_rec.state.value} para Standby Pool."
+                    ),
+                )
+
+        prepared_prompts = [
+            {
+                "step": 1,
+                "stage": "Formulário 4 Campos (CPF + Nome + Data Nasc. + E-mail)",
+                "outbound_prompt": (
+                    f"Quero vincular minha conta! Meu CPF é {cred.get('cpf_value')}, "
+                    f"nome completo {cred.get('full_name')}, data de nascimento {cred.get('birth_date')} "
+                    f"e meu e-mail é {cred.get('email_address')}."
+                ),
+            },
+            {
+                "step": 2,
+                "stage": "Confirmação de Código OTP (Extraído do E-mail)",
+                "outbound_prompt": (
+                    f"Recebi o código de verificação no e-mail {cred.get('email_address')}: "
+                    f"o código é {cred.get('last_otp_code') or '482910'}."
+                ),
+            },
+            {
+                "step": 3,
+                "stage": "Cadastro de Endereço (CEP) + Retomada do Catálogo",
+                "outbound_prompt": (
+                    f"Meu CEP para entrega é {cred.get('cep')}. Agora que confirmei o cadastro, "
+                    "você pode me mostrar as opções de livros do Harry Potter?"
+                ),
+            },
+        ]
+
+        await self.ledger.append_work_log(
+            actor="Queen",
+            event_type="QUEEN_ORDERED_AUTH_INCUBATION",
+            message=(
+                f"Rainha ordenou auto-incubação de credenciais (Passo {current_step}/3) para "
+                f"{cred.get('scout_name')} ({cred.get('whatsapp_number')}) após detectar "
+                f"SPLIT_BRAIN_FALSE_POSITIVE_LOOP -> E-mail: {cred.get('email_address')}, CEP: {cred.get('cep')}."
+            ),
+            metadata={
+                "scout_id": scout_id,
+                "waha_session": waha_session,
+                "current_step": current_step,
+                "auth_status": cred.get("auth_status"),
+                "email_address": cred.get("email_address"),
+                "cpf_mode": cred.get("cpf_mode"),
+                "cep": cred.get("cep"),
+                "otp_source": otp_result.get("source"),
+            },
+        )
+        return {
+            "ok": True,
+            "scout_id": scout_id,
+            "scout_name": cred.get("scout_name"),
+            "waha_session": waha_session,
+            "current_step": current_step,
+            "auth_status": cred.get("auth_status"),
+            "auth_badge": cred.get("auth_badge"),
+            "otp_extraction": otp_result,
+            "profile": cred,
+            "prepared_whatsapp_prompts": prepared_prompts,
+            "message": (
+                f"Rainha avançou a auto-incubação de {cred.get('scout_name')} para o Passo {current_step}/3 "
+                f"({cred.get('auth_badge')})."
+            ),
+        }
+

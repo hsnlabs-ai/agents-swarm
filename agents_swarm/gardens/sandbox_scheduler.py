@@ -134,10 +134,19 @@ class SandboxGardenScheduler:
                 base_prompt, base_reply = self._WARMUP_EXCHANGES[
                     t_idx % len(self._WARMUP_EXCHANGES)
                 ]
-                media_type = self.select_multimodal_media_type(t_idx)
+                media_type = (
+                    self.select_multimodal_media_type(t_idx)
+                    if self.settings.multimodal_voice_image_enabled
+                    else P2PMediaType.TEXT
+                )
                 if media_type == P2PMediaType.AUDIO_PTT:
                     ptt = self.genai.synthesize_ptt_voice_metadata(base_prompt)
-                    prompt_text = f"[AUDIO_PTT:{ptt['codec']}:{ptt['duration_s']}s] {base_prompt}"
+                    transcript_suffix = (
+                        f" {base_prompt}"
+                        if self.settings.transcribe_voice_notes
+                        else ""
+                    )
+                    prompt_text = f"[AUDIO_PTT:{ptt['codec']}:{ptt['duration_s']}s]{transcript_suffix}"
                 elif media_type == P2PMediaType.STICKER:
                     sticker = self.genai.synthesize_sticker_metadata("cotidiano-br")
                     prompt_text = f"[STICKER:{sticker['mime_type']}] {base_prompt}"

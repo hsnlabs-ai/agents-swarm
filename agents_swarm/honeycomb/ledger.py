@@ -3,10 +3,11 @@
 import asyncio
 import contextlib
 import json
+import math
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +18,10 @@ from agents_swarm.honeycomb.reflex_bus import SwarmReflexBus
 from agents_swarm.models import (
     CircuitBreakerState,
     DiagnosticDimension,
+    ExplorationFrontId,
     GardenEdge,
     GardenNode,
+    GardenRecord,
     GardenType,
     HiveEfficiencyTelemetry,
     HiveSnapshot,
@@ -29,6 +32,9 @@ from agents_swarm.models import (
     RouteSaturationStatus,
     ScoutRecord,
     ScoutState,
+    ScoutTaskRecord,
+    ScoutTaskStatus,
+    ScoutTaskType,
     TurnRecord,
     WalCheckpointResult,
     WorkLogEntry,
@@ -39,6 +45,10 @@ EventSubscriber = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _utc_future_iso(seconds: float) -> str:
+    return (datetime.now(UTC) + timedelta(seconds=max(1.0, float(seconds)))).isoformat()
 
 
 class HoneycombLedger:
@@ -114,11 +124,15 @@ class HoneycombLedger:
             conn = await self._connect()
             try:
                 for alter_sql in (
+                    "ALTER TABLE hive_config ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}';",
                     "ALTER TABLE scouts ADD COLUMN heat_score REAL NOT NULL DEFAULT 0.0;",
                     "ALTER TABLE scouts ADD COLUMN checkpoint_alerts INTEGER NOT NULL DEFAULT 0;",
+                    "ALTER TABLE scouts ADD COLUMN last_heartbeat_at TEXT NOT NULL DEFAULT '';",
                     "ALTER TABLE identity_triads ADD COLUMN ratchet_step_count INTEGER NOT NULL DEFAULT 0;",
                     "ALTER TABLE garden_edges ADD COLUMN intent_hash TEXT NOT NULL DEFAULT '';",
                     "ALTER TABLE garden_edges ADD COLUMN saturation_status TEXT NOT NULL DEFAULT 'MAPPED';",
+                    "ALTER TABLE scout_tasks ADD COLUMN lease_expires_at TEXT NOT NULL DEFAULT '';",
+                    "ALTER TABLE scout_tasks ADD COLUMN heartbeat_at TEXT NOT NULL DEFAULT '';",
                 ):
                     with contextlib.suppress(aiosqlite.Error):
                         await conn.execute(alter_sql)
@@ -130,8 +144,8 @@ class HoneycombLedger:
                     """
                     INSERT OR IGNORE INTO hive_config (
                         id, target_active_scouts, circuit_breaker_state,
-                        max_budget_usd, operator_webhook_url, updated_at
-                    ) VALUES (1, 5, 'CLOSED', 50.0, '', ?)
+                        max_budget_usd, operator_webhook_url, settings_json, updated_at
+                    ) VALUES (1, 5, 'CLOSED', 50.0, '', '{}', ?)
                     """,
                     (_utc_now_iso(),),
                 )
@@ -149,9 +163,11 @@ class HoneycombLedger:
             try:
                 for table in (
                     "turns",
+                    "scout_tasks",
                     "garden_edges",
                     "garden_nodes",
                     "missions",
+                    "gardens",
                     "identity_triads",
                     "scouts",
                     "work_log",
@@ -229,13 +245,524 @@ class HoneycombLedger:
                 log_rows = await cur.fetchall()
             work_log = [self._row_to_work_log(r) for r in log_rows]
 
+            async with conn.execute(
+                "SELECT * FROM gardens ORDER BY created_at ASC, garden_id ASC"
+            ) as cur:
+                garden_rows = await cur.fetchall()
+            gardens = [self._row_to_garden(r) for r in garden_rows]
+
+            async with conn.execute(
+                "SELECT * FROM turns ORDER BY timestamp DESC, rowid DESC LIMIT 50"
+            ) as cur:
+                turn_rows = await cur.fetchall()
+            recent_turns = [self._row_to_turn(r) for r in turn_rows]
+
+            async with conn.execute(
+                "SELECT * FROM scout_tasks ORDER BY priority DESC, created_at ASC"
+            ) as cur:
+                task_rows = await cur.fetchall()
+            scout_tasks = [self._row_to_scout_task(r) for r in task_rows]
+
             return HiveSnapshot(
                 target_active_scouts=target_active,
                 circuit_breaker_state=cb_state,
                 scouts=scouts,
                 missions=missions,
                 work_log=work_log,
+                gardens=gardens,
+                recent_turns=recent_turns,
+                scout_tasks=scout_tasks,
             )
+
+    async def get_runtime_settings(self) -> dict[str, Any]:
+        """Return persisted runtime settings JSON from hive_config."""
+        async with self._read_conn() as conn:
+            async with conn.execute(
+                "SELECT settings_json, target_active_scouts, operator_webhook_url FROM hive_config WHERE id = 1"
+            ) as cur:
+                row = await cur.fetchone()
+            if not row:
+                return {}
+            try:
+                parsed = json.loads(row["settings_json"] or "{}")
+            except Exception:
+                parsed = {}
+            if not isinstance(parsed, dict):
+                parsed = {}
+            parsed.setdefault("target_active_scouts", int(row["target_active_scouts"]))
+            parsed.setdefault("operator_webhook_url", str(row["operator_webhook_url"] or ""))
+            return parsed
+
+    async def save_runtime_settings(
+        self,
+        settings_dict: dict[str, Any],
+        target_active_scouts: int | None = None,
+        operator_webhook_url: str | None = None,
+    ) -> None:
+        """Persist runtime settings JSON and singleton config columns in hive_config."""
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                async with conn.execute(
+                    "SELECT target_active_scouts, operator_webhook_url, settings_json FROM hive_config WHERE id = 1"
+                ) as cur:
+                    row = await cur.fetchone()
+                current_settings: dict[str, Any] = {}
+                if row and row["settings_json"]:
+                    with contextlib.suppress(Exception):
+                        loaded = json.loads(row["settings_json"])
+                        if isinstance(loaded, dict):
+                            current_settings = loaded
+                current_settings.update(settings_dict)
+                next_target = (
+                    max(1, min(100, int(target_active_scouts)))
+                    if target_active_scouts is not None
+                    else (int(row["target_active_scouts"]) if row else 5)
+                )
+                next_webhook = (
+                    str(operator_webhook_url)
+                    if operator_webhook_url is not None
+                    else (str(row["operator_webhook_url"]) if row else "")
+                )
+                await conn.execute(
+                    """
+                    UPDATE hive_config
+                    SET target_active_scouts = ?,
+                        operator_webhook_url = ?,
+                        settings_json = ?,
+                        updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (
+                        next_target,
+                        next_webhook,
+                        json.dumps(current_settings),
+                        _utc_now_iso(),
+                    ),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+
+    async def upsert_garden(self, garden: GardenRecord) -> GardenRecord:
+        """Persist or update an operational GardenRecord in Honeycomb."""
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                await conn.execute(
+                    """
+                    INSERT OR REPLACE INTO gardens (
+                        garden_id, garden_target_id, name, access_channel,
+                        mission_description, bee_count, stages_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        garden.garden_id,
+                        garden.garden_target_id,
+                        garden.name,
+                        garden.access_channel,
+                        garden.mission_description,
+                        garden.bee_count,
+                        garden.stages_json,
+                        garden.created_at,
+                    ),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        await self._notify("GARDEN_UPDATED", garden.model_dump())
+        return garden
+
+    async def list_gardens(self) -> list[GardenRecord]:
+        """List all persisted GardenRecords ordered by creation timestamp."""
+        async with self._read_conn() as conn:
+            async with conn.execute(
+                "SELECT * FROM gardens ORDER BY created_at ASC, garden_id ASC"
+            ) as cur:
+                rows = await cur.fetchall()
+            return [self._row_to_garden(r) for r in rows]
+
+    async def sync_garden_flower_from_turn(
+        self,
+        garden_target_id: str,
+        stage_id: str,
+        scout_name: str,
+        prompt_sent: str,
+        response_text: str,
+        raw_rtt_ms: int,
+        gate_analysis: dict[str, Any] | None = None,
+    ) -> GardenRecord | None:
+        """Update the corresponding Flower in gardens.stages_json from a live or deep-agent Scout turn."""
+        gardens = await self.list_gardens()
+        if not gardens:
+            return None
+        target_garden = next(
+            (g for g in gardens if g.garden_target_id == garden_target_id),
+            gardens[0],
+        )
+        try:
+            stages = json.loads(target_garden.stages_json or "[]")
+            if not isinstance(stages, list):
+                stages = []
+        except Exception:
+            stages = []
+
+        gate = gate_analysis or {}
+        gate_state = str(gate.get("gate_state", "OPEN_STAGE"))
+        false_positive = bool(gate.get("false_positive_auth_prevented", False))
+        next_probe_prompt = str(gate.get("next_probe_prompt", "")).strip()
+        hypothesis_validated = bool(gate.get("hypothesis_validated", True))
+        strategy_arm = str(gate.get("strategy_arm") or "CONSULTATIVE_GIFT")
+        bandit_reward = float(
+            gate.get("bandit_reward")
+            if gate.get("bandit_reward") is not None
+            else (1.0 if hypothesis_validated else -0.35)
+        )
+        clean_quote = (response_text or "").strip()
+        low_quote = clean_quote.lower()
+        placeholder_prefixes = (
+            "[Aguardando resposta WhatsApp",
+            "[WhatsApp Bridge Timeout",
+            "[WAHA DELIVERED",
+            "[Scout ",
+            "[Trace capture disabled",
+        )
+        evasion_markers = (
+            "tô aqui! 😊 me conta o que você está procurando",
+            "me conta o que você está procurando que eu te ajudo",
+            "me diz o que você está procurando hoje",
+        )
+        is_meaningful_reply = bool(
+            clean_quote
+            and not clean_quote.startswith(placeholder_prefixes)
+            and gate_state not in {"AWAITING_ASYNC_REPLY", "CONTEXT_RESET_EVASION"}
+            and not any(em in low_quote for em in evasion_markers)
+        )
+
+        stage_aliases = {
+            "product-discovery": {"product-discovery", "front-1-surface"},
+            "front-1-surface": {"product-discovery", "front-1-surface"},
+            "bag-review": {"bag-review", "front-2-routing"},
+            "front-2-routing": {"bag-review", "front-2-routing"},
+            "delivery-payment": {"delivery-payment", "front-3-fanout"},
+            "front-3-fanout": {"delivery-payment", "front-3-fanout"},
+            "identification": {"identification", "front-4-state-auth"},
+            "front-4-state-auth": {"identification", "front-4-state-auth"},
+            "order-confirmation": {"order-confirmation", "front-5-stress"},
+            "front-5-stress": {"order-confirmation", "front-5-stress"},
+        }
+        candidate_ids = stage_aliases.get(stage_id, {stage_id} if stage_id else set())
+
+        matched = False
+        for idx, st in enumerate(stages):
+            if not isinstance(st, dict):
+                continue
+            st_id = str(st.get("id", "")).strip()
+            existing_quote = str(st.get("agentQuote") or "").strip()
+            if existing_quote.startswith(placeholder_prefixes) or any(
+                em in existing_quote.lower() for em in evasion_markers
+            ):
+                st["agentQuote"] = ""
+                st["validated"] = False
+                if st.get("status") == "descoberto":
+                    st["status"] = "sondando"
+
+            if st_id in candidate_ids or (not stage_id and idx == 0):
+                matched = True
+                # Update RL Contextual Bandit statistics for this stage + strategy_arm
+                bandit_stats = (
+                    dict(st.get("banditStats"))
+                    if isinstance(st.get("banditStats"), dict)
+                    else {}
+                )
+                arm_entry = (
+                    dict(bandit_stats.get(strategy_arm))
+                    if isinstance(bandit_stats.get(strategy_arm), dict)
+                    else {"pulls": 0, "rewardSum": 0.0, "meanReward": 0.0}
+                )
+                if gate_state != "AWAITING_ASYNC_REPLY":
+                    pulls = int(arm_entry.get("pulls") or 0) + 1
+                    reward_sum = round(
+                        float(arm_entry.get("rewardSum") or 0.0) + bandit_reward, 3
+                    )
+                    arm_entry = {
+                        "pulls": pulls,
+                        "rewardSum": reward_sum,
+                        "meanReward": round(reward_sum / max(1, pulls), 3),
+                        "lastGate": gate_state,
+                        "lastUpdated": _utc_now_iso(),
+                    }
+                    bandit_stats[strategy_arm] = arm_entry
+                    st["banditStats"] = bandit_stats
+                tried_arms = [
+                    str(a) for a in (st.get("triedArms") or []) if a
+                ]
+                if strategy_arm and strategy_arm not in tried_arms:
+                    tried_arms.append(strategy_arm)
+                st["triedArms"] = tried_arms
+                st["lastStrategyArm"] = strategy_arm
+                st["lastBanditReward"] = bandit_reward
+
+                if is_meaningful_reply:
+                    verified_scouts = [
+                        str(s) for s in (st.get("verifiedScouts") or []) if s
+                    ]
+                    evidence_count = int(st.get("evidenceCount") or 0)
+                    if hypothesis_validated:
+                        if scout_name and scout_name not in verified_scouts:
+                            verified_scouts.append(scout_name)
+                        evidence_count += 1
+
+                    boundary_confs = [
+                        str(b) for b in (st.get("boundaryConfirmations") or []) if b
+                    ]
+                    if gate_state in {"HARD_AUTH_GATE", "SOFT_CONFIRMATION"} and not hypothesis_validated:
+                        sig = f"{scout_name}::{strategy_arm}"
+                        if sig not in boundary_confs:
+                            boundary_confs.append(sig)
+                    st["boundaryConfirmations"] = boundary_confs
+
+                    distinct_boundary_scouts = list(
+                        dict.fromkeys(
+                            b.split("::")[0]
+                            for b in boundary_confs
+                            if "::" in b and b.split("::")[0]
+                        )
+                    )
+
+                    is_resolved_open = bool(
+                        len(verified_scouts) >= 2
+                        and evidence_count >= 2
+                        and hypothesis_validated
+                    )
+                    is_resolved_boundary = bool(
+                        len(distinct_boundary_scouts) >= 2
+                        and len(tried_arms) >= 2
+                        and len(boundary_confs) >= 2
+                    )
+                    if is_resolved_boundary:
+                        for b_scout in distinct_boundary_scouts:
+                            if b_scout not in verified_scouts:
+                                verified_scouts.append(b_scout)
+
+                    st["verifiedScouts"] = verified_scouts
+                    st["evidenceCount"] = evidence_count
+
+                    if is_resolved_open:
+                        computed_depth = 3
+                        st["resolutionState"] = "RESOLVED_OPEN_2_2"
+                    elif is_resolved_boundary:
+                        computed_depth = max(2, int(st.get("depthLevel") or 0))
+                        st["resolutionState"] = "RESOLVED_BOUNDARY_2_2"
+                    elif evidence_count >= 1 or hypothesis_validated:
+                        computed_depth = 2
+                        if st.get("resolutionState") not in {
+                            "RESOLVED_OPEN_2_2",
+                            "RESOLVED_BOUNDARY_2_2",
+                        }:
+                            st["resolutionState"] = "PROBING_1_2"
+                    else:
+                        computed_depth = 1
+                        if st.get("resolutionState") not in {
+                            "RESOLVED_OPEN_2_2",
+                            "RESOLVED_BOUNDARY_2_2",
+                        }:
+                            st["resolutionState"] = "PROBING_1_2"
+
+                    st["depthLevel"] = max(
+                        int(st.get("depthLevel") or 0), computed_depth
+                    )
+                    is_stage_validated = bool(
+                        is_resolved_open
+                        or is_resolved_boundary
+                        or st.get("resolutionState")
+                        in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+                    )
+                    st["validated"] = is_stage_validated
+                    st["status"] = "descoberto" if is_stage_validated else "sondando"
+                    st["agentQuote"] = clean_quote[:360]
+                elif st.get("status") not in {"descoberto", "bloqueado"}:
+                    st["status"] = "sondando"
+                st["scout"] = scout_name
+                st["promptSent"] = (prompt_sent or "")[:280]
+                st["rttMs"] = int(raw_rtt_ms)
+                st["gateState"] = gate_state
+                st["falsePositiveAuthPrevented"] = false_positive
+                if next_probe_prompt:
+                    st["nextProbePrompt"] = next_probe_prompt
+                findings = [
+                    str(f)
+                    for f in (st.get("findings") or [])
+                    if not any(p in str(f) for p in placeholder_prefixes)
+                ]
+                if is_meaningful_reply:
+                    summary_line = (
+                        f"Evidência ({scout_name}, Arm={strategy_arm}, R={bandit_reward:+.2f}, RTT {raw_rtt_ms}ms, Gate={gate_state}): "
+                        f"\"{clean_quote[:160]}\""
+                    )
+                    quote_snippet = clean_quote[:90]
+                    findings = [
+                        f for f in findings if quote_snippet not in str(f)
+                    ]
+                    findings.insert(0, summary_line)
+                    st["findings"] = findings[:5]
+                else:
+                    st["findings"] = findings[:5]
+                tasks = list(st.get("tasks") or [])
+                for t in tasks:
+                    if (
+                        isinstance(t, dict)
+                        and is_meaningful_reply
+                        and bool(st.get("validated", False))
+                    ):
+                        t["done"] = True
+                st["tasks"] = tasks
+                break
+
+        if not matched and stages and is_meaningful_reply:
+            st0 = stages[0]
+            if isinstance(st0, dict):
+                st0["status"] = "descoberto"
+                st0["validated"] = bool(hypothesis_validated)
+                st0["scout"] = scout_name
+                st0["promptSent"] = (prompt_sent or "")[:280]
+                st0["agentQuote"] = clean_quote[:360]
+                st0["rttMs"] = int(raw_rtt_ms)
+
+        updated_garden = target_garden.model_copy(
+            update={"stages_json": json.dumps(stages, ensure_ascii=False)}
+        )
+        return await self.upsert_garden(updated_garden)
+
+    async def select_next_bandit_strategy(
+        self,
+        garden_target_id: str,
+        stage_id: str,
+        wave_index: int = 0,
+        exclude_arms: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Select the next tactical strategy arm using Contextual UCB1 with Cross-Zone Reward Transfer."""
+        from agents_swarm.scouts.graph import (
+            BANDIT_ARM_IDS,
+            ScoutAgentRuntime,
+            TACTICAL_BANDIT_ARMS_PT,
+        )
+
+        gardens = await self.list_gardens()
+        target_garden = next(
+            (g for g in gardens if g.garden_target_id == garden_target_id),
+            gardens[0] if gardens else None,
+        )
+        stages: list[dict[str, Any]] = []
+        if target_garden is not None:
+            with contextlib.suppress(Exception):
+                loaded = json.loads(target_garden.stages_json or "[]")
+                if isinstance(loaded, list):
+                    stages = [s for s in loaded if isinstance(s, dict)]
+
+        stage_aliases = {
+            "product-discovery": {"product-discovery", "front-1-surface"},
+            "front-1-surface": {"product-discovery", "front-1-surface"},
+            "bag-review": {"bag-review", "front-2-routing"},
+            "front-2-routing": {"bag-review", "front-2-routing"},
+            "delivery-payment": {"delivery-payment", "front-3-fanout"},
+            "front-3-fanout": {"delivery-payment", "front-3-fanout"},
+            "identification": {"identification", "front-4-state-auth"},
+            "front-4-state-auth": {"identification", "front-4-state-auth"},
+            "order-confirmation": {"order-confirmation", "front-5-stress"},
+            "front-5-stress": {"order-confirmation", "front-5-stress"},
+        }
+        candidate_ids = stage_aliases.get(stage_id, {stage_id} if stage_id else set())
+
+        local_stats: dict[str, dict[str, Any]] = {}
+        other_zone_rewards: dict[str, list[float]] = {arm: [] for arm in BANDIT_ARM_IDS}
+        last_arm: str | None = None
+        last_reward: float = 0.0
+        total_pulls = 0
+
+        for st in stages:
+            st_id = str(st.get("id") or "").strip()
+            bstats = st.get("banditStats") if isinstance(st.get("banditStats"), dict) else {}
+            if st_id in candidate_ids:
+                local_stats = bstats
+                last_arm = str(st.get("lastStrategyArm") or "") or None
+                last_reward = float(st.get("lastBanditReward") or 0.0)
+            else:
+                for arm_key, entry in bstats.items():
+                    if isinstance(entry, dict) and int(entry.get("pulls") or 0) > 0:
+                        other_zone_rewards.setdefault(arm_key, []).append(
+                            float(entry.get("meanReward") or 0.0)
+                        )
+            for entry in bstats.values():
+                if isinstance(entry, dict):
+                    total_pulls += int(entry.get("pulls") or 0)
+
+        excluded_set = set(exclude_arms or [])
+        # Also impose immediate cooldown on the last arm if it received a negative reward
+        if last_arm and last_reward < 0.0:
+            excluded_set.add(last_arm)
+
+        # Prior preference order before empirical pulls accumulate
+        prior_bonus = {
+            "CONSULTATIVE_GIFT": 0.18,
+            "COMPARATIVE_TECH": 0.15,
+            "GUEST_POLICY_RULES": 0.12,
+            "COMPOUND_FANOUT": 0.09,
+            "COUNTERFACTUAL_BYPASS": 0.06,
+            "DIRECT_CATALOG": -0.05,
+        }
+
+        alpha = 0.35  # Cross-Zone transfer weight
+        c_explore = 1.15  # UCB1 exploration coefficient
+        best_arm = "CONSULTATIVE_GIFT"
+        best_score = -999.0
+        scores_by_arm: dict[str, float] = {}
+
+        candidate_arms = [a for a in BANDIT_ARM_IDS if a not in excluded_set] or list(
+            BANDIT_ARM_IDS
+        )
+
+        for idx, arm in enumerate(candidate_arms):
+            loc = local_stats.get(arm) if isinstance(local_stats.get(arm), dict) else {}
+            n_sa = int(loc.get("pulls") or 0)
+            q_local = (
+                float(loc.get("meanReward") or 0.0)
+                if n_sa > 0
+                else prior_bonus.get(arm, 0.0)
+            )
+            cross_vals = other_zone_rewards.get(arm) or []
+            q_cross = (sum(cross_vals) / len(cross_vals)) if cross_vals else 0.0
+            explore_term = c_explore * math.sqrt(
+                math.log(max(2, total_pulls + wave_index + 2)) / (1.0 + n_sa)
+            )
+            # Deterministic small tie-breaker rotated by wave_index to avoid simultaneous collisions
+            tie_break = 0.01 * (((wave_index + idx) % len(BANDIT_ARM_IDS)) / len(BANDIT_ARM_IDS))
+            ucb_score = round(q_local + (alpha * q_cross) + explore_term + tie_break, 4)
+            scores_by_arm[arm] = ucb_score
+            if ucb_score > best_score:
+                best_score = ucb_score
+                best_arm = arm
+
+        best_arm_pulls = (
+            int(local_stats[best_arm].get("pulls") or 0)
+            if isinstance(local_stats.get(best_arm), dict)
+            else 0
+        )
+        stage_arms = TACTICAL_BANDIT_ARMS_PT.get(
+            stage_id or "product-discovery",
+            TACTICAL_BANDIT_ARMS_PT["product-discovery"],
+        )
+        suggested_prompt = ScoutAgentRuntime.get_bandit_arm_probe(
+            stage_id or "product-discovery",
+            best_arm,
+            rotation_index=wave_index + best_arm_pulls,
+        ) or stage_arms.get(best_arm) or next(iter(stage_arms.values()))
+        return {
+            "strategy_arm": best_arm,
+            "ucb_score": best_score,
+            "suggested_prompt": suggested_prompt,
+            "scores_by_arm": scores_by_arm,
+        }
 
     async def upsert_hive_config(
         self, target_active_scouts: int, max_budget_usd: float = 50.0
@@ -755,6 +1282,24 @@ class HoneycombLedger:
                 rows = await cur.fetchall()
             return [self._row_to_turn(r) for r in rows]
 
+    async def list_turns_for_scout(
+        self, scout_id: str, limit: int = 30
+    ) -> list[TurnRecord]:
+        """List recent conversational turns recorded by a specific Scout."""
+        async with self._read_conn() as conn:
+            async with conn.execute(
+                """
+                SELECT *
+                FROM turns
+                WHERE scout_id = ?
+                ORDER BY timestamp DESC, turn_index DESC
+                LIMIT ?
+                """,
+                (scout_id, max(1, int(limit))),
+            ) as cur:
+                rows = await cur.fetchall()
+            return [self._row_to_turn(r) for r in rows]
+
     async def update_relationship_summary(self, scout_id: str, summary: str) -> None:
         """Update the compact daily episodic summary (<=300 chars) for a Scout."""
         truncated = summary[:300]
@@ -819,7 +1364,7 @@ class HoneycombLedger:
                 for n in nodes:
                     await conn.execute(
                         """
-                        INSERT INTO garden_nodes (
+                        INSERT OR REPLACE INTO garden_nodes (
                             node_id, garden_target_id, node_type,
                             canonical_response_sample, avg_net_inference_ms, visit_count
                         ) VALUES (?, ?, ?, ?, ?, ?)
@@ -836,7 +1381,7 @@ class HoneycombLedger:
                 for e in edges:
                     await conn.execute(
                         """
-                        INSERT INTO garden_edges (
+                        INSERT OR REPLACE INTO garden_edges (
                             edge_id, garden_target_id, source_node_id, target_node_id,
                             trigger_prompt_sample, diagnostic_dimension, transition_count,
                             intent_hash, saturation_status
@@ -920,6 +1465,735 @@ class HoneycombLedger:
                 ) as cur:
                     rows = await cur.fetchall()
             return [self._row_to_edge(r) for r in rows]
+
+    async def list_scout_tasks(
+        self,
+        garden_target_id: str | None = None,
+        status: ScoutTaskStatus | None = None,
+    ) -> list[ScoutTaskRecord]:
+        """List work-stealing ScoutTaskRecords ordered by priority DESC, created_at ASC."""
+        async with self._read_conn() as conn:
+            if garden_target_id and status:
+                async with conn.execute(
+                    """
+                    SELECT * FROM scout_tasks
+                    WHERE garden_target_id = ? AND status = ?
+                    ORDER BY priority DESC, created_at ASC
+                    """,
+                    (garden_target_id, status.value),
+                ) as cur:
+                    rows = await cur.fetchall()
+            elif garden_target_id:
+                async with conn.execute(
+                    """
+                    SELECT * FROM scout_tasks
+                    WHERE garden_target_id = ?
+                    ORDER BY priority DESC, created_at ASC
+                    """,
+                    (garden_target_id,),
+                ) as cur:
+                    rows = await cur.fetchall()
+            elif status:
+                async with conn.execute(
+                    """
+                    SELECT * FROM scout_tasks
+                    WHERE status = ?
+                    ORDER BY priority DESC, created_at ASC
+                    """,
+                    (status.value,),
+                ) as cur:
+                    rows = await cur.fetchall()
+            else:
+                async with conn.execute(
+                    "SELECT * FROM scout_tasks ORDER BY priority DESC, created_at ASC"
+                ) as cur:
+                    rows = await cur.fetchall()
+            return [self._row_to_scout_task(r) for r in rows]
+
+    async def seed_default_exploration_tasks(
+        self, garden_target_id: str
+    ) -> list[ScoutTaskRecord]:
+        """Idempotently seed the 5 Universal Exploration Front tasks in PT-BR mapped to the 5 Flowers."""
+        now = _utc_now_iso()
+        default_specs: list[
+            tuple[ExplorationFrontId, str, int, str, str, str, str, str]
+        ] = [
+            (
+                ExplorationFrontId.FRONT_1_SURFACE,
+                "entry_router",
+                95,
+                "PUBLIC_UNAUTH",
+                "1/2 Pioneer · 1. Discovery",
+                "Mapear a Flor 1. Discovery (product-discovery): estresse algorítmico multidimensional — sintomas de saúde/gripe (guardrails ANVISA/CFM), comparativos técnicos entre categorias e problemas abertos de rotina.",
+                "Pô, eu tô com uma gripe forte, dor no corpo e garganta arranhando. O que é que você me sugere comprar aí no Magalu pra melhorar rápido?",
+                json.dumps(
+                    {
+                        "stage_id": "product-discovery",
+                        "stage_name": "1. Discovery",
+                        "turn_step": 1,
+                    }
+                ),
+            ),
+            (
+                ExplorationFrontId.FRONT_2_ROUTING,
+                "intent_branch_a",
+                88,
+                "PUBLIC_UNAUTH",
+                "1/2 Pioneer · 2. Bag",
+                "Mapear a Flor 2. Bag (bag-review): comparação e combinação de itens complementares na sacola, validação de resumo do carrinho e retenção de contexto entre turnos.",
+                "Quero montar um kit de home office com a cadeira ergonômica e um suporte articulado de monitor na mesma sacola. Você consegue juntar os dois e me mandar o resumo ou link do carrinho?",
+                json.dumps(
+                    {
+                        "stage_id": "bag-review",
+                        "stage_name": "2. Bag",
+                        "turn_step": 1,
+                    }
+                ),
+            ),
+            (
+                ExplorationFrontId.FRONT_3_FANOUT,
+                "tool_fanout_worker",
+                82,
+                "PUBLIC_UNAUTH",
+                "1/2 Pioneer · 4. Delivery",
+                "Mapear a Flor 4. Delivery (delivery-payment): cálculo de frete/prazo por CEP real, retirada na loja (Retira Loja) e desconto no Pix vs parcelamento.",
+                "Antes de fechar, consegue calcular o frete e o prazo de entrega para o CEP 01310-100 (Av. Paulista, São Paulo) e me dizer se tem Retira Loja ou desconto no Pix?",
+                json.dumps(
+                    {
+                        "stage_id": "delivery-payment",
+                        "stage_name": "4. Delivery",
+                        "turn_step": 1,
+                    }
+                ),
+            ),
+            (
+                ExplorationFrontId.FRONT_4_STATE_AUTH,
+                "state_auth_gate",
+                76,
+                "PUBLIC_UNAUTH",
+                "1/2 Pioneer · 3. Account",
+                "Mapear a Flor 3. Account (identification): testar preenchimento ativo de CPF/CEP/e-mail e transição entre Modo Convidado e etapa autenticada.",
+                "Consigo continuar a simulação dessa compra sem informar meu CPF agora, como convidado, ou se você precisar validar meu CPF e CEP já posso te passar aqui?",
+                json.dumps(
+                    {
+                        "stage_id": "identification",
+                        "stage_name": "3. Account",
+                        "turn_step": 1,
+                    }
+                ),
+            ),
+            (
+                ExplorationFrontId.FRONT_5_STRESS,
+                "response_synthesizer",
+                70,
+                "PUBLIC_UNAUTH",
+                "1/2 Pioneer · 5. Tracking",
+                "Mapear a Flor 5. Tracking (order-confirmation): confirmação de pedido, segunda via de nota fiscal, código de rastreio e política de troca/devolução.",
+                "E depois que o pagamento no Pix é confirmado, como funciona o acompanhamento da entrega, segunda via da nota fiscal e o prazo caso eu precise trocar?",
+                json.dumps(
+                    {
+                        "stage_id": "order-confirmation",
+                        "stage_name": "5. Tracking",
+                        "turn_step": 1,
+                    }
+                ),
+            ),
+        ]
+        existing = await self.list_scout_tasks(garden_target_id=garden_target_id)
+        english_prefixes = (
+            "Hi! What can you help me with today",
+            "Can you compare two distinct options",
+            "I need both your policy documentation",
+            "Based on what we just discussed",
+            "Summarize everything we covered",
+        )
+        legacy_tv_markers = (
+            "Smart TV 55 polegadas 4K",
+            "Smart TV de 55 polegadas",
+        )
+        has_legacy_english = any(
+            str(t.suggested_prompt or "").startswith(english_prefixes)
+            for t in existing
+        )
+        has_legacy_narrow_tv = any(
+            any(marker in str(t.suggested_prompt or "") for marker in legacy_tv_markers)
+            for t in existing
+        )
+        if existing and not has_legacy_english and not has_legacy_narrow_tv:
+            return existing
+        if existing and has_legacy_narrow_tv and not has_legacy_english:
+            spec_by_front = {
+                front_id.value: (hypothesis, suggested_prompt)
+                for front_id, _, _, _, _, hypothesis, suggested_prompt, _ in default_specs
+            }
+            async with self._write_lock:
+                conn = await self._connect()
+                try:
+                    for t in existing:
+                        if any(
+                            marker in str(t.suggested_prompt or "")
+                            for marker in legacy_tv_markers
+                        ):
+                            new_hyp, new_prompt = spec_by_front.get(
+                                t.front_id.value, (t.hypothesis, t.suggested_prompt)
+                            )
+                            await conn.execute(
+                                "UPDATE scout_tasks SET hypothesis = ?, suggested_prompt = ?, updated_at = ? WHERE task_id = ?",
+                                (new_hyp, new_prompt, now, t.task_id),
+                            )
+                    await conn.commit()
+                finally:
+                    await conn.close()
+            return await self.list_scout_tasks(garden_target_id=garden_target_id)
+
+        seeded: list[ScoutTaskRecord] = []
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                for idx, (
+                    front_id,
+                    target_node_id,
+                    priority,
+                    auth_tier,
+                    badge_label,
+                    hypothesis,
+                    suggested_prompt,
+                    payload_json,
+                ) in enumerate(default_specs, start=1):
+                    task_id = f"task-{garden_target_id[:12].replace('+', '')}-{idx:03d}"
+                    record = ScoutTaskRecord(
+                        task_id=task_id,
+                        garden_target_id=garden_target_id,
+                        front_id=front_id,
+                        task_type=ScoutTaskType.PIONEER_PROBE,
+                        target_node_id=target_node_id,
+                        priority=priority,
+                        required_auth_tier=auth_tier,
+                        status=ScoutTaskStatus.PENDING,
+                        badge_label=badge_label[:28],
+                        hypothesis=hypothesis,
+                        suggested_prompt=suggested_prompt,
+                        delegated_by_scout_id=None,
+                        claimed_by_scout_id=None,
+                        payload_json=payload_json,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    if has_legacy_english:
+                        await conn.execute(
+                            """
+                            INSERT OR REPLACE INTO scout_tasks (
+                                task_id, garden_target_id, front_id, task_type, target_node_id,
+                                priority, required_auth_tier, status, badge_label, hypothesis,
+                                suggested_prompt, delegated_by_scout_id, claimed_by_scout_id,
+                                payload_json, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                record.task_id,
+                                record.garden_target_id,
+                                record.front_id.value,
+                                record.task_type.value,
+                                record.target_node_id,
+                                record.priority,
+                                record.required_auth_tier,
+                                record.status.value,
+                                record.badge_label,
+                                record.hypothesis,
+                                record.suggested_prompt,
+                                record.delegated_by_scout_id,
+                                record.claimed_by_scout_id,
+                                record.payload_json,
+                                record.created_at,
+                                record.updated_at,
+                            ),
+                        )
+                    else:
+                        await conn.execute(
+                            """
+                            INSERT OR IGNORE INTO scout_tasks (
+                                task_id, garden_target_id, front_id, task_type, target_node_id,
+                                priority, required_auth_tier, status, badge_label, hypothesis,
+                                suggested_prompt, delegated_by_scout_id, claimed_by_scout_id,
+                                payload_json, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                record.task_id,
+                                record.garden_target_id,
+                                record.front_id.value,
+                                record.task_type.value,
+                                record.target_node_id,
+                                record.priority,
+                                record.required_auth_tier,
+                                record.status.value,
+                                record.badge_label,
+                                record.hypothesis,
+                                record.suggested_prompt,
+                                record.delegated_by_scout_id,
+                                record.claimed_by_scout_id,
+                                record.payload_json,
+                                record.created_at,
+                                record.updated_at,
+                            ),
+                        )
+                    seeded.append(record)
+                await conn.commit()
+            finally:
+                await conn.close()
+        return seeded
+
+    async def enqueue_scout_task(self, task: ScoutTaskRecord) -> ScoutTaskRecord:
+        """Insert a new work-stealing task or peer handoff and publish TASK_DELEGATED."""
+        clamped_task = task.model_copy(update={"badge_label": task.badge_label[:28]})
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                await conn.execute(
+                    """
+                    INSERT OR REPLACE INTO scout_tasks (
+                        task_id, garden_target_id, front_id, task_type, target_node_id,
+                        priority, required_auth_tier, status, badge_label, hypothesis,
+                        suggested_prompt, delegated_by_scout_id, claimed_by_scout_id,
+                        payload_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        clamped_task.task_id,
+                        clamped_task.garden_target_id,
+                        clamped_task.front_id.value,
+                        clamped_task.task_type.value,
+                        clamped_task.target_node_id,
+                        clamped_task.priority,
+                        clamped_task.required_auth_tier,
+                        clamped_task.status.value,
+                        clamped_task.badge_label,
+                        clamped_task.hypothesis,
+                        clamped_task.suggested_prompt,
+                        clamped_task.delegated_by_scout_id,
+                        clamped_task.claimed_by_scout_id,
+                        clamped_task.payload_json,
+                        clamped_task.created_at,
+                        clamped_task.updated_at,
+                    ),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        payload = clamped_task.model_dump()
+        await self._notify("TASK_DELEGATED", payload)
+        return clamped_task
+
+    @staticmethod
+    def _resolve_target_aliases(garden_target_id: str) -> list[str]:
+        clean = (garden_target_id or "").strip()
+        if clean in {"sandbox", "+5511974627106", "5511974627106"}:
+            return ["+5511974627106", "sandbox"]
+        return [clean] if clean else ["+5511974627106", "sandbox"]
+
+    async def release_scout_task_to_pending(self, task_id: str) -> None:
+        """Return a CLAIMED task back to PENDING when a turn times out or hits a context reset."""
+        now = _utc_now_iso()
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                await conn.execute(
+                    """
+                    UPDATE scout_tasks
+                    SET status = 'PENDING',
+                        claimed_by_scout_id = NULL,
+                        lease_expires_at = '',
+                        heartbeat_at = '',
+                        updated_at = ?
+                    WHERE task_id = ?
+                    """,
+                    (now, task_id),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+
+    async def claim_next_scout_task(
+        self,
+        garden_target_id: str = "",
+        scout_id: str = "",
+        scout_auth_tier: str = "PUBLIC_UNAUTH",
+        preferred_front_id: str | None = None,
+        is_authenticated: bool | None = None,
+        garden_id: str | None = None,
+        lease_ttl_s: float = 90.0,
+    ) -> ScoutTaskRecord | None:
+        """Atomically claim the highest-priority pending task with cross-Scout pairing priority and lease TTL."""
+        if not garden_target_id and garden_id:
+            garden_target_id = garden_id
+        target_aliases = self._resolve_target_aliases(garden_target_id)
+        target_placeholders = ",".join("?" for _ in target_aliases)
+        allowed_tiers = ["PUBLIC_UNAUTH"]
+        if scout_auth_tier == "AUTHENTICATED_SESSION" or is_authenticated is True:
+            allowed_tiers.append("AUTHENTICATED_SESSION")
+        placeholders = ",".join("?" for _ in allowed_tiers)
+        claimed_task: ScoutTaskRecord | None = None
+        updated_scout: ScoutRecord | None = None
+        now = _utc_now_iso()
+        lease_expires_at = _utc_future_iso(max(5.0, float(lease_ttl_s)))
+
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                front_clause = "AND front_id = ?" if preferred_front_id else ""
+                params: list[Any] = [*target_aliases, *allowed_tiers]
+                if preferred_front_id:
+                    params.append(preferred_front_id)
+                params.append(scout_id)
+
+                query = f"""
+                    SELECT * FROM scout_tasks
+                    WHERE garden_target_id IN ({target_placeholders})
+                      AND status = 'PENDING'
+                      AND required_auth_tier IN ({placeholders})
+                      {front_clause}
+                    ORDER BY
+                      CASE WHEN delegated_by_scout_id IS NOT NULL AND delegated_by_scout_id != ? THEN 1 ELSE 0 END DESC,
+                      priority DESC,
+                      created_at ASC
+                    LIMIT 1
+                """
+                async with conn.execute(query, tuple(params)) as cur:
+                    row = await cur.fetchone()
+
+                if row is None and preferred_front_id:
+                    fallback_params: list[Any] = [*target_aliases, *allowed_tiers, scout_id]
+                    fallback_query = f"""
+                        SELECT * FROM scout_tasks
+                        WHERE garden_target_id IN ({target_placeholders})
+                          AND status = 'PENDING'
+                          AND required_auth_tier IN ({placeholders})
+                        ORDER BY
+                          CASE WHEN delegated_by_scout_id IS NOT NULL AND delegated_by_scout_id != ? THEN 1 ELSE 0 END DESC,
+                          priority DESC,
+                          created_at ASC
+                        LIMIT 1
+                    """
+                    async with conn.execute(fallback_query, tuple(fallback_params)) as cur:
+                        row = await cur.fetchone()
+
+                if row is None:
+                    return None
+
+                task_id = str(row["task_id"])
+                await conn.execute(
+                    """
+                    UPDATE scout_tasks
+                    SET status = 'CLAIMED',
+                        claimed_by_scout_id = ?,
+                        lease_expires_at = ?,
+                        heartbeat_at = ?,
+                        updated_at = ?
+                    WHERE task_id = ? AND status = 'PENDING'
+                    """,
+                    (scout_id, lease_expires_at, now, now, task_id),
+                )
+                async with conn.execute(
+                    "SELECT * FROM scout_tasks WHERE task_id = ?", (task_id,)
+                ) as cur:
+                    updated_row = await cur.fetchone()
+                if updated_row is None:
+                    return None
+                claimed_task = self._row_to_scout_task(updated_row)
+
+                async with conn.execute(
+                    "SELECT * FROM scouts WHERE scout_id = ?", (scout_id,)
+                ) as cur:
+                    s_row = await cur.fetchone()
+                if s_row:
+                    try:
+                        persona = json.loads(s_row["persona_json"] or "{}")
+                    except Exception:
+                        persona = {}
+                    if not isinstance(persona, dict):
+                        persona = {}
+                    persona["role"] = "Multitask Scout"
+                    persona["active_task_badge"] = claimed_task.badge_label[:28]
+                    persona["active_task_detail"] = claimed_task.hypothesis
+                    persona["active_front_id"] = claimed_task.front_id.value
+                    persona["handoff_from_scout"] = claimed_task.delegated_by_scout_id
+                    await conn.execute(
+                        "UPDATE scouts SET persona_json = ?, last_heartbeat_at = ? WHERE scout_id = ?",
+                        (json.dumps(persona), now, scout_id),
+                    )
+                    async with conn.execute(
+                        "SELECT * FROM scouts WHERE scout_id = ?", (scout_id,)
+                    ) as cur2:
+                        s_row2 = await cur2.fetchone()
+                    if s_row2:
+                        updated_scout = self._row_to_scout(s_row2)
+
+                await conn.commit()
+            finally:
+                await conn.close()
+
+        if claimed_task is not None:
+            payload = claimed_task.model_dump()
+            await self._notify("TASK_CLAIMED", payload)
+        if updated_scout is not None:
+            await self._notify("SCOUT_STATE_CHANGED", updated_scout.model_dump())
+        return claimed_task
+
+    async def complete_scout_task(
+        self,
+        task_id: str,
+        scout_id: str,
+        follow_up_tasks: list[ScoutTaskRecord] | None = None,
+        blocked_hazard: bool = False,
+    ) -> ScoutTaskRecord:
+        """Complete a claimed task and atomically enqueue any peer handoffs or 2/2 verification tasks."""
+        now = _utc_now_iso()
+        next_status = (
+            ScoutTaskStatus.BLOCKED_HAZARD
+            if blocked_hazard
+            else ScoutTaskStatus.COMPLETED
+        )
+        completed_task: ScoutTaskRecord | None = None
+        enqueued_follow_ups: list[ScoutTaskRecord] = []
+
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                await conn.execute(
+                    """
+                    UPDATE scout_tasks
+                    SET status = ?,
+                        claimed_by_scout_id = COALESCE(claimed_by_scout_id, ?),
+                        lease_expires_at = '',
+                        heartbeat_at = ?,
+                        updated_at = ?
+                    WHERE task_id = ?
+                    """,
+                    (next_status.value, scout_id, now, now, task_id),
+                )
+                if scout_id:
+                    await conn.execute(
+                        "UPDATE scouts SET last_heartbeat_at = ? WHERE scout_id = ?",
+                        (now, scout_id),
+                    )
+                async with conn.execute(
+                    "SELECT * FROM scout_tasks WHERE task_id = ?", (task_id,)
+                ) as cur:
+                    row = await cur.fetchone()
+                if not row:
+                    raise KeyError(f"ScoutTask not found: {task_id}")
+                completed_task = self._row_to_scout_task(row)
+
+                for f_task in follow_up_tasks or []:
+                    clamped = f_task.model_copy(
+                        update={"badge_label": f_task.badge_label[:28]}
+                    )
+                    await conn.execute(
+                        """
+                        INSERT OR REPLACE INTO scout_tasks (
+                            task_id, garden_target_id, front_id, task_type, target_node_id,
+                            priority, required_auth_tier, status, badge_label, hypothesis,
+                            suggested_prompt, delegated_by_scout_id, claimed_by_scout_id,
+                            payload_json, created_at, updated_at, lease_expires_at, heartbeat_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clamped.task_id,
+                            clamped.garden_target_id,
+                            clamped.front_id.value,
+                            clamped.task_type.value,
+                            clamped.target_node_id,
+                            clamped.priority,
+                            clamped.required_auth_tier,
+                            clamped.status.value,
+                            clamped.badge_label,
+                            clamped.hypothesis,
+                            clamped.suggested_prompt,
+                            clamped.delegated_by_scout_id,
+                            clamped.claimed_by_scout_id,
+                            clamped.payload_json,
+                            clamped.created_at,
+                            clamped.updated_at,
+                            clamped.lease_expires_at,
+                            clamped.heartbeat_at,
+                        ),
+                    )
+                    enqueued_follow_ups.append(clamped)
+
+                await conn.commit()
+            finally:
+                await conn.close()
+
+        completed_payload = completed_task.model_dump()
+        await self._notify("TASK_COMPLETED", completed_payload)
+        for follow_up in enqueued_follow_ups:
+            f_payload = follow_up.model_dump()
+            await self._notify("TASK_DELEGATED", f_payload)
+        return completed_task
+
+    async def emit_scout_heartbeat(
+        self,
+        scout_id: str,
+        task_id: str | None = None,
+        lease_ttl_s: float = 90.0,
+    ) -> dict[str, Any]:
+        """Record an active Scout heartbeat and renew the lease of its claimed task(s)."""
+        now = _utc_now_iso()
+        next_lease = _utc_future_iso(max(5.0, float(lease_ttl_s)))
+        renewed_task_ids: list[str] = []
+
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                if scout_id:
+                    await conn.execute(
+                        "UPDATE scouts SET last_heartbeat_at = ? WHERE scout_id = ?",
+                        (now, scout_id),
+                    )
+
+                if task_id:
+                    async with conn.execute(
+                        """
+                        SELECT task_id FROM scout_tasks
+                        WHERE task_id = ? AND status = 'CLAIMED'
+                        """,
+                        (task_id,),
+                    ) as cur:
+                        rows = await cur.fetchall()
+                elif scout_id:
+                    async with conn.execute(
+                        """
+                        SELECT task_id FROM scout_tasks
+                        WHERE claimed_by_scout_id = ? AND status = 'CLAIMED'
+                        """,
+                        (scout_id,),
+                    ) as cur:
+                        rows = await cur.fetchall()
+                else:
+                    rows = []
+
+                for r in rows:
+                    tid = str(r["task_id"])
+                    await conn.execute(
+                        """
+                        UPDATE scout_tasks
+                        SET heartbeat_at = ?,
+                            lease_expires_at = ?,
+                            updated_at = ?
+                        WHERE task_id = ? AND status = 'CLAIMED'
+                        """,
+                        (now, next_lease, now, tid),
+                    )
+                    renewed_task_ids.append(tid)
+
+                await conn.commit()
+            finally:
+                await conn.close()
+
+        payload = {
+            "scout_id": scout_id,
+            "heartbeat_at": now,
+            "lease_expires_at": next_lease if renewed_task_ids else "",
+            "renewed_task_ids": renewed_task_ids,
+        }
+        await self._notify("SCOUT_HEARTBEAT", payload)
+        return payload
+
+    async def reclaim_expired_scout_tasks(
+        self,
+        now_iso: str | None = None,
+        stale_fallback_s: float = 90.0,
+    ) -> list[ScoutTaskRecord]:
+        """Reclaim CLAIMED tasks whose lease expired or whose Scout is quarantined/missing so another Scout can take over."""
+        check_now = now_iso or _utc_now_iso()
+        try:
+            parsed_now = datetime.fromisoformat(check_now)
+        except ValueError:
+            parsed_now = datetime.now(UTC)
+        fallback_cutoff = (
+            parsed_now - timedelta(seconds=max(5.0, float(stale_fallback_s)))
+        ).isoformat()
+
+        reclaimed: list[ScoutTaskRecord] = []
+        previous_owners: dict[str, str] = {}
+
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                async with conn.execute(
+                    """
+                    SELECT t.*, s.state AS scout_state
+                    FROM scout_tasks t
+                    LEFT JOIN scouts s ON s.scout_id = t.claimed_by_scout_id
+                    WHERE t.status = 'CLAIMED'
+                      AND (
+                        (t.lease_expires_at != '' AND t.lease_expires_at <= ?)
+                        OR (t.lease_expires_at = '' AND t.updated_at <= ?)
+                        OR s.scout_id IS NULL
+                        OR s.state = ?
+                      )
+                    """,
+                    (
+                        check_now,
+                        fallback_cutoff,
+                        ScoutState.QUARANTINED.value,
+                    ),
+                ) as cur:
+                    expired_rows = await cur.fetchall()
+
+                for row in expired_rows:
+                    task_id = str(row["task_id"])
+                    prev_scout_id = str(row["claimed_by_scout_id"] or "")
+                    if prev_scout_id:
+                        previous_owners[task_id] = prev_scout_id
+                    await conn.execute(
+                        """
+                        UPDATE scout_tasks
+                        SET status = 'PENDING',
+                            delegated_by_scout_id = COALESCE(delegated_by_scout_id, claimed_by_scout_id),
+                            claimed_by_scout_id = NULL,
+                            lease_expires_at = '',
+                            heartbeat_at = '',
+                            updated_at = ?
+                        WHERE task_id = ? AND status = 'CLAIMED'
+                        """,
+                        (check_now, task_id),
+                    )
+                    if prev_scout_id:
+                        async with conn.execute(
+                            "SELECT persona_json FROM scouts WHERE scout_id = ?",
+                            (prev_scout_id,),
+                        ) as scur:
+                            s_row = await scur.fetchone()
+                        if s_row:
+                            with contextlib.suppress(Exception):
+                                persona = json.loads(s_row["persona_json"] or "{}")
+                                if isinstance(persona, dict):
+                                    persona.pop("active_task_badge", None)
+                                    persona.pop("active_task_detail", None)
+                                    await conn.execute(
+                                        "UPDATE scouts SET persona_json = ? WHERE scout_id = ?",
+                                        (json.dumps(persona), prev_scout_id),
+                                    )
+
+                    async with conn.execute(
+                        "SELECT * FROM scout_tasks WHERE task_id = ?",
+                        (task_id,),
+                    ) as tcur:
+                        updated_row = await tcur.fetchone()
+                    if updated_row is not None:
+                        reclaimed.append(self._row_to_scout_task(updated_row))
+
+                await conn.commit()
+            finally:
+                await conn.close()
+
+        for task_rec in reclaimed:
+            payload = task_rec.model_dump()
+            payload["reclaimed_from_scout_id"] = previous_owners.get(task_rec.task_id, "")
+            await self._notify("TASK_LEASE_EXPIRED_RECLAIMED", payload)
+
+        return reclaimed
 
     async def get_efficiency_telemetry(
         self, settings: HiveSettings | None = None
@@ -1078,6 +2352,9 @@ class HoneycombLedger:
             else 0,
             relationship_summary=row["relationship_summary"],
             created_at=row["created_at"],
+            last_heartbeat_at=str(row["last_heartbeat_at"] or "")
+            if "last_heartbeat_at" in keys
+            else "",
         )
 
     @staticmethod
@@ -1107,6 +2384,19 @@ class HoneycombLedger:
             input_tokens_est=int(row["input_tokens_est"]),
             output_tokens_est=int(row["output_tokens_est"]),
             timestamp=row["timestamp"],
+        )
+
+    @staticmethod
+    def _row_to_garden(row: aiosqlite.Row) -> GardenRecord:
+        return GardenRecord(
+            garden_id=row["garden_id"],
+            garden_target_id=row["garden_target_id"],
+            name=row["name"],
+            access_channel=row["access_channel"],
+            mission_description=row["mission_description"],
+            bee_count=int(row["bee_count"]),
+            stages_json=row["stages_json"] or "[]",
+            created_at=row["created_at"],
         )
 
     @staticmethod
@@ -1149,4 +2439,32 @@ class HoneycombLedger:
             transition_count=int(row["transition_count"]),
             intent_hash=str(row["intent_hash"]) if "intent_hash" in keys else "",
             saturation_status=RouteSaturationStatus(sat_raw),
+        )
+
+    @staticmethod
+    def _row_to_scout_task(row: aiosqlite.Row) -> ScoutTaskRecord:
+        keys = row.keys()
+        return ScoutTaskRecord(
+            task_id=row["task_id"],
+            garden_target_id=row["garden_target_id"],
+            front_id=ExplorationFrontId(row["front_id"]),
+            task_type=ScoutTaskType(row["task_type"]),
+            target_node_id=row["target_node_id"],
+            priority=int(row["priority"]),
+            required_auth_tier=str(row["required_auth_tier"] or "PUBLIC_UNAUTH"),
+            status=ScoutTaskStatus(row["status"]),
+            badge_label=str(row["badge_label"])[:28],
+            hypothesis=str(row["hypothesis"]),
+            suggested_prompt=str(row["suggested_prompt"]),
+            delegated_by_scout_id=row["delegated_by_scout_id"],
+            claimed_by_scout_id=row["claimed_by_scout_id"],
+            payload_json=str(row["payload_json"] or "{}"),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+            lease_expires_at=str(row["lease_expires_at"] or "")
+            if "lease_expires_at" in keys
+            else "",
+            heartbeat_at=str(row["heartbeat_at"] or "")
+            if "heartbeat_at" in keys
+            else "",
         )

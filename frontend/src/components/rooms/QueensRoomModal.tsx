@@ -148,7 +148,7 @@ export const QueensRoomModal: React.FC<QueensRoomModalProps> = ({
             aria-label="Comando para a Rainha"
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
-            placeholder="Ex: /status, /setup 5 4, /target lu-magalu-wa ou pergunta livre..."
+            placeholder="Ex: /status, /setup 5 4, /target <channel> ou pergunta livre..."
             style={{
               flex: 1,
               background: "#262420",
@@ -176,9 +176,9 @@ export const QueensRoomModal: React.FC<QueensRoomModalProps> = ({
           <button
             type="button"
             className="corridor-chip"
-            onClick={() => void sendCommand("/target lu-magalu-wa")}
+            onClick={() => void sendCommand("/target sandbox")}
           >
-            /target lu-magalu-wa
+            /target sandbox
           </button>
           <button
             type="button"

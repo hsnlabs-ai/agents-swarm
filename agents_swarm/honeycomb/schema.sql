@@ -1,4 +1,4 @@
--- Honeycomb SQLite WAL Schema (8 core tables + composite indexes)
+-- Honeycomb SQLite WAL Schema (9 core tables + composite indexes)
 
 CREATE TABLE IF NOT EXISTS hive_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -6,7 +6,19 @@ CREATE TABLE IF NOT EXISTS hive_config (
     circuit_breaker_state TEXT NOT NULL DEFAULT 'CLOSED',
     max_budget_usd REAL NOT NULL DEFAULT 50.0,
     operator_webhook_url TEXT NOT NULL DEFAULT '',
+    settings_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gardens (
+    garden_id TEXT PRIMARY KEY,
+    garden_target_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    access_channel TEXT NOT NULL,
+    mission_description TEXT NOT NULL,
+    bee_count INTEGER NOT NULL DEFAULT 5,
+    stages_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS scouts (
@@ -19,6 +31,7 @@ CREATE TABLE IF NOT EXISTS scouts (
     heat_score REAL NOT NULL DEFAULT 0.0,
     checkpoint_alerts INTEGER NOT NULL DEFAULT 0,
     relationship_summary TEXT NOT NULL DEFAULT '',
+    last_heartbeat_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -87,7 +100,29 @@ CREATE TABLE IF NOT EXISTS garden_edges (
     saturation_status TEXT NOT NULL DEFAULT 'MAPPED'
 );
 
+CREATE TABLE IF NOT EXISTS scout_tasks (
+    task_id TEXT PRIMARY KEY,
+    garden_target_id TEXT NOT NULL,
+    front_id TEXT NOT NULL,
+    task_type TEXT NOT NULL,
+    target_node_id TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 50,
+    required_auth_tier TEXT NOT NULL DEFAULT 'PUBLIC_UNAUTH',
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    badge_label TEXT NOT NULL,
+    hypothesis TEXT NOT NULL,
+    suggested_prompt TEXT NOT NULL,
+    delegated_by_scout_id TEXT,
+    claimed_by_scout_id TEXT,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    lease_expires_at TEXT NOT NULL DEFAULT '',
+    heartbeat_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scouts_state ON scouts(state, created_at);
 CREATE INDEX IF NOT EXISTS idx_missions_target_status ON missions(garden_target_id, status);
 CREATE INDEX IF NOT EXISTS idx_turns_mission_idx ON turns(mission_id, turn_index);
 CREATE INDEX IF NOT EXISTS idx_garden_edges_target_intent ON garden_edges(garden_target_id, intent_hash);
+CREATE INDEX IF NOT EXISTS idx_scout_tasks_claim ON scout_tasks(garden_target_id, status, priority DESC, created_at ASC);
