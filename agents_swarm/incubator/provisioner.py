@@ -17,6 +17,7 @@ from agents_swarm.config import HiveSettings
 from agents_swarm.crypto import IdentityVault
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.models import (
+    AffinityVerificationResult,
     IdentityTriad,
     ProxyAffinityMismatchError,
     ProxyBandwidthExceededError,
@@ -25,6 +26,7 @@ from agents_swarm.models import (
     ScoutState,
     SmsBalanceExhaustedError,
 )
+from swarm_self_healing.policies import NetworkAffinityGuard
 
 
 def _utc_now_iso() -> str:
@@ -64,10 +66,7 @@ DEFAULT_SCOUT_CREDENTIAL_POOL: dict[str, dict[str, str]] = {
 
 def _ipv4_subnet_24(ip_addr: str) -> str:
     """Return the /24 prefix ('a.b.c') of an IPv4 address, or empty string if invalid."""
-    parts = ip_addr.strip().split(".")
-    if len(parts) == 4 and all(p.isdigit() for p in parts):
-        return ".".join(parts[:3])
-    return ""
+    return NetworkAffinityGuard.extract_subnet_24(ip_addr)
 
 
 def generate_mod11_staging_cpf(seed: str = "scout-qa") -> str:
@@ -193,6 +192,7 @@ class IncubatorService:
         self.remaining_sms_quota = remaining_sms_quota
         self.remaining_proxy_quota = remaining_proxy_quota
         self.egress_probe = egress_probe
+        self.affinity_guard = NetworkAffinityGuard()
         self._provision_counter = 0
         self._personas_pool_cache: list[dict[str, Any]] | None = None
 
@@ -420,62 +420,60 @@ class IncubatorService:
             effective_ip = current_ip if current_ip is not None else triad.last_verified_ip
             effective_asn = current_asn if current_asn is not None else triad.last_verified_asn
 
-        # Tier 1: Exact IP & ASN match
-        if effective_ip == triad.last_verified_ip and effective_asn == triad.last_verified_asn:
-            return True
-
-        # Tier 2: Legitimate residential ISP DHCP rotation within the same ASN and /24 subnet
-        expected_24 = _ipv4_subnet_24(triad.last_verified_ip)
-        actual_24 = _ipv4_subnet_24(effective_ip)
-        if (
-            effective_asn == triad.last_verified_asn
-            and expected_24
-            and expected_24 == actual_24
-        ):
-            await self.ledger.update_last_verified_endpoint(
+        try:
+            result = self.affinity_guard.verify(
+                expected_ip=triad.last_verified_ip,
+                expected_asn=triad.last_verified_asn,
+                current_ip=effective_ip,
+                current_asn=effective_asn,
                 scout_id=scout_id,
-                verified_ip=effective_ip,
-                verified_asn=effective_asn,
             )
+        except ProxyAffinityMismatchError:
             await self.ledger.append_work_log(
                 actor="Incubator",
-                event_type="PROXY_DHCP_RENEWAL_ACCEPTED",
+                event_type="PROXY_AFFINITY_MISMATCH",
                 message=(
-                    f"Pre-Flight Guard aceitou renovação DHCP residencial no mesmo /24 "
-                    f"({triad.last_verified_ip} -> {effective_ip}, {effective_asn}) para {scout_id}."
+                    f"Pre-Flight Guard aborted connection for {scout_id}: "
+                    f"expected ({triad.last_verified_ip}, {triad.last_verified_asn}), "
+                    f"got ({effective_ip}, {effective_asn})"
                 ),
                 metadata={
                     "scout_id": scout_id,
-                    "previous_ip": triad.last_verified_ip,
-                    "new_ip": effective_ip,
-                    "asn": effective_asn,
-                    "subnet_24": f"{actual_24}.0/24",
+                    "expected_ip": triad.last_verified_ip,
+                    "expected_asn": triad.last_verified_asn,
+                    "actual_ip": effective_ip,
+                    "actual_asn": effective_asn,
                 },
             )
+            raise
+
+        # Tier 1: Exact IP & ASN match
+        if result == AffinityVerificationResult.EXACT_MATCH:
             return True
 
-        # Tier 3: ASN mismatch or subnet jump -> abort before opening Baileys WebSocket
+        # Tier 2: Legitimate residential ISP DHCP rotation within the same ASN and /24 subnet
+        actual_24 = self.affinity_guard.extract_subnet_24(effective_ip)
+        await self.ledger.update_last_verified_endpoint(
+            scout_id=scout_id,
+            verified_ip=effective_ip,
+            verified_asn=effective_asn,
+        )
         await self.ledger.append_work_log(
             actor="Incubator",
-            event_type="PROXY_AFFINITY_MISMATCH",
+            event_type="PROXY_DHCP_RENEWAL_ACCEPTED",
             message=(
-                f"Pre-Flight Guard aborted connection for {scout_id}: "
-                f"expected ({triad.last_verified_ip}, {triad.last_verified_asn}), "
-                f"got ({effective_ip}, {effective_asn})"
+                f"Pre-Flight Guard aceitou renovação DHCP residencial no mesmo /24 "
+                f"({triad.last_verified_ip} -> {effective_ip}, {effective_asn}) para {scout_id}."
             ),
             metadata={
                 "scout_id": scout_id,
-                "expected_ip": triad.last_verified_ip,
-                "expected_asn": triad.last_verified_asn,
-                "actual_ip": effective_ip,
-                "actual_asn": effective_asn,
+                "previous_ip": triad.last_verified_ip,
+                "new_ip": effective_ip,
+                "asn": effective_asn,
+                "subnet_24": f"{actual_24}.0/24",
             },
         )
-        raise ProxyAffinityMismatchError(
-            f"Proxy affinity mismatch for {scout_id}: "
-            f"expected ({triad.last_verified_ip}, {triad.last_verified_asn}), "
-            f"got ({effective_ip}, {effective_asn})"
-        )
+        return True
 
     def _build_default_credential_profile(
         self,

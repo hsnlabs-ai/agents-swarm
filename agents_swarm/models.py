@@ -6,17 +6,23 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-
-class SmsBalanceExhaustedError(Exception):
-    """Raised when the SMS OTP provider rejects activation due to insufficient balance."""
-
-
-class ProxyBandwidthExceededError(Exception):
-    """Raised when the residential proxy provider quota or bandwidth is exhausted."""
-
-
-class GenAIQuotaExceededError(Exception):
-    """Raised when Gemini Enterprise Agent Platform / google-genai quota or billing limit is reached."""
+from swarm_self_healing.exceptions import (
+    CircuitBreakerTrippedError,
+    GenAIQuotaExceededError,
+    ProxyAffinityMismatchError,
+    ProxyBandwidthExceededError,
+    SmsBalanceExhaustedError,
+    StandbyPoolExhaustedError,
+    SwarmSelfHealingError,
+)
+from swarm_self_healing.models import (
+    AffinityVerificationResult,
+    AgentSurvivalProfile,
+    CircuitBreakerState,
+    HomeostasisTickSummary,
+    NetworkFingerprint,
+    ScoutState,
+)
 
 
 CANONICAL_SCOUT_SESSION_MAP: dict[str, str] = {
@@ -55,20 +61,6 @@ DDD_REGION_MAP: dict[str, str] = {
 }
 
 
-class ProxyAffinityMismatchError(Exception):
-    """Raised when the current egress IP (/24 subnet) or ASN does not match the Scout's bound IdentityTriad."""
-
-
-class ScoutState(str, Enum):
-    """Canonical lifecycle states of a Scout inside and outside the Hive."""
-
-    INCUBATING = "INCUBATING"
-    SANDBOX_MATURING = "SANDBOX_MATURING"
-    STANDBY_READY = "STANDBY_READY"
-    ACTIVE_EXTERNAL = "ACTIVE_EXTERNAL"
-    QUARANTINED = "QUARANTINED"
-
-
 class RoomId(str, Enum):
     """Spatial chambers inside the Hive and external Gardens."""
 
@@ -78,16 +70,6 @@ class RoomId(str, Enum):
     INSPECTOR_LAB = "INSPECTOR_LAB"
     SANDBOX_GARDEN = "SANDBOX_GARDEN"
     EXTERNAL_GARDEN = "EXTERNAL_GARDEN"
-
-
-class CircuitBreakerState(str, Enum):
-    """Resource Circuit Breaker states controlled by the Queen."""
-
-    CLOSED = "CLOSED"
-    OPEN_SMS_EXHAUSTED = "OPEN_SMS_EXHAUSTED"
-    OPEN_PROXY_EXHAUSTED = "OPEN_PROXY_EXHAUSTED"
-    OPEN_LLM_QUOTA = "OPEN_LLM_QUOTA"
-    OPEN_MANUAL_PANIC = "OPEN_MANUAL_PANIC"
 
 
 class GardenType(str, Enum):

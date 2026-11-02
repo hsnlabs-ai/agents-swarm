@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agents-swarm"
-version = "1.3.0"
+version = "1.4.0"
 description = "Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,7 +27,11 @@ dependencies = [
     "sentence-transformers>=3.0.0",
     "transformers>=4.40.0",
     "torch>=2.2.0",
+    "swarm-self-healing",
 ]
+
+[tool.uv.sources]
+swarm-self-healing = { path = "packages/swarm-self-healing", editable = true }
 
 [project.optional-dependencies]
 security = [
@@ -46,7 +50,8 @@ packages = ["agents_swarm"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests"]
+pythonpath = [".", "packages/swarm-self-healing"]
+testpaths = ["tests", "packages/swarm-self-healing/tests"]
 
 [tool.ruff]
 line-length = 100
