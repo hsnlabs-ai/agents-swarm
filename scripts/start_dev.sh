@@ -12,6 +12,11 @@ DEV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VAULT_DIR="$HOME/.agents-swarm"
 mkdir -p "$DEV_DIR/data"
 
+# Ensure local Conventional Commits git hook is active for collaborative SemVer
+if [[ -d "$DEV_DIR/.githooks" ]]; then
+  git -C "$DEV_DIR" config core.hooksPath .githooks 2>/dev/null || true
+fi
+
 # Seed dev SQLite DB from Vault DB if dev DB doesn't exist yet
 if [[ ! -f "$DEV_DIR/data/honeycomb.dev.sqlite3" && -f "$VAULT_DIR/data/honeycomb.sqlite3" ]]; then
   sqlite3 "$VAULT_DIR/data/honeycomb.sqlite3" ".backup '$DEV_DIR/data/honeycomb.dev.sqlite3'"

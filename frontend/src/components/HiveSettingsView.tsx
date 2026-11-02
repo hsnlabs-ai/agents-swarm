@@ -3,7 +3,7 @@ import { ScoutBeeGlyph } from "./FrameyCursor";
 import type {
   OnboardingScoutStatus,
   OnboardingStatusResponse,
-} from "./OnboardingModal";
+} from "../types/hive";
 import type { SettingsTabId } from "../utils/routing";
 
 export type { SettingsTabId };
@@ -186,12 +186,13 @@ interface HiveSettingsViewProps {
   onTabChange?: (tab: SettingsTabId) => void;
   disableEscapeClose?: boolean;
   onSettingsSaved?: (settings: HiveRuntimeSettings) => void;
-  onLaunchSwarmInGarden?: () => Promise<void>;
   onOpenNewGardenSetup?: () => void;
   isZeroState?: boolean;
   switchingColonyMode?: boolean;
   onResetToZeroState?: () => Promise<void>;
   onLoadDemoColony?: () => Promise<void>;
+  appVersion?: string;
+  gitSha?: string | null;
 }
 
 async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
@@ -254,6 +255,8 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
   switchingColonyMode = false,
   onResetToZeroState,
   onLoadDemoColony,
+  appVersion = "1.1.0",
+  gitSha = null,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
 
@@ -2693,7 +2696,8 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
                 <div className="hf-settings-row is-last">
                   <div className="hf-settings-row-info">
                     <span className="hf-settings-row-label">
-                      Open-source software
+                      Open-source software · v{appVersion}
+                      {gitSha ? ` (${gitSha})` : ""}
                     </span>
                     <p className="hf-settings-row-sub">
                       Agents Swarm is built on open-source software under Apache 2.0. It includes
@@ -2704,7 +2708,15 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
 
                   <div className="hf-settings-row-control is-oss-links">
                     <a
-                      href="https://github.com"
+                      href="https://github.com/hsnlabs-ai/agents-swarm/releases"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hf-settings-oss-link"
+                    >
+                      Release v{appVersion} on GitHub
+                    </a>
+                    <a
+                      href="https://github.com/hsnlabs-ai/agents-swarm"
                       target="_blank"
                       rel="noreferrer"
                       className="hf-settings-oss-link"

@@ -1,0 +1,71 @@
+name: Conventional Commits Check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  commitlint:
+    name: Validate PR Title & Commits (Conventional Commits)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate PR title and commit messages
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - << 'PYEOF'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          PATTERN = re.compile(
+              r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9_./-]+\))?!?: .+"
+          )
+
+          pr_title = os.environ.get("PR_TITLE", "").strip()
+          errors = []
+
+          if pr_title and not PATTERN.match(pr_title):
+              errors.append(f"Título do PR inválido: '{pr_title}'")
+
+          base_sha = os.environ.get("BASE_SHA", "")
+          head_sha = os.environ.get("HEAD_SHA", "")
+          if base_sha and head_sha:
+              out = subprocess.check_output(
+                  ["git", "log", f"{base_sha}..{head_sha}", "--pretty=format:%h|%s"],
+                  text=True,
+              ).strip()
+              for line in out.splitlines():
+                  if not line.strip():
+                      continue
+                  sha, subject = line.split("|", 1)
+                  if subject.startswith("Merge ") or subject.startswith("Revert "):
+                      continue
+                  if not PATTERN.match(subject):
+                      errors.append(f"Commit {sha} fora do padrão: '{subject}'")
+
+          if errors:
+              print("❌ Falha na validação do padrão Conventional Commits (SemVer):\n")
+              for err in errors:
+                  print(f"  - {err}")
+              print("\nFormato esperado: <tipo>(<escopo opcional>): <descrição>")
+              print("Exemplos válidos:")
+              print("  feat(scouts): adiciona rotação preventiva de sessão")
+              print("  fix(macos-app): restaura janela ao clicar no ícone do Dock")
+              print("  docs(readme): atualiza diagrama de arquitetura")
+              sys.exit(1)
+
+          print("✅ Título do PR e commits seguem o padrão Conventional Commits!")
+          PYEOF

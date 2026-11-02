@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Agents Swarm — Local Git Hook (commit-msg)
+# Valida automaticamente se a mensagem de commit segue o padrão Conventional Commits
+# para alimentar o cálculo automático do SemVer (MAJOR.MINOR.PATCH).
+# ==============================================================================
+set -euo pipefail
+
+COMMIT_MSG_FILE="${1:-}"
+if [[ -z "$COMMIT_MSG_FILE" || ! -f "$COMMIT_MSG_FILE" ]]; then
+  exit 0
+fi
+
+FIRST_LINE="$(head -n 1 "$COMMIT_MSG_FILE" | tr -d '\r')"
+
+# Ignorar commits automáticos do Git (Merge, Revert, fixup, squash)
+if [[ "$FIRST_LINE" =~ ^(Merge|Revert|fixup!|squash!) ]]; then
+  exit 0
+fi
+
+PATTERN='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9_./-]+\))?!?: .+'
+
+if ! [[ "$FIRST_LINE" =~ $PATTERN ]]; then
+  echo "" >&2
+  echo "❌ [SemVer / Conventional Commits] Mensagem de commit fora do padrão:" >&2
+  echo "   \"$FIRST_LINE\"" >&2
+  echo "" >&2
+  echo "Use o formato: <tipo>(<escopo opcional>): <descrição curta>" >&2
+  echo "" >&2
+  echo "Impacto automático na versão SemVer:" >&2
+  echo "  • feat: ...          -> Sobe MINOR (ex.: 1.1.0 -> 1.2.0)" >&2
+  echo "  • fix: / perf: ...   -> Sobe PATCH (ex.: 1.1.0 -> 1.1.1)" >&2
+  echo "  • feat!: ...         -> Sobe MAJOR (ex.: 1.1.0 -> 2.0.0)" >&2
+  echo "  • docs: / chore: / refactor: / test: -> Sobe PATCH de manutenção" >&2
+  echo "" >&2
+  echo "Exemplos válidos:" >&2
+  echo "  git commit -m \"feat(scouts): adiciona rotação preventiva UCB1\"" >&2
+  echo "  git commit -m \"fix(macos-app): restaura janela ao clicar no Dock\"" >&2
+  echo "" >&2
+  exit 1
+fi

@@ -112,7 +112,9 @@ def test_no_cache_headers_and_build_version_tracking_for_f5_reload(
         ver_res1 = client.get("/api/version")
         assert ver_res1.status_code == 200
         v1_data = ver_res1.json()
-        assert v1_data["version"] == "0.2.0"
+        from agents_swarm import __version__
+
+        assert v1_data["version"] == __version__
         build_id_1 = v1_data["build_id"]
         assert build_id_1
         assert ver_res1.headers.get("X-Hive-Build-Id") == build_id_1

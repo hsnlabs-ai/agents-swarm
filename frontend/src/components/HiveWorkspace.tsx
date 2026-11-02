@@ -446,8 +446,9 @@ const DEFAULT_GARDENS: GardenInstance[] = [
 export const HiveWorkspace: React.FC = () => {
   const {
     snapshot,
+    appVersion,
+    gitSha,
     fetchSnapshot,
-    sendTerminalCommand,
     incubateScout,
     transitionScoutState,
     toggleScoutChecklist,
@@ -1920,8 +1921,30 @@ export const HiveWorkspace: React.FC = () => {
           <div className="hf-sidebar-top">
             <div className="hf-sidebar-brand">
               <HyperFramesMark size={24} />
-              <div className="hf-sidebar-brand-text">
+              <div
+                className="hf-sidebar-brand-text"
+                style={{ display: "flex", alignItems: "center", gap: 6 }}
+              >
                 <span className="hf-sidebar-brand-title">Agents Swarm</span>
+                <span
+                  title={
+                    gitSha
+                      ? `Release v${appVersion} · commit ${gitSha}`
+                      : `Release v${appVersion}`
+                  }
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: "0.02em",
+                    padding: "1px 6px",
+                    borderRadius: 999,
+                    background: "rgba(82, 180, 253, 0.14)",
+                    color: "#52B4FD",
+                    border: "1px solid rgba(82, 180, 253, 0.28)",
+                  }}
+                >
+                  v{appVersion}
+                </span>
               </div>
             </div>
 
@@ -2377,6 +2400,8 @@ export const HiveWorkspace: React.FC = () => {
               switchingColonyMode={switchingColonyMode}
               onResetToZeroState={handleResetToZero}
               onLoadDemoColony={handleLoadDemoColony}
+              appVersion={appVersion}
+              gitSha={gitSha}
               onSettingsSaved={(saved) => {
                 if (
                   saved.target_active_scouts === 3 ||
@@ -2388,12 +2413,6 @@ export const HiveWorkspace: React.FC = () => {
               }}
               onOpenNewGardenSetup={() => {
                 navigate({ macro: "gardens", sub: "new" });
-              }}
-              onLaunchSwarmInGarden={async () => {
-                await sendTerminalCommand("/target lu-magalu-wa");
-                await fetchSnapshot();
-                const targetGardenId = gardens[0]?.id ?? "sandbox";
-                navigate({ macro: "gardens", sub: targetGardenId });
               }}
             />
           )}
@@ -5511,7 +5530,8 @@ export const HiveWorkspace: React.FC = () => {
           <footer className="hf-footer" role="contentinfo">
             <div className="hf-footer-inner">
               <span className="hf-footer-copy">
-                © {new Date().getFullYear()} Agents Swarm · Biomimetic Multi-Agent Observability
+                © {new Date().getFullYear()} Agents Swarm · v{appVersion}
+                {gitSha ? ` (${gitSha})` : ""} · Biomimetic Multi-Agent Observability
               </span>
               <nav className="hf-footer-links" aria-label="Institutional and documentation links">
                 <button
