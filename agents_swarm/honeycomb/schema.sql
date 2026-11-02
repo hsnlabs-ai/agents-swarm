@@ -146,3 +146,59 @@ CREATE INDEX IF NOT EXISTS idx_turns_mission_idx ON turns(mission_id, turn_index
 CREATE INDEX IF NOT EXISTS idx_garden_edges_target_intent ON garden_edges(garden_target_id, intent_hash);
 CREATE INDEX IF NOT EXISTS idx_scout_tasks_claim ON scout_tasks(garden_target_id, status, priority DESC, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_honeycomb_idempotency_status ON honeycomb_idempotency_keys(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS marketplace_gardens (
+    entry_id TEXT PRIMARY KEY,
+    company_name TEXT NOT NULL,
+    whatsapp_e164 TEXT NOT NULL UNIQUE,
+    domain TEXT NOT NULL,
+    logo_url TEXT NOT NULL,
+    sector TEXT NOT NULL,
+    bot_architecture TEXT NOT NULL,
+    access_barrier TEXT NOT NULL CHECK (
+        access_barrier IN ('PUBLIC_OPEN', 'AUTH_GATE_IMMEDIATE')
+    ),
+    homologation_status TEXT NOT NULL CHECK (
+        homologation_status IN ('HOMOLOGATED', 'CANDIDATE')
+    ),
+    discovery_vector TEXT NOT NULL CHECK (
+        discovery_vector IN (
+            'INITIAL_REPOSITORY',
+            'DS_MARKETING',
+            'META_BUSINESS_DIRECTORY',
+            'RETAIL_OFFICIAL_ANTIFRAUD',
+            'PRESS_LAUNCH_MONITOR',
+            'APP_STORE_METADATA',
+            'DEEP_LINK_DORKS',
+            'CT_LOG_SUBDOMAINS'
+        )
+    ),
+    suggested_mission TEXT NOT NULL,
+    validation_metadata_json TEXT NOT NULL DEFAULT '{}',
+    last_validated_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_marketplace_gardens_status
+    ON marketplace_gardens(homologation_status, access_barrier, sector);
+
+CREATE INDEX IF NOT EXISTS idx_marketplace_gardens_e164
+    ON marketplace_gardens(whatsapp_e164);
+
+CREATE TABLE IF NOT EXISTS marketplace_validation_runs (
+    run_id TEXT PRIMARY KEY,
+    entry_id TEXT NOT NULL,
+    whatsapp_e164 TEXT NOT NULL,
+    scout_session TEXT NOT NULL,
+    transport_mode TEXT NOT NULL,
+    turn1_account_reception_json TEXT NOT NULL DEFAULT '{}',
+    turn2_cognitive_probe_json TEXT NOT NULL DEFAULT '{}',
+    turn3_hybrid_barrier_json TEXT NOT NULL DEFAULT '{}',
+    inferred_architecture TEXT NOT NULL DEFAULT '',
+    inferred_access_barrier TEXT NOT NULL DEFAULT '',
+    promoted_to_homologated INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (entry_id) REFERENCES marketplace_gardens(entry_id) ON DELETE CASCADE
+);
+

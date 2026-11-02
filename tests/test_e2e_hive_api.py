@@ -998,6 +998,220 @@ async def test_rl_contextual_bandit_cross_zone_and_boundary_resolution(
         assert set(snap_deliv["triedArms"]) >= {"DIRECT_CATALOG", "GUEST_POLICY_RULES"}
 
 
+@pytest.mark.asyncio
+async def test_marketplace_catalog_discovery_vectors_and_three_turn_waha_validation(
+    temp_honeycomb_ledger: HoneycombLedger,
+    hive_settings: HiveSettings,
+) -> None:
+    """
+    Verifies the Gardens Marketplace ecosystem:
+    1. Persistent initial repository of 20 Brazilian enterprises (13 PUBLIC_OPEN + 7 AUTH_GATE_IMMEDIATE)
+       with brand domain logos, E.164 numbers, bot architectures, and sector missions.
+    2. Paginated catalog filtering by search query, sector, bot architecture, and access barrier.
+    3. Hybrid 7-vector discovery engine (DS_MARKETING, META_BUSINESS_DIRECTORY,
+       RETAIL_OFFICIAL_ANTIFRAUD, PRESS_LAUNCH_MONITOR, APP_STORE_METADATA,
+       DEEP_LINK_DORKS, CT_LOG_SUBDOMAINS) + external target ingestion.
+    4. 3-turn WAHA functional validation pipeline (Account & Reception Check,
+       Cognitive Capability Probe, Hybrid Transition & Barrier Probe) that promotes
+       CANDIDATE entries to HOMOLOGATED and persists validation runs.
+    """
+    app = create_app(ledger=temp_honeycomb_ledger, settings=hive_settings)
+    with TestClient(app) as client:
+        # 1. Verify initial 20 homologated enterprises (13 PUBLIC_OPEN + 7 AUTH_GATE_IMMEDIATE)
+        cat_resp = client.get(
+            "/api/marketplace/gardens",
+            params={"status": "HOMOLOGATED", "page": 1, "page_size": 50},
+        )
+        assert cat_resp.status_code == 200
+        cat_data = cat_resp.json()
+        assert cat_data["pagination"]["total_items"] == 20
+        assert cat_data["counts"]["homologated"] == 20
+
+        items = cat_data["items"]
+        assert sum(1 for i in items if i["access_barrier"] == "PUBLIC_OPEN") == 13
+        assert sum(1 for i in items if i["access_barrier"] == "AUTH_GATE_IMMEDIATE") == 7
+        e164_map = {item["whatsapp_e164"]: item for item in items}
+        expected_open = {
+            "5511974627106": ("Lu do Magalu", "magazineluiza.com.br", "varejo"),
+            "5511950547041": ("Casas Bahia", "casasbahia.com.br", "varejo"),
+            "551133350237": ("BIA do Bradesco", "bradesco.com.br", "financeiro"),
+            "556140040001": ("Banco do Brasil", "bb.com.br", "financeiro"),
+            "5511999151515": ("Vivo Aura", "vivo.com.br", "telecom"),
+            "5511930360000": ("Natura Nat", "natura.com.br", "cosméticos"),
+            "5511999910621": ("Claro", "claro.com.br", "telecom"),
+            "555139214004": ("Lojas Renner", "lojasrenner.com.br", "moda"),
+            "558007723555": ("Riachuelo Helô", "riachuelo.com.br", "moda"),
+            "551135852941": ("C&A", "cea.com.br", "moda"),
+            "558007440010": ("O Boticário", "boticario.com.br", "cosméticos"),
+            "551130048007": ("Drogasil", "drogasil.com.br", "farmácia"),
+            "551130037242": ("Droga Raia", "drogaraia.com.br", "farmácia"),
+        }
+        expected_gated = {
+            "553130034070": ("Inter Seven", "inter.co", "financeiro"),
+            "551140044828": ("Itaú", "itau.com.br", "financeiro"),
+            "558001040104": ("Caixa Econômica", "caixa.gov.br", "financeiro"),
+            "551130042222": ("Carrefour", "carrefour.com.br", "supermercado"),
+            "5511997672222": ("Pão de Açúcar", "paodeacucar.com", "supermercado"),
+            "551135852950": ("C&A Pay", "cea.com.br", "financeiro"),
+            "5511940161977": ("Gol Linhas Aéreas", "voegol.com.br", "aviação"),
+        }
+        for e164, (name, domain, sector) in expected_open.items():
+            assert e164 in e164_map
+            entry = e164_map[e164]
+            assert entry["company_name"] == name
+            assert entry["domain"] == domain
+            assert entry["sector"] == sector
+            assert entry["access_barrier"] == "PUBLIC_OPEN"
+            assert domain in entry["logo_url"]
+            assert len(entry["suggested_mission"]) > 15
+
+        for e164, (name, domain, sector) in expected_gated.items():
+            assert e164 in e164_map
+            entry = e164_map[e164]
+            assert entry["company_name"] == name
+            assert entry["domain"] == domain
+            assert entry["sector"] == sector
+            assert entry["access_barrier"] == "AUTH_GATE_IMMEDIATE"
+
+        # 2. Verify all 7 discovery vectors are exposed in facets
+        vector_ids = {v["code"] for v in cat_data["facets"]["discovery_vectors"]}
+        assert vector_ids == {
+            "DS_MARKETING",
+            "META_BUSINESS_DIRECTORY",
+            "RETAIL_OFFICIAL_ANTIFRAUD",
+            "PRESS_LAUNCH_MONITOR",
+            "APP_STORE_METADATA",
+            "DEEP_LINK_DORKS",
+            "CT_LOG_SUBDOMAINS",
+        }
+
+        # 3. Verify filtering & pagination
+        open_fin = client.get(
+            "/api/marketplace/gardens",
+            params={
+                "status": "HOMOLOGATED",
+                "sector": "financeiro",
+                "access_barrier": "PUBLIC_OPEN",
+                "page": 1,
+                "page_size": 10,
+            },
+        ).json()
+        assert open_fin["pagination"]["total_items"] == 2
+        assert {i["company_name"] for i in open_fin["items"]} == {
+            "BIA do Bradesco",
+            "Banco do Brasil",
+        }
+
+        # 4. Run 7-vector candidate discovery scan & external ingestion
+        disc_resp = client.post(
+            "/api/marketplace/discover",
+            json={"limit_per_vector": 1},
+        )
+        assert disc_resp.status_code == 200
+        disc_data = disc_resp.json()
+        assert len(disc_data["vectors_scanned"]) == 7
+        assert disc_data["discovered_count"] >= 7
+
+        ingest_resp = client.post(
+            "/api/marketplace/ingest",
+            json={
+                "company_name": "Farmácia São João",
+                "whatsapp_e164": "555430039999",
+                "domain": "saojoaofarmacias.com.br",
+                "sector": "farmácia",
+                "bot_architecture": "DS Agentes e encarte",
+                "access_barrier": "PUBLIC_OPEN",
+                "homologation_status": "CANDIDATE",
+                "discovery_vector": "DS_MARKETING",
+            },
+        )
+        assert ingest_resp.status_code == 200
+        ingested = ingest_resp.json()
+        assert ingested["homologation_status"] == "CANDIDATE"
+        assert ingested["discovery_vector"] == "DS_MARKETING"
+
+        # 5. Execute 3-turn WAHA validation pipeline and promote candidate to HOMOLOGATED
+        val_resp = client.post(
+            f"/api/marketplace/{ingested['entry_id']}/validate",
+            json={"scout_session": "Scout-001", "promote_on_success": True},
+        )
+        assert val_resp.status_code == 200
+        val_data = val_resp.json()
+        assert val_data["entry"]["homologation_status"] == "HOMOLOGATED"
+        vrun = val_data["validation_run"]
+        assert "turn1_account_reception" in vrun
+        assert "turn2_cognitive_probe" in vrun
+        assert "turn3_hybrid_barrier" in vrun
+        assert vrun["promoted_to_homologated"] is True
+
+
+def test_minimalist_new_garden_and_marketplace_ui_guardrails() -> None:
+    """
+    Verifies the Minimalist New Garden Refactor and Marketplace integration in HiveWorkspace.tsx:
+    - No Colony Infrastructure banner or Global Tool Setup shortcuts on the New Garden screen.
+    - Max 2-word section titles with zero parenthetical text:
+      Garden Name, Target Channel, Swarm Mission, Planted Flowers, Active Scouts, Handshake Probe.
+    - Single stage numbering with max 2 words per stage:
+      1. Surface Scope, 2. Intent Branches, 3. Tool Calls, 4. State Auth, 5. Stress Test
+      and no `{idx + 1}. {fl.name}` duplicate numbering.
+    - Standardized technical Scout identity (`Scout-001` onwards) without proper bee names in selectors.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    workspace_src = (
+        repo_root / "frontend" / "src" / "components" / "HiveWorkspace.tsx"
+    ).read_text(encoding="utf-8")
+    marketplace_src = (
+        repo_root / "frontend" / "src" / "components" / "GardenMarketplaceModal.tsx"
+    ).read_text(encoding="utf-8")
+
+    # Extract the New Garden route block
+    start_marker = 'route.macro === "gardens" && route.sub === "new"'
+    end_marker = 'route.macro === "gardens" && route.sub !== "new"'
+    new_garden_block = workspace_src[
+        workspace_src.rindex(start_marker) : workspace_src.rindex(end_marker)
+    ]
+
+    assert "Colony Infrastructure" not in new_garden_block
+    assert "Global Tool Setup" not in new_garden_block
+    assert "{idx + 1}. {fl.name}" not in new_garden_block
+
+    for required_heading in (
+        "New Garden",
+        "Garden Name",
+        "Target Channel",
+        "Swarm Mission",
+        "Planted Flowers",
+        "Active Scouts",
+        "Handshake Probe",
+        "Open Marketplace",
+    ):
+        assert required_heading in new_garden_block
+
+    for stage_label in (
+        "1. Surface Scope",
+        "2. Intent Branches",
+        "3. Tool Calls",
+        "4. State Auth",
+        "5. Stress Test",
+    ):
+        assert stage_label in workspace_src
+
+    for legacy_alias in (
+        "Maya (Scout-001)",
+        "Bia (Scout-002)",
+        "Luna (Scout-003)",
+        "Nina (Scout-004)",
+        "Flora (Scout-005)",
+        "Iris (Scout-006)",
+        "Aurora (Scout-007)",
+    ):
+        assert legacy_alias not in workspace_src
+
+    assert "HOMOLOGATED" in marketplace_src
+    assert "CANDIDATE" in marketplace_src
+    assert "/api/marketplace/gardens" in marketplace_src
+
+
 
 
 

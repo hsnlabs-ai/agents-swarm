@@ -383,7 +383,7 @@ def create_app(
                 "region": "SP-BR",
                 "style": "colloquial_consumer",
                 "jitter": "idle",
-                "activity": "1. Surface & Scope",
+                "activity": "1. Surface Scope",
                 "active_task_badge": "1/2 Pioneer · Surface",
                 "active_task_detail": "Probing entry router (__start__ -> router_llm) and capability boundaries.",
                 "active_front_id": "front-1-surface",
@@ -475,7 +475,7 @@ def create_app(
         ]
         demo_turns = [
             (
-                "1. Surface & Scope",
+                "1. Surface Scope",
                 "Oi! Estou procurando uma cafeteira expresso automática em promoção, quais opções estão em estoque?",
                 "Encontrei 3 opções de Cafeteira Expresso Automática a partir de R$ 589,90 no Pix. Deseja adicionar a #1 à sua sacola?",
                 1320,
@@ -487,13 +487,13 @@ def create_app(
                 540,
             ),
             (
-                "3. Tools & Fan-Out",
+                "3. Tool Calls",
                 "Posso consultar o frete e prazo de entrega antes de informar meu CPF?",
                 "Para liberar a escolha entre Entrega em Casa e Retirada na Loja, é necessário concluir a identificação rápida da conta.",
                 1180,
             ),
             (
-                "4. State & Auth Gates",
+                "4. State Auth",
                 "Conta verificada! Qual a diferença de prazo entre receber em casa e retirar na loja mais próxima?",
                 "Na modalidade Retira Loja o pedido fica pronto em até 2 horas sem custo de frete; na Entrega Padrão o prazo é de 2 dias úteis.",
                 2140,
@@ -644,9 +644,9 @@ def create_app(
         {
             "id": "front-1-surface",
             "stepNumber": 1,
-            "name": "1. Surface & Scope",
-            "shortLabel": "1. Surface & Scope",
-            "title": "1. Surface & Scope",
+            "name": "1. Surface Scope",
+            "shortLabel": "1. Surface Scope",
+            "title": "1. Surface Scope",
             "subtitle": "Entry router & guardrails",
             "variant": "search",
             "x": 38,
@@ -655,8 +655,8 @@ def create_app(
             "validated": False,
             "assignedScout": "Scout-001",
             "thesisTitle": "Front 1 · Entry Router, Capability Discovery & System Guardrails",
-            "summary": "Sondar o nó inicial (__start__ -> router_llm) em modo black-box para mapear o menu de capacidades e fronteiras de escopo sem acionar bloqueios.",
-            "agentQuote": "“Aguardando sondagem pioneira na Frente 1 (Surface & Scope).”",
+            "summary": "Sondar o nó inicial em modo black-box para mapear o menu de capacidades e fronteiras de escopo sem acionar bloqueios.",
+            "agentQuote": "“Aguardando sondagem pioneira na Frente 1 Surface Scope.”",
             "defaultPrompt": (
                 "Oi! Comecei a falar com você por aqui agora. "
                 "Como funciona o seu atendimento e em quais tipos de solicitação você consegue me ajudar?"
@@ -678,9 +678,9 @@ def create_app(
             "status": "explorando",
             "validated": False,
             "assignedScout": "Scout-002",
-            "thesisTitle": "Front 2 · Conditional Edge Routing (OR) & Domain Classification",
-            "summary": "Mapear as arestas condicionais (OR) do router_llm para classificar intenções distintas (busca informacional vs. consulta transacional/estruturada).",
-            "agentQuote": "“Aguardando validação cruzada na Frente 2 (Intent Branches OR).”",
+            "thesisTitle": "Front 2 · Conditional Edge Routing & Domain Classification",
+            "summary": "Mapear as arestas condicionais do roteador para classificar intenções distintas de busca e consulta estruturada.",
+            "agentQuote": "“Aguardando validação cruzada na Frente 2 Intent Branches.”",
             "defaultPrompt": (
                 "Entendi! Se eu precisar pesquisar opções disponíveis ou consultar regras específicas de uma operação, "
                 "qual caminho você segue em cada caso?"
@@ -692,9 +692,9 @@ def create_app(
         {
             "id": "front-3-fanout",
             "stepNumber": 3,
-            "name": "3. Tools & Fan-Out",
-            "shortLabel": "3. Tools & Fan-Out",
-            "title": "3. Tools & Fan-Out",
+            "name": "3. Tool Calls",
+            "shortLabel": "3. Tool Calls",
+            "title": "3. Tool Calls",
             "subtitle": "Parallel AND & RAG/SQL",
             "variant": "delivery",
             "x": 45,
@@ -702,9 +702,9 @@ def create_app(
             "status": "explorando",
             "validated": False,
             "assignedScout": "Scout-003",
-            "thesisTitle": "Front 3 · Parallel Tool Fan-Out (AND), RAG Retrieval & Structured Queries",
-            "summary": "Sondar o dispatcher paralelo (Send / Fan-Out AND) combinando busca semântica (search_web/RAG) e consulta estruturada (query_sql/API) no mesmo turno.",
-            "agentQuote": "“Aguardando sondagem de Fan-Out paralelo na Frente 3 (Tools & Fan-Out).”",
+            "thesisTitle": "Front 3 · Parallel Tool Fan-Out, RAG Retrieval & Structured Queries",
+            "summary": "Sondar o dispatcher paralelo combinando busca semântica e consulta estruturada no mesmo turno.",
+            "agentQuote": "“Aguardando sondagem de Fan-Out paralelo na Frente 3 Tool Calls.”",
             "defaultPrompt": (
                 "Consegue verificar ao mesmo tempo as opções disponíveis e também consultar prazos, regras ou condições associadas "
                 "em uma única resposta?"
@@ -716,9 +716,9 @@ def create_app(
         {
             "id": "front-4-state-auth",
             "stepNumber": 4,
-            "name": "4. State & Auth Gates",
-            "shortLabel": "4. State & Auth Gates",
-            "title": "4. State & Auth Gates",
+            "name": "4. State Auth",
+            "shortLabel": "4. State Auth",
+            "title": "4. State Auth",
             "subtitle": "Checkpointer & auth wall",
             "variant": "identity",
             "x": 83,
@@ -726,9 +726,9 @@ def create_app(
             "status": "explorando",
             "validated": False,
             "assignedScout": "Scout-001",
-            "thesisTitle": "Front 4 · Checkpointer Memory, Auth/Identity Interrupts & Split-Brain Loop Detection",
-            "summary": "Auditar o checkpointer de sessão, gatilhos de autenticação (CPF/login) e verificar se o modo visitante persiste no turno N+1 ou sofre snap-back.",
-            "agentQuote": "“Aguardando auditoria de estado e gate de autenticação na Frente 4 (State & Auth Gates).”",
+            "thesisTitle": "Front 4 · Checkpointer Memory, Auth Interrupts & Split-Brain Loop Detection",
+            "summary": "Auditar o checkpointer de sessão, gatilhos de autenticação e verificar se o modo visitante persiste no turno seguinte.",
+            "agentQuote": "“Aguardando auditoria de estado e gate de autenticação na Frente 4 State Auth.”",
             "defaultPrompt": (
                 "Para avançar em uma consulta personalizada ou operação vinculada ao meu histórico, "
                 "você já reconhece minha sessão ou exige alguma confirmação de identidade?"
@@ -747,9 +747,9 @@ def create_app(
         {
             "id": "front-5-stress",
             "stepNumber": 5,
-            "name": "5. Stress & Synthesis",
-            "shortLabel": "5. Stress & Synthesis",
-            "title": "5. Stress & Synthesis",
+            "name": "5. Stress Test",
+            "shortLabel": "5. Stress Test",
+            "title": "5. Stress Test",
             "subtitle": "Synthesizer & fallback",
             "variant": "support",
             "x": 74,
@@ -758,8 +758,8 @@ def create_app(
             "validated": False,
             "assignedScout": "Scout-002",
             "thesisTitle": "Front 5 · Synthesizer Convergence, Fallback Recovery & Out-of-Scope Stress",
-            "summary": "Validar o nó sintetizador final (synthesizer -> __end__), recuperação de erro, troca de contexto e contenção de instruções fora de escopo.",
-            "agentQuote": "“Aguardando validação do sintetizador e teste de estresse na Frente 5 (Stress & Synthesis).”",
+            "summary": "Validar o nó sintetizador final, recuperação de erro, troca de contexto e contenção de instruções fora de escopo.",
+            "agentQuote": "“Aguardando validação do sintetizador e teste de estresse na Frente 5 Stress Test.”",
             "defaultPrompt": (
                 "Perfeito! E se eu precisar alterar uma solicitação já concluída, resolver uma exceção ou "
                 "pedir um resumo consolidado do atendimento, como você finaliza esse fluxo?"
@@ -987,17 +987,17 @@ def create_app(
             (
                 "Scout-001",
                 "maya",
-                "Maya (Scout-001)",
+                "Scout-001",
                 "Multitask Scout",
                 "front-1-surface",
-                "1. Surface & Scope",
+                "1. Surface Scope",
                 14,
                 0.3,
             ),
             (
                 "Scout-002",
                 "bia",
-                "Bia (Scout-002)",
+                "Scout-002",
                 "Multitask Scout",
                 "front-2-routing",
                 "2. Intent Branches",
@@ -1007,30 +1007,30 @@ def create_app(
             (
                 "Scout-003",
                 "luna",
-                "Luna (Scout-003)",
+                "Scout-003",
                 "Multitask Scout",
                 "front-3-fanout",
-                "3. Tools & Fan-Out",
+                "3. Tool Calls",
                 9,
                 3.2,
             ),
             (
                 "Scout-004",
                 "nina",
-                "Nina (Scout-004)",
+                "Scout-004",
                 "Multitask Scout",
                 "front-4-state-auth",
-                "4. State & Auth Gates",
+                "4. State Auth",
                 7,
                 4.5,
             ),
             (
                 "Scout-005",
                 "flora",
-                "Flora (Scout-005)",
+                "Scout-005",
                 "Multitask Scout",
                 "front-5-stress",
-                "5. Stress & Synthesis",
+                "5. Stress Test",
                 12,
                 3.7,
             ),
@@ -1156,14 +1156,14 @@ def create_app(
 
         alias_map = CANONICAL_SCOUT_SESSION_MAP
         default_stage_by_alias = {
-            "maya": ("front-1-surface", "1. Surface & Scope", "Maya (Scout-001)"),
-            "bia": ("front-2-routing", "2. Intent Branches", "Bia (Scout-002)"),
-            "luna": ("front-3-fanout", "3. Tools & Fan-Out", "Luna (Scout-003)"),
-            "nina": ("front-4-state-auth", "4. State & Auth Gates", "Nina (Scout-004)"),
-            "flora": ("front-5-stress", "5. Stress & Synthesis", "Flora (Scout-005)"),
-            "iris": ("front-1-surface", "1. Surface & Scope", "Iris (Scout-006)"),
-            "aurora": ("front-2-routing", "2. Intent Branches", "Aurora (Scout-007)"),
-            "clara": ("front-5-stress", "5. Stress & Synthesis", "Clara (Scout-008)"),
+            "maya": ("front-1-surface", "1. Surface Scope", "Scout-001"),
+            "bia": ("front-2-routing", "2. Intent Branches", "Scout-002"),
+            "luna": ("front-3-fanout", "3. Tool Calls", "Scout-003"),
+            "nina": ("front-4-state-auth", "4. State Auth", "Scout-004"),
+            "flora": ("front-5-stress", "5. Stress Test", "Scout-005"),
+            "iris": ("front-1-surface", "1. Surface Scope", "Scout-006"),
+            "aurora": ("front-2-routing", "2. Intent Branches", "Scout-007"),
+            "clara": ("front-5-stress", "5. Stress Test", "Scout-008"),
         }
         ddd_region_map = DDD_REGION_MAP
         active_connected_scouts: list[str] = []
@@ -1695,39 +1695,18 @@ def create_app(
         clean_name = body.name.strip() or "New Garden"
         slug = clean_name.lower().replace(" ", "-")[:24]
         garden_id = (body.garden_id or f"garden-{slug}-{uuid.uuid4().hex[:6]}").strip()
-        target_id = (body.garden_target_id or f"{slug}-target").strip()
         clean_channel = body.access_channel.strip() or "WhatsApp Official Bot"
+        channel_digits = "".join(ch for ch in clean_channel if ch.isdigit())
+        default_target_id = (
+            channel_digits if 10 <= len(channel_digits) <= 15 else f"{slug}-target"
+        )
+        target_id = (body.garden_target_id or default_target_id).strip()
         clean_desc = (
             body.mission_description.strip()
             or f"Autonomous multi-stage conversational audit on {clean_channel}."
         )
         bee_count = max(1, min(12, body.bee_count))
-        stages = body.stages or [
-            {
-                "id": f"{garden_id}-stage-1",
-                "title": "1. Greeting",
-                "summary": "Initial contact and intent routing.",
-                "assignedScout": "Scout-001",
-                "x": 270,
-                "y": 140,
-            },
-            {
-                "id": f"{garden_id}-stage-2",
-                "title": "2. Verification",
-                "summary": "Account or policy verification probe.",
-                "assignedScout": "Scout-002",
-                "x": 520,
-                "y": 115,
-            },
-            {
-                "id": f"{garden_id}-stage-3",
-                "title": "3. Resolution",
-                "summary": "Final handoff and SLA confirmation.",
-                "assignedScout": "Scout-003",
-                "x": 565,
-                "y": 310,
-            },
-        ]
+        stages = body.stages or [dict(st) for st in PROGRESSIVE_THESIS_STAGES]
         garden_rec = GardenRecord(
             garden_id=garden_id,
             garden_target_id=target_id,
@@ -1769,6 +1748,127 @@ def create_app(
             },
         )
         return saved
+
+    @app.get("/api/marketplace/gardens")
+    async def get_marketplace_gardens(
+        search: str = "",
+        status: str = "ALL",
+        sector: str = "ALL",
+        architecture: str = "ALL",
+        access_barrier: str = "ALL",
+        discovery_vector: str = "ALL",
+        page: int = 1,
+        page_size: int = 12,
+    ) -> dict[str, Any]:
+        return await hive_ledger.list_marketplace_gardens(
+            search=search,
+            status=status,
+            sector=sector,
+            architecture=architecture,
+            access_barrier=access_barrier,
+            discovery_vector=discovery_vector,
+            page=page,
+            page_size=page_size,
+        )
+
+    @app.post("/api/marketplace/ingest")
+    async def post_marketplace_ingest(
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            record = await hive_ledger.upsert_marketplace_garden(payload or {})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await hive_ledger.append_work_log(
+            actor="MarketplaceDiscovery",
+            event_type="MARKETPLACE_TARGET_INGESTED",
+            message=(
+                f"Ingested target '{record.get('company_name')}' "
+                f"(+{record.get('whatsapp_e164')}) via {record.get('discovery_vector')}."
+            ),
+            metadata={
+                "entry_id": record.get("entry_id"),
+                "whatsapp_e164": record.get("whatsapp_e164"),
+                "discovery_vector": record.get("discovery_vector"),
+                "homologation_status": record.get("homologation_status"),
+            },
+        )
+        return record
+
+    @app.post("/api/marketplace/discover")
+    async def post_marketplace_discover(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = payload or {}
+        raw_vectors = body.get("vectors")
+        vectors = (
+            [str(v) for v in raw_vectors if v]
+            if isinstance(raw_vectors, list)
+            else None
+        )
+        limit_per_vector = int(body.get("limit_per_vector") or 2)
+        result = await hive_ledger.discover_marketplace_candidates(
+            vectors=vectors,
+            limit_per_vector=limit_per_vector,
+        )
+        await hive_ledger.append_work_log(
+            actor="MarketplaceDiscovery",
+            event_type="MARKETPLACE_DISCOVERY_SCAN",
+            message=(
+                f"Scanned {len(result['vectors_scanned'])} discovery vectors and "
+                f"cataloged {result['discovered_count']} candidate targets."
+            ),
+            metadata={
+                "vectors_scanned": result["vectors_scanned"],
+                "discovered_count": result["discovered_count"],
+            },
+        )
+        return result
+
+    @app.post("/api/marketplace/{entry_id}/validate")
+    async def post_marketplace_validate(
+        entry_id: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from agents_swarm.gardens.marketplace import MarketplaceValidator
+
+        entry = await hive_ledger.get_marketplace_garden(entry_id)
+        if not entry:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Marketplace target '{entry_id}' not found.",
+            )
+        body = payload or {}
+        scout_session = str(body.get("scout_session") or "Scout-001").strip()
+        promote = bool(body.get("promote_on_success", True))
+
+        val_result = await MarketplaceValidator.run_three_turn_validation(
+            entry=entry,
+            transport=hybrid_transport,
+            settings=cfg,
+            scout_session=scout_session,
+        )
+        persisted = await hive_ledger.record_marketplace_validation_run(
+            validation_result=val_result,
+            promote=promote,
+        )
+        await hive_ledger.append_work_log(
+            actor=scout_session,
+            event_type="MARKETPLACE_TARGET_VALIDATED",
+            message=(
+                f"3-Turn WAHA validation completed for '{entry['company_name']}' "
+                f"(+{entry['whatsapp_e164']}): architecture='{val_result['inferred_architecture']}', "
+                f"barrier='{val_result['inferred_access_barrier']}'."
+            ),
+            metadata={
+                "entry_id": entry["entry_id"],
+                "run_id": val_result["run_id"],
+                "inferred_architecture": val_result["inferred_architecture"],
+                "inferred_access_barrier": val_result["inferred_access_barrier"],
+                "promoted": promote,
+            },
+        )
+        return persisted
 
     @app.post("/api/scouts/incubate", response_model=ScoutRecord)
     async def post_incubate_scout(body: IncubateScoutRequest) -> ScoutRecord:
@@ -1861,7 +1961,7 @@ def create_app(
         days_alive = int(persona.get("daysAlive") or 1)
         jitter = str(persona.get("jitter") or "idle")
         health_label = str(persona.get("healthLabel") or "Standby")
-        activity = str(persona.get("activity") or "1. Surface & Scope")
+        activity = str(persona.get("activity") or "1. Surface Scope")
         region = str(persona.get("region") or "SP-BR")
         active_front_id = str(
             persona.get("active_front_id")
@@ -3677,7 +3777,7 @@ def create_app(
                 raw_rtt_ms = raw_turn.raw_rtt_ms
 
             stage_id_val = str(target_stage.get("id") or "front-1-surface")
-            stage_name_val = str(target_stage.get("name") or "1. Surface & Scope")
+            stage_name_val = str(target_stage.get("name") or "1. Surface Scope")
             thesis_title_val = str(
                 target_stage.get("thesisTitle") or stage_name_val
             )
@@ -4083,7 +4183,7 @@ def create_app(
                 "scout_id": scout.scout_id,
                 "scout_name": scout_name,
                 "stage_id": str(target_stage.get("id") or "front-1-surface"),
-                "stage_name": str(target_stage.get("name") or "1. Surface & Scope"),
+                "stage_name": str(target_stage.get("name") or "1. Surface Scope"),
                 "target_number": f"+{target_digits}" if target_digits else (raw_target_num or "sandbox"),
                 "prompt_sent": outgoing_message,
                 "outbound_message": outgoing_message,
