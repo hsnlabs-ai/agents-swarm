@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Agents Swarm — Hook Local (prepare-commit-msg)
+# Se o usuário esquecer de colocar o prefixo Conventional Commits (feat:, fix:,
+# docs:, chore:, etc.), este hook detecta a intenção automaticamente e adiciona
+# o prefixo antes da validação para que o usuário nunca precise decorar a regra.
+# ==============================================================================
+set -euo pipefail
+
+COMMIT_MSG_FILE="${1:-}"
+COMMIT_SOURCE="${2:-}"
+
+if [[ -z "$COMMIT_MSG_FILE" || ! -f "$COMMIT_MSG_FILE" ]]; then
+  exit 0
+fi
+
+# Ignorar merges/squashes automáticos
+if [[ "$COMMIT_SOURCE" == "merge" || "$COMMIT_SOURCE" == "squash" ]]; then
+  exit 0
+fi
+
+FIRST_LINE="$(head -n 1 "$COMMIT_MSG_FILE" | tr -d '\r')"
+
+# Ignorar linha vazia ou comentários iniciais do editor
+if [[ -z "$FIRST_LINE" || "$FIRST_LINE" =~ ^# ]]; then
+  exit 0
+fi
+
+if [[ "$FIRST_LINE" =~ ^(Merge|Revert|fixup!|squash!) ]]; then
+  exit 0
+fi
+
+PATTERN='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9_./-]+\))?!?: .+'
+
+# Se já estiver no formato Conventional Commits, não altera nada
+if [[ "$FIRST_LINE" =~ $PATTERN ]]; then
+  exit 0
+fi
+
+# Detectar automaticamente o prefixo ideal com base no texto da mensagem
+LOWER_MSG="$(echo "$FIRST_LINE" | tr '[:upper:]' '[:lower:]')"
+PREFIX="feat"
+
+if [[ "$LOWER_MSG" =~ (corrig|bug|erro|fix|ajust|consert|falha|crash|hotfix|patch) ]]; then
+  PREFIX="fix"
+elif [[ "$LOWER_MSG" =~ (doc|readme|changelog|coment) ]]; then
+  PREFIX="docs"
+elif [[ "$LOWER_MSG" =~ (refator|refactor|limp|clean) ]]; then
+  PREFIX="refactor"
+elif [[ "$LOWER_MSG" =~ (test|pytest) ]]; then
+  PREFIX="test"
+elif [[ "$LOWER_MSG" =~ (config|bump|versão|version|build|ci|chore) ]]; then
+  PREFIX="chore"
+fi
+
+REST_OF_FILE="$(tail -n +2 "$COMMIT_MSG_FILE" || true)"
+{
+  echo "${PREFIX}: ${FIRST_LINE}"
+  if [[ -n "$REST_OF_FILE" ]]; then
+    echo "$REST_OF_FILE"
+  fi
+} > "$COMMIT_MSG_FILE"

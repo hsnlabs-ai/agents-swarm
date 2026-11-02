@@ -1,0 +1,38 @@
+# Changelog
+
+Todas as mudanças relevantes deste projeto são documentadas neste arquivo automaticamente.
+
+O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/),
+e este projeto adere ao [Semantic Versioning (SemVer)](https://semver.org/lang/pt-BR/)
+combinado com [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/).
+
+## [1.2.0] - 2026-11-02
+
+### Added (`feat`)
+- feat: implementa versionamento SemVer automático, GitHub Actions, hooks e badges na interface
+
+---
+
+## [1.1.0] - 2026-11-02
+
+### Added (`feat`)
+- Arquitetura macOS 24/7 (`LaunchAgents`), aplicativo nativo no Dock (`Agents Swarm.app`), atualizador in-app com promoção zero-downtime (`promote.sh`), bridge WhatsApp multi-scout e convergência UCB1 (`53a9449`).
+- Sistema unificado de versionamento SemVer (`VERSION`, `/api/version` com `git_sha`, sincronização de manifestos e automação via GitHub Actions).
+
+### Fixed (`fix`)
+- Preservação da janela `NSWindow` ao fechar no macOS e restauração automática ao clicar no ícone do Dock (`98e8441`).
+
+### Documentation (`docs`)
+- Documentação do ciclo de vida do `Agents Swarm.app v1.1.0` no Dock e do atualizador in-app (`30db496`).
+- Atualização da vitrine do `README.md` com GIFs interativos HyperFrames nas 4 câmaras (`430e8ca`).
+
+---
+
+## [1.0.0] - 2026-10-31
+
+### Added (`feat`)
+- Atualização completa da interface Spatial Hive, Queen's Chamber, Swarm, Incubator e Gardens (`ecd2622`).
+- Lançamento do MVP completo do Agents Swarm: FastAPI + Honeycomb SQLite WAL + LangGraph Scouts + Inspector 4D + React Spatial Hive (`8fa22eb`).
+
+### Fixed (`fix`)
+- Adição dos estados `SATURATED` e `BLOCKED_HAZARD` em `RouteSaturationStatus` (`74af60d`).

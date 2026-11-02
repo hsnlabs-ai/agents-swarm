@@ -1,0 +1,185 @@
+name: SemVer Auto Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: semver-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Compute SemVer, Sync Manifests & Publish Release
+    runs-on: ubuntu-latest
+    if: "!startsWith(github.event.head_commit.message, 'chore(release):') && !contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+      - name: Checkout repository with full history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Calculate next SemVer version & update CHANGELOG
+        id: semver
+        run: |
+          python3 - << 'PYEOF'
+          import os
+          import re
+          import subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          def sh(*args: str) -> str:
+              return subprocess.check_output(args, text=True).strip()
+
+          root = Path(".").resolve()
+          version_file = root / "VERSION"
+          file_version = version_file.read_text(encoding="utf-8").strip().lstrip("v") if version_file.is_file() else "1.1.0"
+
+          tags_raw = sh("git", "tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--sort=-v:refname")
+          tags = [t.strip() for t in tags_raw.splitlines() if t.strip()]
+          latest_tag = tags[0] if tags else ""
+
+          if not latest_tag:
+              # Bootstrap initial tag from VERSION file
+              next_version = file_version
+              log_range = "HEAD"
+              commits_raw = sh("git", "log", "-n", "15", "--pretty=format:%h|%s|%b<<<END>>>")
+              bootstrap_only = True
+          else:
+              log_range = f"{latest_tag}..HEAD"
+              commits_raw = sh("git", "log", log_range, "--pretty=format:%h|%s|%b<<<END>>>")
+              bootstrap_only = False
+
+          entries = [e.strip() for e in commits_raw.split("<<<END>>>") if e.strip()]
+          parsed_commits = []
+          for entry in entries:
+              parts = entry.split("|", 2)
+              if len(parts) < 2:
+                  continue
+              sha, subject = parts[0].strip(), parts[1].strip()
+              body = parts[2].strip() if len(parts) > 2 else ""
+              if subject.startswith("chore(release):") or "[skip ci]" in subject:
+                  continue
+              parsed_commits.append((sha, subject, body))
+
+          if not bootstrap_only and not parsed_commits:
+              print("Nenhum novo commit elegível desde a última tag.")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write("should_release=false\n")
+              raise SystemExit(0)
+
+          if bootstrap_only:
+              next_version = file_version
+          else:
+              base_str = latest_tag.lstrip("v")
+              major, minor, patch = [int(x) for x in base_str.split(".")[:3]]
+              bump = "patch"
+              for _, subject, body in parsed_commits:
+                  if "BREAKING CHANGE" in body or re.match(r"^[a-zA-Z]+(\([^)]+\))?!:", subject):
+                      bump = "major"
+                      break
+                  if re.match(r"^feat(\([^)]+\))?:", subject):
+                      bump = "minor"
+              if bump == "major":
+                  major += 1
+                  minor = 0
+                  patch = 0
+              elif bump == "minor":
+                  minor += 1
+                  patch = 0
+              else:
+                  patch += 1
+              next_version = f"{major}.{minor}.{patch}"
+
+          # Group commits by Conventional Commit category for Release Notes & CHANGELOG.md
+          feats, fixes, docs, others = [], [], [], []
+          for sha, subject, _ in parsed_commits:
+              line = f"- {subject} (`{sha}`)"
+              if re.match(r"^feat(\([^)]+\))?!*:", subject):
+                  feats.append(line)
+              elif re.match(r"^(fix|perf)(\([^)]+\))?!*:", subject):
+                  fixes.append(line)
+              elif re.match(r"^docs(\([^)]+\))?!*:", subject):
+                  docs.append(line)
+              else:
+                  others.append(line)
+
+          today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+          sections = [f"## [{next_version}] - {today}", ""]
+          if feats:
+              sections.extend(["### Added (`feat`)", *feats, ""])
+          if fixes:
+              sections.extend(["### Fixed (`fix` / `perf`)", *fixes, ""])
+          if docs:
+              sections.extend(["### Documentation (`docs`)", *docs, ""])
+          if others:
+              sections.extend(["### Maintenance & Internal (`chore` / `refactor`)", *others, ""])
+
+          release_notes = "\n".join(sections).strip() + "\n"
+          Path("/tmp/release_notes.md").write_text(release_notes, encoding="utf-8")
+
+          if not bootstrap_only:
+              # Prepend new section to CHANGELOG.md
+              changelog_path = root / "CHANGELOG.md"
+              if changelog_path.is_file():
+                  existing = changelog_path.read_text(encoding="utf-8")
+                  marker = "\n## ["
+                  idx = existing.find(marker)
+                  if idx != -1:
+                      updated = existing[:idx] + "\n" + release_notes + "\n---\n" + existing[idx:]
+                  else:
+                      updated = existing.rstrip() + "\n\n" + release_notes
+              else:
+                  updated = "# Changelog\n\n" + release_notes
+              changelog_path.write_text(updated, encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("should_release=true\n")
+              out.write(f"version={next_version}\n")
+              out.write(f"tag=v{next_version}\n")
+              out.write(f"bootstrap_only={'true' if bootstrap_only else 'false'}\n")
+          PYEOF
+
+      - name: Synchronize version across all project manifests and commit
+        if: steps.semver.outputs.should_release == 'true' && steps.semver.outputs.bootstrap_only == 'false'
+        run: |
+          chmod +x ./scripts/sync_version.sh
+          ./scripts/sync_version.sh "${{ steps.semver.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VERSION CHANGELOG.md pyproject.toml agents_swarm/__init__.py frontend/package.json whatsapp_bridge/package.json whatsapp_bridge/package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${{ steps.semver.outputs.tag }} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Create Git Tag and Publish GitHub Release
+        if: steps.semver.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.semver.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Agents Swarm $TAG" \
+              --notes-file /tmp/release_notes.md \
+              --latest
+          fi

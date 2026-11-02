@@ -1,0 +1,17 @@
+# Agents Swarm — Regras Automáticas do Projeto
+
+## Versionamento SemVer e Commit Automático (Obrigatório)
+
+O usuário **não** deve precisar lembrar de atualizar versões, escrever `CHANGELOG.md` ou formatar mensagens em *Conventional Commits* manualmente.
+
+Sempre que você (Agente) concluir uma alteração de código, correção de bug ou nova funcionalidade neste repositório:
+
+1. **Incremente a versão SemVer automaticamente** antes de finalizar a entrega:
+   - Mudança incompatível (`BREAKING CHANGE` / `feat!:`) → aumenta **MAJOR** (`X+1.0.0`)
+   - Nova funcionalidade (`feat:`) → aumenta **MINOR** (`X.Y+1.0`)
+   - Correção de bug, ajuste de UI, refatoração ou documentação (`fix:`, `perf:`, `refactor:`, `docs:`, `chore:`) → aumenta **PATCH** (`X.Y.Z+1`)
+2. **Sincronize todos os arquivos de versão e o Changelog**:
+   - Execute `./scripts/sync_version.sh <NOVA_VERSAO>` (que atualiza `VERSION`, `pyproject.toml`, `agents_swarm/__init__.py`, `frontend/package.json` e `whatsapp_bridge/package.json`) e adicione a entrada correspondente no topo do `CHANGELOG.md`.
+   - Ou utilize diretamente `./scripts/auto_commit_release.sh "<tipo>(<escopo>): <descrição>"` para realizar o bump de versão, atualizar o `CHANGELOG.md`, fazer o `git commit` e criar a tag `v<NOVA_VERSAO>` de uma só vez.
+3. **Faça o commit automaticamente**:
+   - Sempre faça o commit das alterações da tarefa junto com os arquivos de versão sincronizados usando mensagem no padrão *Conventional Commits* (`feat:`, `fix:`, `docs:`, etc.) e atualize a tag Git `v<NOVA_VERSAO>`.

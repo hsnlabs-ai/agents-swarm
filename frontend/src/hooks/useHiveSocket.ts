@@ -53,6 +53,8 @@ export function useHiveSocket() {
   const [efficiency, setEfficiency] =
     useState<HiveEfficiencyTelemetry>(INITIAL_EFFICIENCY);
   const [connected, setConnected] = useState<boolean>(false);
+  const [appVersion, setAppVersion] = useState<string>("1.1.0");
+  const [gitSha, setGitSha] = useState<string | null>(null);
   const initialBuildIdRef = useRef<string | null>(null);
   const reloadingRef = useRef<boolean>(false);
 
@@ -66,7 +68,13 @@ export function useHiveSocket() {
           headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
         });
         if (resVer.ok) {
-          const verData = (await resVer.json()) as { build_id?: string };
+          const verData = (await resVer.json()) as {
+            version?: string;
+            git_sha?: string | null;
+            build_id?: string;
+          };
+          if (verData.version) setAppVersion(verData.version);
+          if (verData.git_sha !== undefined) setGitSha(verData.git_sha);
           remoteBuildId = verData.build_id || resVer.headers.get("X-Hive-Build-Id");
         }
       } catch {
@@ -195,6 +203,7 @@ export function useHiveSocket() {
       }
     };
 
+    void checkBuildVersion();
     connectWs();
 
     const handleFocusOrVisible = () => {
@@ -379,6 +388,8 @@ export function useHiveSocket() {
     snapshot,
     efficiency,
     connected,
+    appVersion,
+    gitSha,
     fetchSnapshot,
     refreshSnapshot: fetchSnapshot,
     sendTerminalCommand,
