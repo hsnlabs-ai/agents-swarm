@@ -60,6 +60,10 @@ CANONICAL_SCOUT_SESSION_MAP: dict[str, str] = {
     "iris": "iris",
     "aurora": "aurora",
     "clara": "clara",
+    "81995226471": "bia",
+    "5581995226471": "bia",
+    "558195226471": "bia",
+    "scout-297ea78b": "bia",
 }
 
 DDD_REGION_MAP: dict[str, str] = {

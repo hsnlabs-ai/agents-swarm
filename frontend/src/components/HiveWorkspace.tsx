@@ -725,7 +725,7 @@ export const HiveWorkspace: React.FC = () => {
   const [settingsOnboardingStep, setSettingsOnboardingStep] = useState<1 | 2>(1);
 
   // Per-Garden Pre-Flight Target Handshake Probe state (used in New Garden & Garden Setup drawer)
-  const [gardenProbeScoutId, setGardenProbeScoutId] = useState("Scout-001");
+  const [gardenProbeScoutId, setGardenProbeScoutId] = useState("Scout-002");
   const [gardenProbeMessage, setGardenProbeMessage] = useState(
     "Oi! Tudo bem? Quero consultar uma oferta e tirar uma dúvida rápida sobre entrega."
   );

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.14.0] - 2026-11-03
+
+### Added (`feat`)
+- feat(marketplace): gradual anti-ban homologation queue pinned to 81995226471
+
+---
+
+## [1.13.0] - 2026-11-03
+
+### Added (`feat`)
+- feat(marketplace): gradual anti-ban homologation queue pinned to 81995226471
+
+---
+
 ## [1.12.4] - 2026-11-03
 
 ### Fixed (`fix`)
