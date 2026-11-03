@@ -197,7 +197,7 @@ function isProtectedPersonalSession(entry) {
   return PERSONAL_PROTECTED_SUFFIXES.some((sfx) => num.endsWith(sfx));
 }
 
-function isAllowedTargetChat(rawChatId, entry) {
+function isAllowedTargetChat(rawChatId, entry, { allowDynamicOutbound = false } = {}) {
   const cleaned = String(rawChatId || "").trim();
   if (!cleaned) return false;
   if (
@@ -208,7 +208,7 @@ function isAllowedTargetChat(rawChatId, entry) {
     return false;
   }
   const digits = normalizeDigits(cleaned.split("@")[0]);
-  if (!digits) return false;
+  if (!digits || digits.length < 8) return false;
   const envTarget = normalizeDigits(
     process.env.TARGET_WHATSAPP_NUMBER || process.env.LU_MAGALU_WHATSAPP_NUMBER || ""
   );
@@ -227,9 +227,12 @@ function isAllowedTargetChat(rawChatId, entry) {
   ) {
     return true;
   }
-  return ALLOWED_TARGET_SUFFIXES.some(
-    (sfx) => digits === sfx || (sfx.length >= 9 && digits.endsWith(sfx))
-  );
+  if (ALLOWED_TARGET_SUFFIXES.length > 0) {
+    return ALLOWED_TARGET_SUFFIXES.some(
+      (sfx) => digits === sfx || (sfx.length >= 9 && digits.endsWith(sfx))
+    );
+  }
+  return Boolean(allowDynamicOutbound);
 }
 
 async function resolveTargetJid(sock, rawTarget) {
@@ -1094,7 +1097,7 @@ const server = http.createServer(async (req, res) => {
         entry.sock &&
         entry.state === "CONNECTED" &&
         body.chatId &&
-        isAllowedTargetChat(body.chatId, entry)
+        isAllowedTargetChat(body.chatId, entry, { allowDynamicOutbound: true })
       ) {
         try {
           const resolved = await resolveTargetJid(entry.sock, body.chatId);
@@ -1139,7 +1142,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const rawChatId = String(body.chatId || "");
-      if (!isAllowedTargetChat(rawChatId, entry)) {
+      if (!isAllowedTargetChat(rawChatId, entry, { allowDynamicOutbound: true })) {
         return sendJson(res, 403, {
           error: `Personal Number Shield: Outbound message to '${rawChatId}' blocked by Bridge Target Allowlist. Configure TARGET_WHATSAPP_NUMBER or ALLOWED_TARGET_WA_SUFFIXES.`,
         });

@@ -7,6 +7,9 @@ services:
     restart: unless-stopped
     ports:
       - "${WA_BRIDGE_BIND_HOST:-127.0.0.1}:3001:3001"
+    env_file:
+      - path: .env
+        required: false
     environment:
       - NODE_ENV=production
       - PORT=3001
@@ -35,6 +38,7 @@ services:
         required: false
     environment:
       - HIVE_BIND_HOST=0.0.0.0
+      - HIVE_ENV_FILE=/app/data/.env
       - HONEYCOMB_DB_PATH=/app/data/honeycomb.sqlite3
       - WHATSAPP_BRIDGE_URL=http://whatsapp-bridge:3001
       - WAHA_BASE_URL=http://whatsapp-bridge:3001
