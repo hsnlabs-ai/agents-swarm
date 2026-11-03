@@ -14,10 +14,17 @@
 # ==============================================================================
 set -euo pipefail
 
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls "$HOME/.nvm/versions/node" 2>/dev/null | tail -n 1)/bin:$PATH"
+
 DEV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VAULT_DIR="$HOME/.agents-swarm"
 STABLE_DIR="$HOME/Apps/agents-swarm-stable"
 UID_NUM="$(id -u)"
+
+DEV_PYTHON="$DEV_DIR/.venv/bin/python"
+if [[ ! -x "$DEV_PYTHON" ]]; then
+  DEV_PYTHON="$(command -v python3)"
+fi
 
 CMD="${1:-status}"
 
@@ -32,7 +39,7 @@ case "$CMD" in
 
     if curl -fsS "http://127.0.0.1:3001/health" >"$BRIDGE_TMP" 2>/dev/null; then
       echo "🟢 WhatsApp Bridge (:3001) : ONLINE"
-      "$DEV_DIR/.venv/bin/python" - "$BRIDGE_TMP" <<'PY'
+      "$DEV_PYTHON" - "$BRIDGE_TMP" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 print(f"   • Sessões salvas/ativas : {data.get('sessions_count', 0)} (Conectadas: {data.get('connected_count', 0)})")
@@ -45,7 +52,7 @@ PY
 
     if curl -fsS "http://127.0.0.1:8090/api/onboarding/status" >"$BACKEND_TMP" 2>/dev/null; then
       echo "🟢 Backend Stable  (:8090) : ONLINE"
-      "$DEV_DIR/.venv/bin/python" - "$BACKEND_TMP" <<'PY'
+      "$DEV_PYTHON" - "$BACKEND_TMP" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 scouts = data.get("scouts", [])

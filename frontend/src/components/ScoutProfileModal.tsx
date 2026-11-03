@@ -193,7 +193,7 @@ function synthesizeLocalProfile(
         isolated: true,
         runtime_engine: "LangGraph · ScoutSessionState",
         vm_id: `session-${resolvedScoutId}`,
-        vcpu_ram: "Fernet AES-128-CBC · HMAC-SHA256",
+        vcpu_ram: "AES-256-GCM · PBKDF2-HMAC-SHA256",
         network_namespace: "simulated · waha:default",
         vault_mount: `sqlite://identity_triads/${resolvedScoutId}`,
         status_label: "ISOLATED SESSION",
@@ -202,7 +202,7 @@ function synthesizeLocalProfile(
         isolated: false,
         runtime_engine: "Honeycomb Wax Cocoon",
         vm_id: `session-${resolvedScoutId}`,
-        vcpu_ram: "Fernet AES-128-CBC · HMAC-SHA256",
+        vcpu_ram: "AES-256-GCM · PBKDF2-HMAC-SHA256",
         network_namespace: "simulated · waha:default",
         vault_mount: `sqlite://identity_triads/${resolvedScoutId}`,
         status_label: "COCOON POD",
@@ -386,7 +386,7 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
     last_error?: string | null;
   } | null>(null);
   const [wahaUrlInput, setWahaUrlInput] = useState<string>(
-    "http://localhost:3000"
+    "http://localhost:3001"
   );
   const [wahaSessionInput, setWahaSessionInput] = useState<string>("");
   const [showWahaAdvanced, setShowWahaAdvanced] = useState<boolean>(false);
@@ -459,7 +459,7 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             reset: resetSession,
-            waha_url: wahaUrlInput.trim() || "http://localhost:3000",
+            waha_url: wahaUrlInput.trim() || "http://localhost:3001",
             waha_session: wahaSessionInput.trim() || undefined,
           }),
         }
@@ -470,7 +470,7 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
           status: data.status ?? "CONNECTING",
           waha_online: data.status !== "WAHA_OFFLINE",
           waha_url:
-            data.waha_url ?? prev?.waha_url ?? "http://localhost:3000",
+            data.waha_url ?? prev?.waha_url ?? "http://localhost:3001",
           waha_session: data.waha_session ?? prev?.waha_session ?? "default",
           wa_number: data.wa_number ?? null,
           push_name: data.push_name ?? null,
@@ -1027,7 +1027,7 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
                   type="text"
                   value={wahaUrlInput}
                   onChange={(e) => setWahaUrlInput(e.target.value)}
-                  placeholder="http://localhost:3000"
+                  placeholder="http://localhost:3001"
                   style={{
                     width: "100%",
                     padding: "6px 9px",

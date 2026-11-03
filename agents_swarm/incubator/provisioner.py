@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from swarm_self_healing.policies import NetworkAffinityGuard
+
 from agents_swarm.config import HiveSettings
 from agents_swarm.crypto import IdentityVault
 from agents_swarm.honeycomb.ledger import HoneycombLedger
@@ -26,7 +28,6 @@ from agents_swarm.models import (
     ScoutState,
     SmsBalanceExhaustedError,
 )
-from swarm_self_healing.policies import NetworkAffinityGuard
 
 
 def _utc_now_iso() -> str:
@@ -90,6 +91,39 @@ def generate_mod11_staging_cpf(seed: str = "scout-qa") -> str:
     return f"{raw[:3]}.{raw[3:6]}.{raw[6:9]}-{raw[9:]}"
 
 
+def _validate_safe_imap_host(imap_host: str) -> str:
+    """Validate IMAP hostname against SSRF to loopback, private, or cloud metadata networks."""
+    import ipaddress
+
+    cleaned = (imap_host or "").strip()
+    if not cleaned:
+        raise ValueError("IMAP host cannot be empty")
+    if any(ch in cleaned for ch in ("\r", "\n", "/", ":", " ", "@")):
+        raise ValueError("Invalid IMAP hostname format")
+    lower = cleaned.lower()
+    if lower in {"localhost", "metadata.google.internal", "169.254.169.254"} or lower.endswith(
+        ".internal"
+    ):
+        raise ValueError(f"SSRF Guard: IMAP host '{cleaned}' is blocked")
+    try:
+        ip_obj = ipaddress.ip_address(lower)
+        if (
+            ip_obj.is_loopback
+            or ip_obj.is_private
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError(
+                f"SSRF Guard: Private/loopback/link-local IP '{cleaned}' is not permitted for IMAP"
+            )
+    except ValueError as exc:
+        if "SSRF Guard" in str(exc):
+            raise
+    return cleaned
+
+
 def extract_latest_otp_from_imap(
     imap_host: str,
     email_user: str,
@@ -110,7 +144,8 @@ def extract_latest_otp_from_imap(
             ),
         }
     try:
-        mail = imaplib.IMAP4_SSL(imap_host, timeout=8)
+        safe_host = _validate_safe_imap_host(imap_host)
+        mail = imaplib.IMAP4_SSL(safe_host, timeout=8)
         mail.login(email_user, email_password)
         mail.select("INBOX")
         status, data = mail.search(None, "ALL")

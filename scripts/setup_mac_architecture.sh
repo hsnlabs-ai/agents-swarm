@@ -12,16 +12,27 @@
 # ==============================================================================
 set -euo pipefail
 
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls "$HOME/.nvm/versions/node" 2>/dev/null | tail -n 1)/bin:$PATH"
+NODE_BIN="$(command -v node)"
+NPM_BIN="$(command -v npm)"
+
 DEV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VAULT_DIR="$HOME/.agents-swarm"
 STABLE_DIR="$HOME/Apps/agents-swarm-stable"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 UID_NUM="$(id -u)"
+BIND_HOST="${HIVE_BIND_HOST:-127.0.0.1}"
+
+DEV_PYTHON="$DEV_DIR/.venv/bin/python"
+if [[ ! -x "$DEV_PYTHON" ]]; then
+  DEV_PYTHON="$(command -v python3)"
+fi
 
 echo "🐝 [Agents Swarm] Iniciando configuração da Arquitetura Blindada (Opção A)..."
 echo "   • Workspace Dev (Antigravity) : $DEV_DIR"
 echo "   • Cofre de Estado (Vault)     : $VAULT_DIR"
 echo "   • Diretório Stable (Produção) : $STABLE_DIR"
+echo "   • Bind Host                   : $BIND_HOST"
 
 # 1. Create Vault directories
 mkdir -p "$VAULT_DIR/whatsapp-sessions"
@@ -45,7 +56,7 @@ if [[ ! -f "$VAULT_DIR/.env" ]]; then
 fi
 
 # Update paths in Vault .env and Dev .env using Python for clean key-value updates
-"$DEV_DIR/.venv/bin/python" - "$VAULT_DIR/.env" "$DEV_DIR/.env" "$VAULT_DIR" <<'PY'
+"$DEV_PYTHON" - "$VAULT_DIR/.env" "$DEV_DIR/.env" "$VAULT_DIR" <<'PY'
 import sys
 from pathlib import Path
 
@@ -123,7 +134,9 @@ echo "📦 Sincronizando código para $STABLE_DIR..."
 mkdir -p "$STABLE_DIR"
 rsync -a --delete \
   --exclude=".git" \
+  --exclude=".venv" \
   --exclude=".env" \
+  --exclude="01_Ideias_Internas_Hugo" \
   --exclude="data/*.sqlite3*" \
   --exclude="data/baileys_sessions" \
   --exclude=".waha_sessions" \
@@ -133,21 +146,26 @@ rsync -a --delete \
   --exclude="traces" \
   "$DEV_DIR/" "$STABLE_DIR/"
 
-# Fix editable install path inside Stable .venv so it imports from $STABLE_DIR
+# Fix editable install path inside Stable .venv if present, or fall back to Dev .venv
 STABLE_PTH="$(find "$STABLE_DIR/.venv/lib" -name "_agents_swarm.pth" -o -name "agents_swarm.pth" 2>/dev/null | head -n 1 || true)"
 if [[ -n "$STABLE_PTH" ]]; then
   echo "$STABLE_DIR" > "$STABLE_PTH"
 fi
 
+STABLE_PYTHON="$STABLE_DIR/.venv/bin/python"
+if [[ ! -x "$STABLE_PYTHON" ]]; then
+  STABLE_PYTHON="$DEV_PYTHON"
+fi
+
 # 5. Ensure npm dependencies & production build in Stable
 echo "🔧 Verificando dependências do WhatsApp Bridge e Frontend Stable..."
 if [[ ! -d "$STABLE_DIR/whatsapp_bridge/node_modules" ]]; then
-  (cd "$STABLE_DIR/whatsapp_bridge" && /usr/local/bin/npm install --silent)
+  (cd "$STABLE_DIR/whatsapp_bridge" && "$NPM_BIN" install --silent)
 fi
 if [[ ! -d "$STABLE_DIR/frontend/node_modules" ]]; then
-  (cd "$STABLE_DIR/frontend" && /usr/local/bin/npm install --silent)
+  (cd "$STABLE_DIR/frontend" && "$NPM_BIN" install --silent)
 fi
-(cd "$STABLE_DIR/frontend" && /usr/local/bin/npm run build --silent)
+(cd "$STABLE_DIR/frontend" && "$NPM_BIN" run build --silent)
 
 # 6. Create LaunchAgent plists (Bridge :3001, Backend :8090, Frontend :5173)
 BRIDGE_PLIST="$LAUNCH_AGENTS_DIR/ai.hsnlabs.agents-swarm.bridge.plist"
@@ -165,7 +183,7 @@ cat > "$BRIDGE_PLIST" <<EOF
   <array>
     <string>/usr/bin/caffeinate</string>
     <string>-di</string>
-    <string>/usr/local/bin/node</string>
+    <string>$NODE_BIN</string>
     <string>$STABLE_DIR/whatsapp_bridge/server.mjs</string>
   </array>
   <key>WorkingDirectory</key>
@@ -173,7 +191,7 @@ cat > "$BRIDGE_PLIST" <<EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>WA_BRIDGE_PORT</key>
     <string>3001</string>
     <key>BAILEYS_SESSIONS_DIR</key>
@@ -204,12 +222,12 @@ cat > "$BACKEND_PLIST" <<EOF
   <array>
     <string>/usr/bin/caffeinate</string>
     <string>-di</string>
-    <string>$STABLE_DIR/.venv/bin/python</string>
+    <string>$STABLE_PYTHON</string>
     <string>-m</string>
     <string>uvicorn</string>
     <string>agents_swarm.server.app:app</string>
     <string>--host</string>
-    <string>0.0.0.0</string>
+    <string>${HIVE_BIND_HOST:-127.0.0.1}</string>
     <string>--port</string>
     <string>8090</string>
   </array>
@@ -218,7 +236,7 @@ cat > "$BACKEND_PLIST" <<EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>PYTHONPATH</key>
     <string>$STABLE_DIR</string>
     <key>HIVE_ENV_FILE</key>
@@ -255,12 +273,12 @@ cat > "$FRONTEND_PLIST" <<EOF
   <array>
     <string>/usr/bin/caffeinate</string>
     <string>-di</string>
-    <string>/usr/local/bin/npm</string>
+    <string>$NPM_BIN</string>
     <string>run</string>
     <string>preview</string>
     <string>--</string>
     <string>--host</string>
-    <string>0.0.0.0</string>
+    <string>${HIVE_BIND_HOST:-127.0.0.1}</string>
     <string>--port</string>
     <string>5173</string>
   </array>
@@ -269,7 +287,7 @@ cat > "$FRONTEND_PLIST" <<EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>VITE_PORT</key>
     <string>5173</string>
     <key>VITE_BACKEND_PORT</key>

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agents-swarm"
-version = "1.11.1"
+version = "1.12.0"
 description = "Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,6 +12,26 @@ license = { text = "MIT" }
 authors = [
     { name = "Hugo S. Nascimento" },
     { name = "Ednaldo B. Souza Jr." },
+]
+keywords = [
+    "multi-agent-systems",
+    "agentic-observability",
+    "red-teaming",
+    "stigmergy",
+    "honeycomb-protocol",
+    "whatsapp-baileys",
+    "gemini",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Security",
 ]
 dependencies = [
     "fastapi>=0.115.0",
@@ -24,16 +44,30 @@ dependencies = [
     "pydantic>=2.7.0",
     "pydantic-settings>=2.2.0",
     "httpx>=0.27.0",
-    "sentence-transformers>=3.0.0",
-    "transformers>=4.40.0",
-    "torch>=2.2.0",
     "swarm-self-healing",
+    "honeycomb-protocol",
+    "stigmergy-mesh",
 ]
+
+[project.urls]
+Homepage = "https://github.com/hugocool/agents-swarm"
+Repository = "https://github.com/hugocool/agents-swarm"
+Issues = "https://github.com/hugocool/agents-swarm/issues"
+
+[project.scripts]
+agents-swarm = "agents_swarm.server.app:run_cli"
 
 [tool.uv.sources]
 swarm-self-healing = { path = "packages/swarm-self-healing", editable = true }
+honeycomb-protocol = { path = "packages/honeycomb-protocol", editable = true }
+stigmergy-mesh = { path = "packages/stigmergy-mesh", editable = true }
 
 [project.optional-dependencies]
+ml = [
+    "sentence-transformers>=3.0.0",
+    "transformers>=4.40.0",
+    "torch>=2.2.0",
+]
 security = [
     "garak>=0.9.0",
 ]
@@ -50,9 +84,13 @@ packages = ["agents_swarm"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-pythonpath = [".", "packages/swarm-self-healing"]
-testpaths = ["tests", "packages/swarm-self-healing/tests"]
+pythonpath = [".", "packages/swarm-self-healing", "packages/honeycomb-protocol", "packages/stigmergy-mesh/src"]
+testpaths = ["tests", "packages/swarm-self-healing/tests", "packages/stigmergy-mesh/tests"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501", "B007", "B008", "B904", "B905", "UP042"]

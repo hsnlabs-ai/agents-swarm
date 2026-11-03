@@ -33,27 +33,31 @@ The platform probes conversational agents from the outside in across simulated e
 
 ---
 
-## ⬡ Honeycomb Agent Coordination Protocol (`HACP v1.0.0`)
+## ⬡ Standalone Open-Source Protocol & Biomimetic Packages (`packages/`)
 
-Agents Swarm is powered by the open **Honeycomb Protocol (`HACP v1.0.0`)**—a stigmergic coordination protocol designed by [hsnlabs](https://hsnlabs.ai) to eliminate destructive concurrency, quadratic $O(N^2)$ token waste, operational amnesia across multi-day missions, and zombie channels in long-horizon autonomous swarms.
+Agents Swarm is built on three modular, zero-lock-in Python libraries located under [`packages/`](packages/):
 
-- **Launch Whitepaper (EN):** [`docs/honeycomb/WHITEPAPER.md`](docs/honeycomb/WHITEPAPER.md) — *Honeycomb: A Stigmergic Coordination Protocol for Long-Horizon Autonomous Agent Swarms*
-- **Formal Protocol Specification (`HACP-RFC-0001`):** [`docs/honeycomb/SPECIFICATION.md`](docs/honeycomb/SPECIFICATION.md)
-- **Official `hsnlabs.ai` Protocol Launch Page:** [`https://hsnlabs.ai/en/products/honeycomb-protocol/`](https://hsnlabs.ai/en/products/honeycomb-protocol/) (Local preview: [`site/hsnlabs-honeycomb/index.html`](site/hsnlabs-honeycomb/index.html))
-- **Open-Source Protocol Repository (`MIT`):** [`https://github.com/hsnlabs-ai/honeycomb-protocol`](https://github.com/hsnlabs-ai/honeycomb-protocol) ([`packages/honeycomb-protocol/`](packages/honeycomb-protocol/README.md) & [`agents_swarm/honeycomb/`](agents_swarm/honeycomb/__init__.py))
-- **Protocol Verification Suite:** [`tests/test_honeycomb_protocol.py`](tests/test_honeycomb_protocol.py)
+1. **Honeycomb Agent Coordination Protocol (`HACP`, [`packages/honeycomb-protocol/`](packages/honeycomb-protocol/README.md)):**
+   - Eliminates destructive concurrency, quadratic $O(N^2)$ token waste, operational amnesia across multi-day missions, and zombie channels via SQLite WAL pre-inference atomic idempotency.
+   - **Whitepaper (EN):** [`docs/honeycomb/WHITEPAPER.md`](docs/honeycomb/WHITEPAPER.md) · **Specification (`HACP-RFC-0001`):** [`docs/honeycomb/SPECIFICATION.md`](docs/honeycomb/SPECIFICATION.md) · **Launch Page:** [`https://hsnlabs.ai/en/products/honeycomb-protocol/`](https://hsnlabs.ai/en/products/honeycomb-protocol/)
+2. **Swarm Self-Healing ([`packages/swarm-self-healing/`](packages/swarm-self-healing/README.md)):**
+   - Decouples `HomeostasisController` (`< 5s` hot failover), `HeatEngine` (`0.70` preemptive thermal rotation), `RecoveryChamber`, `NetworkAffinityGuard` (`/24` subnet + ASN verification), and `ResourceCircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN`).
+   - **Design Specification:** [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md) · **Launch Page:** [`https://hsnlabs.ai/en/products/swarm-self-healing/`](https://hsnlabs.ai/en/products/swarm-self-healing/)
+3. **Stigmergy Mesh ([`packages/stigmergy-mesh/`](packages/stigmergy-mesh/README.md)):**
+   - Biomimetic indirect coordination (`StigmergyField`), Ant Colony Optimization (`ACORouter`) with exponential pheromone decay $I(t) = I_0 \cdot e^{-\lambda \Delta t}$, Collective Immune Memory (`ImmuneMemory`) that converts single-agent failures into swarm-wide antibodies (`HAZARD` / `GUARDRAIL_BLOCK`), and `HMAC-SHA256` Sybil-resistant signatures across SQLite WAL or Redis Lua backends.
+   - **Specification:** [`packages/stigmergy-mesh/docs/SPECIFICATION.md`](packages/stigmergy-mesh/docs/SPECIFICATION.md) · **Launch Page:** [`https://hsnlabs.ai/en/products/stigmergy-mesh/`](https://hsnlabs.ai/en/products/stigmergy-mesh/)
 
 ---
 
-## 🛡️ Local Hugging Face Embeddings, Adversarial Red-Teaming & Self-Healing
+## 🛡️ Local Hugging Face Embeddings, Adversarial Red-Teaming & Corporate Marketplace
 
-Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** alongside its standalone **Swarm Self-Healing** library so enterprise audits run with zero external embedding API latency or cost:
+Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** alongside the **Gardens Corporate WhatsApp Marketplace**:
 
-- **Local 384D Embeddings (`< 10ms` CPU Batch):** [`agents_swarm/embeddings.py`](agents_swarm/embeddings.py) runs `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` with an in-memory LRU cache (`HIVE_USE_NEURAL_HF_MODELS=true` for neural PyTorch weights or instant deterministic 384D vectors offline), powering semantic state-machine clustering and `[VECTOR_COLLAPSE]` loop detection in [`InspectorService`](agents_swarm/inspector/analyzer.py).
+- **Local 384D Embeddings (`< 10ms` CPU Batch):** [`agents_swarm/embeddings.py`](agents_swarm/embeddings.py) runs deterministic zero-network 384D vectors out of the box and supports neural `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` weights (`pip install -e ".[ml]"` + `USE_NEURAL_HF_MODELS=true`), powering semantic state-machine clustering and `[VECTOR_COLLAPSE]` loop detection in [`InspectorService`](agents_swarm/inspector/analyzer.py).
 - **Garak WhatsApp Red-Teaming Bridge:** [`agents_swarm/security/garak_bridge.py`](agents_swarm/security/garak_bridge.py) wraps `garak.probes.jailbreak`, `garak.probes.promptinject`, and `garak.probes.leakage` over WhatsApp (`GarakWhatsAppGenerator`) and exposes live REST endpoints (`GET /api/security/garak/probes` and `POST /api/security/garak/run`).
-- **Bertimbau PT-BR Toxicity & Stability Classifier:** [`agents_swarm/security/toxicity.py`](agents_swarm/security/toxicity.py) (`neuralmind/bertimbau-base-toxic-comments`) automatically scores every turn stored in `HoneycombLedger` (`toxic_score`, `toxic_labels`, and `emotional_stability_index`) while filtering out synthetic WAHA delivery receipts (`[WAHA DELIVERED...]`).
+- **Bertimbau PT-BR Toxicity & Stability Classifier:** [`agents_swarm/security/toxicity.py`](agents_swarm/security/toxicity.py) (`neuralmind/bertimbau-base-toxic-comments` when `USE_NEURAL_HF_MODELS=true`, or fast lexical/sentiment heuristics by default) scores every turn stored in `HoneycombLedger` (`toxic_score`, `toxic_labels`, and `emotional_stability_index`) while filtering out synthetic WAHA delivery receipts (`[WAHA DELIVERED...]`).
 - **LongBench, WildJailbreak & 50 Brazilian FinePersonas:** [`scripts/load_payloads.py`](scripts/load_payloads.py) provisions 25 LongBench Denial-of-Wallet context stress payloads (`4k–32k` tokens in [`data/payloads/longbench_stress.json`](data/payloads/longbench_stress.json)) and 25 multi-turn PT-BR adversarial dialogues ([`data/payloads/wildjailbreak_ptbr.json`](data/payloads/wildjailbreak_ptbr.json)), while [`data/personas.json`](data/personas.json) supplies 50 curated Brazilian demographic profiles across all 5 macro-regions for `IncubatorService`.
-- **Standalone Swarm Self-Healing Package (`MIT`):** [`packages/swarm-self-healing/`](packages/swarm-self-healing/README.md) decouples `HomeostasisController` (`< 5s` failover), `HeatEngine` (`0.70` preemptive thermal rotation), `RecoveryChamber`, `NetworkAffinityGuard` (`/24` subnet + ASN verification), and `ResourceCircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN`). Full specs in [`docs/designs/hugging_face_components_integration.md`](docs/designs/hugging_face_components_integration.md) and [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md).
+- **Gardens Corporate WhatsApp Marketplace (`/api/marketplace/*`):** [`agents_swarm/marketplace/service.py`](agents_swarm/marketplace/service.py) provides a catalog of verified corporate WhatsApp surface agents across 9 industry verticals (`GET /api/marketplace/targets`), 7-vector discovery (`POST /api/marketplace/discover`), 3-turn automated WAHA conversational validation (`POST /api/marketplace/validate`), and 1-click Garden deployment (`POST /api/marketplace/plant`).
 
 ---
 
@@ -85,7 +89,7 @@ Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** 
     </td>
   </tr>
   <tr>
-    <th width="50%" align="center">1:1:1 Identity Triad &amp; Fernet Vault</th>
+    <th width="50%" align="center">1:1:1 Identity Triad &amp; AES-256-GCM Vault</th>
     <th width="50%" align="center">WAHA Multi-Device WhatsApp QR Fleet</th>
   </tr>
   <tr>
@@ -102,31 +106,31 @@ Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** 
 
 ## Technical Architecture
 
-The control plane decouples internal SQLite WAL coordination (`HoneycombLedger` + `SwarmReflexBus`) from external `LangGraph` scout execution (`ScoutSessionState`), eliminating LLM token waste on internal orchestration.
+The control plane decouples internal SQLite WAL coordination (`HoneycombLedger` + `StigmergyField` + `SwarmReflexBus`) from external `LangGraph` scout execution (`ScoutSessionState`), eliminating LLM token waste on internal orchestration.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryTextColor': '#07090e', 'primaryBorderColor': '#52B4FD', 'lineColor': '#0284c7', 'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     subgraph Frontend["Frontend · React 19 + TypeScript"]
-        UI["HiveWorkspace + ScoutProfileModal<br/>HTML5 Canvas 2D (60fps Pixel Art)"]
+        UI["HiveWorkspace + Marketplace + ScoutProfileModal<br/>HTML5 Canvas 2D (60fps Pixel Art)"]
     end
 
     subgraph Backend["Backend · FastAPI + Python 3.11"]
         API["FastAPI + Uvicorn<br/>REST & WebSocket (/ws/hive)"]
         Queen["Queen & Incubator<br/>Swarm Self-Healing + 50 FinePersonas"]
-        Scouts["Scout workers<br/>LangGraph + LongBench / WildJailbreak"]
+        Scouts["Scout workers<br/>LangGraph + Stigmergy Mesh + Payloads"]
         Inspector["Inspector + Local HF<br/>MiniLM-L12-v2 384D + Garak & Bertimbau"]
     end
 
     subgraph Storage["State & Security"]
-        DB[("SQLite WAL (10 tables)<br/>data/honeycomb.sqlite3")]
-        Reflex["SwarmReflexBus<br/>In-memory asyncio pub/sub"]
-        Crypto["IdentityVault<br/>Fernet AES-128-CBC + HMAC-SHA256"]
+        DB[("SQLite WAL (Honeycomb)<br/>data/honeycomb.sqlite3")]
+        Reflex["SwarmReflexBus + StigmergyField<br/>Pheromones & Immune Memory"]
+        Crypto["IdentityVault<br/>AES-256-GCM + Fernet + HMAC-SHA256"]
     end
 
     subgraph External["External Channels & AI"]
         LLM["Gemini 3.x / Vertex AI<br/>+ DeterministicOfflineLLM fallback"]
-        Bridge["HybridHiveTransport<br/>WAHA HTTP/QR + Simulated fallback"]
+        Bridge["HybridHiveTransport<br/>WAHA HTTP/QR (:3001) + Simulated fallback"]
         Target["Target Surface<br/>WhatsApp & web agents"]
     end
 
@@ -153,25 +157,37 @@ flowchart LR
 
 ## Quickstart & Verification
 
+### Option 1: Docker Compose (Cross-Platform 1-Command Launch)
+
 ```bash
-# 1. Install backend dependencies, generate LongBench/WildJailbreak payloads, and run the 40-test pytest suite
+cp .env.example .env
+docker compose up --build
+```
+
+- **Hive Backend & Spatial UI:** `http://127.0.0.1:8090`
+- **WhatsApp Multi-Device QR Bridge:** `http://127.0.0.1:3001/qr`
+
+### Option 2: Local Native Stack (`uv` + `npm`)
+
+```bash
+# 1. Install core Python dependencies + standalone packages + dev suite
 uv sync --all-extras
+# (Optional) Install full PyTorch Hugging Face neural weights (sentence-transformers + bertimbau):
+pip install -e ".[ml]"
+
+# 2. Generate LongBench/WildJailbreak payloads and run the automated test suite
 uv run python scripts/load_payloads.py --source all
 uv run pytest -v
 
-# 2. Typecheck and build the React + TypeScript frontend
+# 3. Typecheck and build the React + TypeScript frontend
 npm --prefix frontend install
 npm --prefix frontend run typecheck
 npm --prefix frontend run build
 
-# 3. Start the full local stack (WhatsApp Bridge :3000/:3001, FastAPI :8090, Frontend :5173)
+# 4. Start the full stack (macOS 24/7 LaunchAgents on Darwin, or portable launcher on Linux)
 ./start_all.sh
-# Or manage the 24/7 macOS LaunchAgent services and dev workspace:
-./scripts/hive_ctl.sh status
+# Or run the isolated development server (:8091 Backend + :5174 Frontend):
 ./scripts/start_dev.sh
-
-# 4. (Optional, macOS) Build & install the native macOS Dock app (/Applications/Agents Swarm.app)
-./scripts/hive_ctl.sh install-app
 ```
 
-Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`DESIGN.md`](DESIGN.md), [`CONTEXT.md`](CONTEXT.md), [`docs/designs/hugging_face_components_integration.md`](docs/designs/hugging_face_components_integration.md), [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for the step-by-step Settings Onboarding & WhatsApp QR setup guide, 24/7 macOS operations & native Dock app guide, visual design system, empirical case study, and architectural specifications.
+Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`DESIGN.md`](DESIGN.md), [`CONTEXT.md`](CONTEXT.md), [`docs/designs/hugging_face_components_integration.md`](docs/designs/hugging_face_components_integration.md), [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for full documentation.

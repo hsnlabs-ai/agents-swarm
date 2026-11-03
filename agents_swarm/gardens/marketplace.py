@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
 import time
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from agents_swarm.bridge.whatsapp_client import WhatsAppTransport
@@ -560,7 +560,7 @@ DISCOVERY_VECTOR_CANDIDATE_POOL: dict[str, tuple[dict[str, str], ...]] = {
 
 
 def build_initial_seed_records(now_iso: str | None = None) -> list[dict[str, Any]]:
-    ts = now_iso or datetime.now(timezone.utc).isoformat()
+    ts = now_iso or datetime.now(UTC).isoformat()
     records: list[dict[str, Any]] = []
     # 1. As 20 grandes empresas brasileiras homologadas (13 PUBLIC_OPEN + 7 AUTH_GATE_IMMEDIATE)
     for raw in INITIAL_HOMOLOGATED_COMPANIES:
@@ -867,7 +867,7 @@ class MarketplaceValidator:
         else:
             inferred_arch = "URA de texto e menus"
 
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         run_id = f"val-{uuid.uuid4().hex[:10]}"
 
         turn1_payload = {

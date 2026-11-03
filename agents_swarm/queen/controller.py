@@ -4,13 +4,11 @@ import asyncio
 import contextlib
 import json
 import os
-import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any, NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
-
 from swarm_self_healing import (
     AgentSurvivalProfile,
     HeatPolicy,
@@ -28,7 +26,6 @@ from agents_swarm.honeycomb.protocol import (
     HoneycombEnvelope,
     HoneycombPayload,
     compute_target_scope_hash,
-    generate_resume_token,
 )
 from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.inspector.analyzer import InspectorService
@@ -37,9 +34,7 @@ from agents_swarm.models import (
     DiagnosticDimension,
     ExplorationFrontId,
     GardenType,
-    GenAIQuotaExceededError,
     MissionRecord,
-    ProxyBandwidthExceededError,
     QueenTerminalReply,
     RoomId,
     ScoutRecord,
@@ -48,7 +43,6 @@ from agents_swarm.models import (
     ScoutTaskStatus,
     ScoutTaskType,
     SetupCostEstimate,
-    SmsBalanceExhaustedError,
 )
 from agents_swarm.scouts.graph import (
     BANDIT_ARM_IDS,

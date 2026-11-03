@@ -47,12 +47,33 @@ jobs:
           version_file = root / "VERSION"
           file_version = version_file.read_text(encoding="utf-8").strip().lstrip("v") if version_file.is_file() else "1.1.0"
 
+          # Prevent double-bumping if HEAD is already tagged with vX.Y.Z (e.g., via auto_commit_release.sh)
+          head_tags_raw = sh("git", "tag", "--points-at", "HEAD")
+          head_semver_tags = [
+              t.strip()
+              for t in head_tags_raw.splitlines()
+              if re.match(r"^v[0-9]+\.[0-9]+\.[0-9]+", t.strip())
+          ]
+          if head_semver_tags:
+              existing_tag = head_semver_tags[0]
+              existing_ver = existing_tag.lstrip("v")
+              print(f"HEAD is already tagged with {existing_tag}; skipping duplicate SemVer bump.")
+              subject = sh("git", "log", "-1", "--pretty=format:%s (%h)")
+              today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+              release_notes = f"## [{existing_ver}] - {today}\n\n- {subject}\n"
+              Path("/tmp/release_notes.md").write_text(release_notes, encoding="utf-8")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write("should_release=true\n")
+                  out.write(f"version={existing_ver}\n")
+                  out.write(f"tag={existing_tag}\n")
+                  out.write("bootstrap_only=true\n")
+              raise SystemExit(0)
+
           tags_raw = sh("git", "tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--sort=-v:refname")
           tags = [t.strip() for t in tags_raw.splitlines() if t.strip()]
           latest_tag = tags[0] if tags else ""
 
           if not latest_tag:
-              # Bootstrap initial tag from VERSION file
               next_version = file_version
               log_range = "HEAD"
               commits_raw = sh("git", "log", "-n", "15", "--pretty=format:%h|%s|%b<<<END>>>")
@@ -75,12 +96,21 @@ jobs:
               parsed_commits.append((sha, subject, body))
 
           if not bootstrap_only and not parsed_commits:
-              print("Nenhum novo commit elegível desde a última tag.")
+              print("No new eligible commits since latest tag.")
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                   out.write("should_release=false\n")
               raise SystemExit(0)
 
-          if bootstrap_only:
+          # Also check if VERSION was already bumped locally to a version higher than latest_tag
+          def parse_ver(v: str) -> tuple[int, int, int]:
+              parts = [int(x) for x in v.lstrip("v").split(".")[:3]]
+              return (parts[0], parts[1], parts[2])
+
+          if not bootstrap_only and parse_ver(file_version) > parse_ver(latest_tag):
+              print(f"VERSION ({file_version}) was already bumped ahead of {latest_tag}; tagging without double-bumping.")
+              next_version = file_version
+              bootstrap_only = True
+          elif bootstrap_only:
               next_version = file_version
           else:
               base_str = latest_tag.lstrip("v")
@@ -131,7 +161,6 @@ jobs:
           Path("/tmp/release_notes.md").write_text(release_notes, encoding="utf-8")
 
           if not bootstrap_only:
-              # Prepend new section to CHANGELOG.md
               changelog_path = root / "CHANGELOG.md"
               if changelog_path.is_file():
                   existing = changelog_path.read_text(encoding="utf-8")
@@ -159,7 +188,10 @@ jobs:
           ./scripts/sync_version.sh "${{ steps.semver.outputs.version }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add VERSION CHANGELOG.md pyproject.toml agents_swarm/__init__.py frontend/package.json whatsapp_bridge/package.json whatsapp_bridge/package-lock.json
+          git add VERSION CHANGELOG.md pyproject.toml packages/honeycomb-protocol/pyproject.toml packages/swarm-self-healing/pyproject.toml packages/stigmergy-mesh/pyproject.toml agents_swarm/__init__.py frontend/package.json whatsapp_bridge/package.json whatsapp_bridge/package-lock.json
+          if [[ -f frontend/package-lock.json ]]; then
+            git add frontend/package-lock.json
+          fi
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): ${{ steps.semver.outputs.tag }} [skip ci]"
             git push origin HEAD:main

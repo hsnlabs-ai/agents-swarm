@@ -1,6 +1,6 @@
 """Standalone open-source export package for the Honeycomb Agent Coordination Protocol (HACP v1.0.0)."""
 
-from agents_swarm.honeycomb.idempotency import (
+from honeycomb_protocol.idempotency import (
     BLOCKING_IDEMPOTENCY_STATUSES,
     IDEMPOTENCY_TABLE_DDL,
     HoneycombIdempotencyGuard,
@@ -10,7 +10,7 @@ from agents_swarm.honeycomb.idempotency import (
     IdempotencyRecord,
     IdempotencyStatus,
 )
-from agents_swarm.honeycomb.protocol import (
+from honeycomb_protocol.protocol import (
     DEFAULT_PROTOCOL_VERSION,
     HONEYCOMB_PROTOCOL_VERSION,
     HoneycombEdge,
@@ -22,7 +22,7 @@ from agents_swarm.honeycomb.protocol import (
     parse_resume_token,
     utc_now_iso,
 )
-from agents_swarm.honeycomb.reflex_bus import (
+from honeycomb_protocol.reflex_bus import (
     HONEYCOMB_DOUBLE_ACK,
     HONEYCOMB_HANDSHAKE_ACK,
     HONEYCOMB_SESSION_INIT,
@@ -34,6 +34,7 @@ from agents_swarm.honeycomb.reflex_bus import (
     HoneycombLifecycleEvent,
     ReflexEvent,
     SwarmReflexBus,
+    verify_scoped_grant_token,
 )
 
 __version__ = HONEYCOMB_PROTOCOL_VERSION
@@ -69,4 +70,5 @@ __all__ = [
     "generate_resume_token",
     "parse_resume_token",
     "utc_now_iso",
+    "verify_scoped_grant_token",
 ]

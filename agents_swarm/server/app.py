@@ -2,10 +2,13 @@
 
 import asyncio
 import contextlib
+import hmac
+import ipaddress
 import json
 import os
 import subprocess
 import time
+import urllib.parse
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,10 +16,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from agents_swarm import __version__
@@ -288,6 +290,32 @@ DEFAULT_CHECKLISTS_BY_STATE: dict[str, list[dict[str, Any]]] = {
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _validate_safe_url(raw_url: str, *, allow_empty: bool = True) -> str:
+    """Validate HTTP(S) URLs against SSRF to cloud metadata endpoints or non-HTTP schemes."""
+    cleaned = (raw_url or "").strip()
+    if not cleaned:
+        if allow_empty:
+            return ""
+        raise ValueError("URL cannot be empty")
+    if "\r" in cleaned or "\n" in cleaned:
+        raise ValueError("Invalid control characters in URL")
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"SSRF Guard: Unsupported URL scheme '{parsed.scheme}'")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("URL hostname is required")
+    if host in {"169.254.169.254", "metadata.google.internal", "100.100.100.200"} or host.endswith(
+        ".internal"
+    ):
+        raise ValueError(f"SSRF Guard: Cloud metadata host '{host}' is blocked")
+    with contextlib.suppress(ValueError):
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_link_local or ip_obj.is_multicast:
+            raise ValueError(f"SSRF Guard: Link-local/multicast IP '{host}' is blocked")
+    return cleaned
 
 
 def _room_for_state(state: ScoutState) -> RoomId:
@@ -1601,9 +1629,17 @@ def create_app(
         version=__version__,
         lifespan=_lifespan,
     )
+    cors_origins = [
+        o.strip() for o in (cfg.hive_cors_origins or "").split(",") if o.strip()
+    ] or [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8090",
+        "http://127.0.0.1:8090",
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -1655,10 +1691,37 @@ def create_app(
     async def _no_cache_and_build_version_middleware(
         request: Request, call_next: Any
     ) -> Response:
+        path = request.url.path
+        expected_api_key = cfg.hive_api_key.strip()
+        if (
+            expected_api_key
+            and request.method != "OPTIONS"
+            and path.startswith("/api/")
+            and path not in {"/api/hive/health", "/api/version"}
+        ):
+            header_key = (
+                request.headers.get("x-hive-api-key")
+                or request.headers.get("x-api-key")
+                or ""
+            ).strip()
+            auth_header = (request.headers.get("authorization") or "").strip()
+            bearer_key = (
+                auth_header[7:].strip()
+                if auth_header.lower().startswith("bearer ")
+                else ""
+            )
+            candidate = header_key or bearer_key
+            if not candidate or not hmac.compare_digest(
+                candidate.encode("utf-8"), expected_api_key.encode("utf-8")
+            ):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Unauthorized: invalid or missing API key"},
+                )
+
         response: Response = await call_next(request)
         build_info = _compute_build_info()
         response.headers["X-Hive-Build-Id"] = str(build_info["build_id"])
-        path = request.url.path
         if not path.startswith("/assets/"):
             response.headers["Cache-Control"] = (
                 "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
@@ -1676,6 +1739,11 @@ def create_app(
     @app.get("/api/version")
     async def get_version() -> dict[str, Any]:
         return _compute_build_info()
+
+    @app.get("/api/hive/health")
+    @app.get("/health")
+    async def get_health() -> dict[str, Any]:
+        return {"ok": True, "status": "healthy", "version": __version__}
 
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
     async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:
@@ -2603,7 +2671,6 @@ def create_app(
     async def post_security_garak_run(
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
         from agents_swarm.security.garak_bridge import GarakSecurityBridge
 
         body = payload or {}
@@ -2764,6 +2831,10 @@ def create_app(
             "HOMEOSTASIS_INTERVAL_S": str(cfg.homeostasis_interval_s),
             "HIVE_MASTER_KEY": cfg.hive_master_key,
         }
+        sanitized_updates = {
+            k: str(v).replace("\r", " ").replace("\n", " ")
+            for k, v in updates.items()
+        }
         written_keys: set[str] = set()
         new_lines: list[str] = []
         for line in existing_lines:
@@ -2772,12 +2843,12 @@ def create_app(
                 new_lines.append(line)
                 continue
             k = stripped.split("=", 1)[0].strip()
-            if k in updates:
-                new_lines.append(f"{k}={updates[k]}")
+            if k in sanitized_updates:
+                new_lines.append(f"{k}={sanitized_updates[k]}")
                 written_keys.add(k)
             else:
                 new_lines.append(line)
-        for k, v in updates.items():
+        for k, v in sanitized_updates.items():
             if k not in written_keys:
                 new_lines.append(f"{k}={v}")
         try:
@@ -2867,7 +2938,12 @@ def create_app(
         cfg.scout_traces = body.scout_traces
         cfg.bypass_proxy_guard_local = not body.residential_route_guard
 
-        next_bridge = body.whatsapp_bridge_url.strip() or "http://localhost:3000"
+        next_bridge = body.whatsapp_bridge_url.strip() or "http://localhost:3001"
+        try:
+            next_bridge = _validate_safe_url(next_bridge, allow_empty=False)
+            safe_webhook = _validate_safe_url(body.operator_webhook_url, allow_empty=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         cfg.whatsapp_bridge_url = next_bridge
         cfg.waha_base_url = next_bridge
         clean_target_num = "".join(
@@ -2877,7 +2953,7 @@ def create_app(
         cfg.lu_magalu_whatsapp_number = clean_target_num
         cfg.default_mission_instructions = body.default_mission_instructions.strip()
         cfg.sandbox_min_turns = max(10, min(120, body.sandbox_min_turns))
-        cfg.operator_webhook_url = body.operator_webhook_url.strip()
+        cfg.operator_webhook_url = safe_webhook
         cfg.target_pacing_min_gap_s = max(
             0.5, min(10.0, round(body.target_pacing_min_gap_s, 1))
         )
@@ -2936,22 +3012,14 @@ def create_app(
                 message=f"Deterministic simulation ready ({model_name}). Paste a Gemini API key to switch to live cloud calls.",
             )
 
-        prev_key = cfg.gemini_api_key
-        prev_provider = cfg.ai_provider
-        prev_enterprise = cfg.genai_use_enterprise
-        try:
-            if body.api_key.strip():
-                cfg.gemini_api_key = body.api_key.strip()
-            cfg.ai_provider = provider
-            cfg.genai_use_enterprise = provider == "vertex_ai"
-            _invalidate_genai_clients()
-            verify = await hive_queen.genai.verify_connection(test_model=model_name)
-        finally:
-            if not body.api_key.strip():
-                cfg.gemini_api_key = prev_key
-            cfg.ai_provider = prev_provider
-            cfg.genai_use_enterprise = prev_enterprise
-            _invalidate_genai_clients()
+        temp_cfg = cfg.model_copy(
+            update={
+                "gemini_api_key": effective_key,
+                "ai_provider": provider,
+                "genai_use_enterprise": provider == "vertex_ai",
+            }
+        )
+        verify = await GenAIGateway(temp_cfg).verify_connection(test_model=model_name)
 
         resolved_model = str(verify.get("model") or model_name)
         if verify.get("ok"):
@@ -3366,6 +3434,10 @@ def create_app(
             )
         next_waha_url = (body.waha_base_url or body.whatsapp_bridge_url or "").strip()
         if next_waha_url:
+            try:
+                next_waha_url = _validate_safe_url(next_waha_url, allow_empty=False)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             cfg.waha_base_url = next_waha_url
             cfg.whatsapp_bridge_url = next_waha_url
         if body.waha_api_key is not None:
@@ -3418,9 +3490,16 @@ def create_app(
             except Exception:
                 effective_session = resolved_id
 
+        safe_waha_url = body.waha_url.strip()
+        if safe_waha_url:
+            try:
+                safe_waha_url = _validate_safe_url(safe_waha_url, allow_empty=False)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
         status_data = await hybrid_transport.connect_scout_waha(
             scout_id=resolved_id,
-            waha_url=body.waha_url,
+            waha_url=safe_waha_url,
             waha_session=effective_session,
             reset=body.reset,
         )
@@ -4313,3 +4392,16 @@ def create_app(
 
 
 app = create_app()
+
+
+def run_cli() -> None:
+    """Entrypoint for the `agents-swarm` console script."""
+    import uvicorn
+
+    settings = HiveSettings()
+    port = int(os.environ.get("PORT", "8090"))
+    uvicorn.run(
+        "agents_swarm.server.app:app",
+        host=settings.hive_bind_host,
+        port=port,
+    )

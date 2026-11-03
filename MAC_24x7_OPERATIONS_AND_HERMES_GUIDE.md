@@ -36,7 +36,7 @@ Este documento descreve a arquitetura de execução contínua (**Opção A — D
 | Serviço | Porta | LaunchAgent (`launchd`) | Função |
 | :--- | :--- | :--- | :--- |
 | **WhatsApp Bridge** | `:3001` (e `:3000`) | `ai.hsnlabs.agents-swarm.bridge` | Mantém o socket Multi-Device (Baileys) conectado ao WhatsApp e auto-restaura sessões salvas em `~/.agents-swarm/whatsapp-sessions/` no boot. |
-| **Backend Stable** | `:8090` | `ai.hsnlabs.agents-swarm.backend` | Orquestrador FastAPI da Colmeia (Queen, Scouts, Inspector) rodando **sem `--reload`** sobre `~/.agents-swarm/data/honeycomb.sqlite3`. |
+| **Backend Stable** | `:8090` | `ai.hsnlabs.agents-swarm.backend` | Orquestrador FastAPI da Colmeia (Queen, Scouts, Inspector) rodando **sem `--reload`** sobre `~/.agents-swarm/data/honeycomb.sqlite3` (bind padrão em `127.0.0.1`, configurável via `HIVE_BIND_HOST`). |
 | **Frontend Stable** | `:5173` | `ai.hsnlabs.agents-swarm.frontend` | Interface visual de produção servida a partir de `~/Apps/agents-swarm-stable/frontend/dist`. |
 | **Backend Dev** | `:8091` | *(Sob demanda via `./scripts/start_dev.sh`)* | Servidor de testes para o Antigravity com `--reload` e banco isolado (`data/honeycomb.dev.sqlite3`). |
 | **Frontend Dev** | `:5174` | *(Sob demanda via `./scripts/start_dev.sh`)* | Interface de testes apontando exclusivamente para `:8091`. |
@@ -97,9 +97,9 @@ Quando você estiver editando código aqui no Antigravity (`~/GitHub/agents-swar
 | `./scripts/hive_ctl.sh backup` | Cria imediatamente um snapshot de `honeycomb.sqlite3` + `whatsapp-sessions/` em `~/.agents-swarm/backups/`. |
 | `./scripts/hive_ctl.sh restart-backend` | Reinicia apenas o Backend Stable (`:8090`), mantendo o WhatsApp Bridge (`:3001`) intocado. |
 | `./scripts/hive_ctl.sh restart-bridge` | Reinicia o WhatsApp Bridge (`:3001`) e reconecta automaticamente as sessões salvas no Cofre. |
-| `./scripts/hive_ctl.sh panic` | Aciona `POST /api/hive/panic` em `:8090` para pausar imediatamente todos os disparos externos. |
+| `./scripts/hive_ctl.sh panic` | Aciona `POST /api/queen/panic` em `:8090` para pausar imediatamente todos os disparos externos. |
 | `./scripts/hive_ctl.sh logs bridge` | Exibe as últimas linhas de log do serviço escolhido (`bridge`, `backend` ou `frontend`). |
-| `./scripts/hive_ctl.sh install-app` | Compila e instala o aplicativo nativo macOS (`/Applications/Agents Swarm.app` `v1.1.0`) com ícone na Dock. |
+| `./scripts/hive_ctl.sh install-app` | Compila e instala o aplicativo nativo macOS (`/Applications/Agents Swarm.app`) com ícone na Dock. |
 
 ---
 
@@ -143,7 +143,7 @@ Sempre que o usuário pedir no Telegram informações ou ações sobre o Agents 
 
 ---
 
-## 7. Aplicativo Nativo macOS (`Agents Swarm.app` v1.1.0) & Update em 1 Clique
+## 7. Aplicativo Nativo macOS (`Agents Swarm.app`) & Promoção Automática via CLI
 
 ### 7.1. Aplicativo Nativo na Dock (`/Applications/Agents Swarm.app`)
 Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami Bee** na barra de aplicativos (Dock):
@@ -153,20 +153,16 @@ Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami B
 ```
 
 * **Tecnologia Leve (~55 KB)**: O script [`scripts/install_mac_app.sh`](./scripts/install_mac_app.sh) compila localmente um binário Mach-O universal em Objective-C (`/usr/bin/clang -fobjc-arc -framework Cocoa -framework WebKit`) que carrega `http://127.0.0.1:5173` sem o peso de memória do Electron.
-* **Ciclo de Vida de Janela Nativo (`v1.1.0`)**:
+* **Ciclo de Vida de Janela Nativo**:
   * Clicar no botão vermelho **X** da janela oculta o app suavemente para a Dock (`windowShouldClose:` → `orderOut:`) com `setReleasedWhenClosed:NO`, sem destruir a sessão do `WKWebView`.
   * Clicar novamente no ícone da abelha na Dock (ou usar `⌘0` em `Janela -> Mostrar Janela Principal`) executa `restoreAndFocusWindow`, desminimizando (`deminiaturize:`), desocultando (`unhide:`) e trazendo a janela imediatamente para o foco principal.
   * Proteção de instância única (`LSMultipleInstancesProhibited` + `NSRunningApplication`): impede a abertura de processos duplicados ou janelas fantasmas.
 * **Atalhos Rápidos na Barra Superior / Teclado**:
   * `⌘1` — **Colmeia 24/7 (`:5173`)**: Workspace principal de produção.
-  * `⌘2` — **WhatsApp QR (`:3001/qr`)**: Painel direto da frota Multi-Device para leitura de QR Code.
-  * `⌘3` — **Ambiente Dev (`:5174`)**: Ambiente de rascunho/testes.
+  * `⌘2` — **Ambiente Dev (`:5174`)**: Ambiente de rascunho/testes.
+  * `⌘3` — **WhatsApp QR (`:3001/qr`)**: Painel direto da frota Multi-Device para leitura de QR Code.
   * `⌘R` — **Recarregar**: Atualiza a view atual.
   * `⌘G` — **Abrir no Chrome**: Abre a URL atual diretamente no Google Chrome.
 
-### 7.2. Atualização In-App Estilo HyperFrames (Ao Lado de `Settings`)
-No rodapé da barra lateral esquerda do Workspace (`HiveWorkspace.tsx`), ao lado do botão **Settings**:
-* O frontend consulta `GET /api/system/update/status` a cada 25 segundos, comparando os arquivos entre o repositório `Dev` (`~/GitHub/agents-swarm`) e a instância `Stable` (`~/Apps/agents-swarm-stable`).
-* Quando há mudanças prontas no `Dev`, o botão muda para **`Update (N)`** em destaque esmeralda.
-* Ao clicar em **`Update`**, o sistema dispara `POST /api/system/update/apply` (que executa [`scripts/promote.sh`](./scripts/promote.sh) em background, incluindo atualização automática do `/Applications/Agents Swarm.app` se [`scripts/install_mac_app.sh`](./scripts/install_mac_app.sh) tiver mudado) e exibe o card flutuante estilo **HyperFrames** com anel de progresso circular (`0% -> 100%`) e recarregamento automático sem perder nenhuma sessão do WhatsApp ou estado do SQLite.
-
+### 7.2. Promoção Automática para o Stable (`promote.sh` + `auto_commit_release.sh`)
+Toda versão lançada com [`./scripts/auto_commit_release.sh`](./scripts/auto_commit_release.sh) (ou promovida manualmente com [`./scripts/promote.sh`](./scripts/promote.sh)) valida a suíte `pytest`, cria snapshot atômico no Cofre (`~/.agents-swarm/backups/`), compila o bundle de produção em `~/Apps/agents-swarm-stable/frontend/dist` e reinicia os serviços `:8090` e `:5173` sem derrubar as sessões ativas do WhatsApp Bridge (`:3001`).

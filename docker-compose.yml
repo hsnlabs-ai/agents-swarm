@@ -1,0 +1,49 @@
+services:
+  whatsapp-bridge:
+    build:
+      context: ./whatsapp_bridge
+      dockerfile: Dockerfile
+    container_name: agents-swarm-whatsapp-bridge
+    restart: unless-stopped
+    ports:
+      - "${WA_BRIDGE_BIND_HOST:-127.0.0.1}:3001:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - WA_BRIDGE_PORT=3001
+      - WA_BRIDGE_HOST=0.0.0.0
+      - BAILEYS_SESSIONS_DIR=/app/.baileys_sessions
+    volumes:
+      - whatsapp_sessions:/app/.baileys_sessions
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3001/api/health || curl -fsS http://127.0.0.1:3001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  hive-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: agents-swarm-hive-backend
+    restart: unless-stopped
+    ports:
+      - "${HIVE_BIND_HOST:-127.0.0.1}:8090:8090"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - HIVE_BIND_HOST=0.0.0.0
+      - HONEYCOMB_DB_PATH=/app/data/honeycomb.sqlite3
+      - WHATSAPP_BRIDGE_URL=http://whatsapp-bridge:3001
+      - WAHA_BASE_URL=http://whatsapp-bridge:3001
+    volumes:
+      - hive_data:/app/data
+    depends_on:
+      whatsapp-bridge:
+        condition: service_healthy
+
+volumes:
+  whatsapp_sessions:
+  hive_data:

@@ -10,7 +10,6 @@ import networkx as nx
 from agents_swarm.config import HiveSettings
 from agents_swarm.embeddings import LocalEmbeddingEngine, get_embedding_engine
 from agents_swarm.honeycomb.ledger import HoneycombLedger
-from agents_swarm.security.toxicity import get_toxicity_classifier
 from agents_swarm.models import (
     DiagnosticDimension,
     DiagnosticReport,
@@ -25,6 +24,7 @@ from agents_swarm.models import (
     RouteSaturationStatus,
     TurnRecord,
 )
+from agents_swarm.security.toxicity import get_toxicity_classifier
 
 
 class InspectorService:
