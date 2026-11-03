@@ -25,6 +25,9 @@ def isolate_test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GCP_PROJECT_ID", "")
     monkeypatch.setenv("TARGET_WHATSAPP_NUMBER", "")
     monkeypatch.setenv("LU_MAGALU_WHATSAPP_NUMBER", "")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setenv("LANGCHAIN_API_KEY", "")
     monkeypatch.setenv(
         "GENAI_MODEL_EMBEDDING",
         "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",

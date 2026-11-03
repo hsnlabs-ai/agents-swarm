@@ -190,4 +190,4 @@ npm --prefix frontend run build
 ./scripts/start_dev.sh
 ```
 
-Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`DESIGN.md`](DESIGN.md), [`CONTEXT.md`](CONTEXT.md), [`docs/designs/hugging_face_components_integration.md`](docs/designs/hugging_face_components_integration.md), [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for full documentation.
+Read [`SETUP_ONBOARDING_GUIDE.md`](SETUP_ONBOARDING_GUIDE.md), [`docs/MACOS_24x7_OPERATIONS_GUIDE.md`](docs/MACOS_24x7_OPERATIONS_GUIDE.md), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`DESIGN.md`](DESIGN.md), [`CONTEXT.md`](CONTEXT.md), [`docs/designs/hugging_face_components_integration.md`](docs/designs/hugging_face_components_integration.md), [`docs/designs/swarm_self_healing.md`](docs/designs/swarm_self_healing.md), and [`docs/designs/agents_swarm_mvp.md`](docs/designs/agents_swarm_mvp.md) for full documentation.

@@ -958,7 +958,7 @@ def create_app(
         )
         target_digits = "".join(ch for ch in raw_target_num if ch.isdigit())
         access_channel = (
-            f"WhatsApp (+{target_digits} · Lu do Magalu)"
+            f"WhatsApp (+{target_digits})"
             if target_digits
             else "WhatsApp Sandbox"
         )
@@ -1589,7 +1589,7 @@ def create_app(
                 target_num = (
                     cfg.target_whatsapp_number
                     or cfg.lu_magalu_whatsapp_number
-                    or "+5511974627106"
+                    or "sandbox"
                 ).strip()
                 await hive_queen.start_autonomous_campaign(
                     garden_target_id=target_num,
@@ -4058,7 +4058,7 @@ def create_app(
                 (g for g in existing_gardens if g.garden_id == "sandbox"), None
             )
             access_channel = (
-                f"WhatsApp (+{target_digits} · Lu do Magalu)"
+                f"WhatsApp (+{target_digits})"
                 if target_digits
                 else "WhatsApp Sandbox"
             )
@@ -4299,7 +4299,7 @@ def create_app(
             body.get("garden_target_id")
             or cfg.target_whatsapp_number
             or cfg.lu_magalu_whatsapp_number
-            or "+5511974627106"
+            or "sandbox"
         ).strip()
         interval_s = float(body.get("interval_seconds") or 48.0)
         max_waves = int(body.get("max_waves") or 60)
@@ -4323,7 +4323,7 @@ def create_app(
             body.get("garden_target_id")
             or cfg.target_whatsapp_number
             or cfg.lu_magalu_whatsapp_number
-            or "+5511974627106"
+            or "sandbox"
         ).strip()
         await _sync_live_whatsapp_hive(reset_stages=False)
         return await hive_queen.run_campaign_step_now(garden_target_id=target_id)

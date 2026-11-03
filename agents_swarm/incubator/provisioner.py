@@ -880,7 +880,7 @@ class IncubatorService:
                 "profile": cred,
                 "prepared_whatsapp_prompts": [],
                 "message": (
-                    f"Scout-001 ({cred.get('whatsapp_number') or 'BYOC'}) já possui conta vinculada à Lu do Magalu e está "
+                    f"Scout-001 ({cred.get('whatsapp_number') or 'BYOC'}) já possui conta vinculada ao canal alvo e está "
                     "protegida pelo escudo anti-ban. Nenhuma re-incubação necessária."
                 ),
             }

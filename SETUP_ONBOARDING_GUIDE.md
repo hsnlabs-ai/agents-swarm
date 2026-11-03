@@ -1,7 +1,7 @@
 # Basic Tool Setup (`Settings`) vs. Garden Setup (`Gardens`) Guide
 
-> **Arquitetura 24/7 no macOS + Cofre Externo + Hermes Agent:**
-> Para detalhes completos sobre os daemons `launchd` (`:3001`, `:8090`, `:5173`), o Cofre externo (`~/.agents-swarm/`), o ambiente de desenvolvimento isolado (`:8091` / `:5174`) e os comandos do [`scripts/hive_ctl.sh`](scripts/hive_ctl.sh) via Telegram (Hermes Agent), consulte [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md).
+> **Arquitetura 24/7 no macOS + Cofre Externo:**
+> Para detalhes completos sobre os daemons `launchd` (`:3001`, `:8090`, `:5173`), o Cofre externo (`~/.agents-swarm/`), o ambiente de desenvolvimento isolado (`:8091` / `:5174`) e os comandos do [`scripts/hive_ctl.sh`](scripts/hive_ctl.sh), consulte [`docs/MACOS_24x7_OPERATIONS_GUIDE.md`](docs/MACOS_24x7_OPERATIONS_GUIDE.md).
 
 This guide documents the operational setup architecture of **Agents Swarm**, separating **Basic Tool Setup (Global Colony Infrastructure)** inside **Settings** ([`HiveSettingsView.tsx`](frontend/src/components/HiveSettingsView.tsx)) from **Garden Setup (Per-Target Mission, Channel & Pre-Flight Handshake)** inside the **Gardens** menu ([`HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx)).
 

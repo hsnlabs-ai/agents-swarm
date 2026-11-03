@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agents-swarm"
-version = "1.12.0"
+version = "1.12.2"
 description = "Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -50,9 +50,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/hugocool/agents-swarm"
-Repository = "https://github.com/hugocool/agents-swarm"
-Issues = "https://github.com/hugocool/agents-swarm/issues"
+Homepage = "https://github.com/hsnlabs-ai/agents-swarm"
+Repository = "https://github.com/hsnlabs-ai/agents-swarm"
+Issues = "https://github.com/hsnlabs-ai/agents-swarm/issues"
 
 [project.scripts]
 agents-swarm = "agents_swarm.server.app:run_cli"

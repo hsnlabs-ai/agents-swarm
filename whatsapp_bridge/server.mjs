@@ -184,7 +184,7 @@ const PERSONAL_PROTECTED_SUFFIXES = String(
 const PERSONAL_MIN_OUTBOUND_GAP_MS = 18000;
 const PERSONAL_MAX_OUTBOUND_PER_10_MIN = 5;
 const ALLOWED_TARGET_SUFFIXES = (
-  process.env.ALLOWED_TARGET_WA_SUFFIXES || "974627106,84434896314593"
+  process.env.ALLOWED_TARGET_WA_SUFFIXES || ""
 )
   .split(",")
   .map((s) => s.trim())
@@ -484,17 +484,21 @@ async function startScoutSession(scoutId) {
           matchedTargetDigits = altDigits;
         } else if (entry.lidToDigits.has(remoteJid)) {
           matchedTargetDigits = entry.lidToDigits.get(remoteJid);
-        } else if (
-          remoteDigits === "84434896314593" ||
-          recentTargetProbe
-        ) {
-          const targetD = entry.lastTargetDigits || "5511974627106";
-          entry.lidToDigits.set(remoteJid, targetD);
-          matchedTargetDigits = targetD;
+        } else if (recentTargetProbe) {
+          const envFallbackTarget = normalizeDigits(
+            process.env.TARGET_WHATSAPP_NUMBER ||
+              process.env.LU_MAGALU_WHATSAPP_NUMBER ||
+              ""
+          );
+          const targetD = entry.lastTargetDigits || envFallbackTarget;
+          if (targetD) {
+            entry.lidToDigits.set(remoteJid, targetD);
+            matchedTargetDigits = targetD;
+          }
         }
       }
 
-      // Privacy Shield: Only record/track chats that belong to the allowed target (Lu do Magalu)
+      // Privacy Shield: Only record/track chats that belong to the configured allowed target
       if (
         !isAllowedTargetChat(matchedTargetDigits, entry) &&
         !isAllowedTargetChat(remoteJid, entry)
@@ -1137,7 +1141,7 @@ const server = http.createServer(async (req, res) => {
       const rawChatId = String(body.chatId || "");
       if (!isAllowedTargetChat(rawChatId, entry)) {
         return sendJson(res, 403, {
-          error: `Personal Number Shield: Outbound message to '${rawChatId}' blocked by Bridge Hard Allowlist. Only Lu do Magalu (+5511974627106) is permitted.`,
+          error: `Personal Number Shield: Outbound message to '${rawChatId}' blocked by Bridge Target Allowlist. Configure TARGET_WHATSAPP_NUMBER or ALLOWED_TARGET_WA_SUFFIXES.`,
         });
       }
 

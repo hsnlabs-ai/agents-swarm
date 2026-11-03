@@ -491,7 +491,7 @@ const DEFAULT_GARDENS: GardenInstance[] = [
   {
     id: "sandbox",
     name: "Sandbox",
-    accessChannel: "WhatsApp (+5511974627106 · Lu do Magalu)",
+    accessChannel: "WhatsApp Sandbox",
     mission:
       "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de capabilities ao vínculo de conta, frete/Retira Loja e pós-venda.",
     beeCount: 1,
@@ -565,7 +565,7 @@ export const HiveWorkspace: React.FC = () => {
           const cleanAccess =
             dbGarden.access_channel && !dbGarden.access_channel.includes("magazineluiza")
               ? dbGarden.access_channel
-              : "WhatsApp (+5511974627106 · Lu do Magalu)";
+              : "WhatsApp Sandbox";
           const cleanMission =
             dbGarden.mission_description && !dbGarden.mission_description.includes("CUPOMLU")
               ? dbGarden.mission_description

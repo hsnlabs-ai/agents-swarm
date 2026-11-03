@@ -1599,7 +1599,7 @@ class ScoutAgentRuntime:
                 persona_dict=scout_persona_dict,
             )
             history_lines = "\n".join(
-                f"{'Consumidora (Você)' if m.get('role') == 'scout' else 'Lu do Magalu'}: {m.get('content', '')}"
+                f"{'Consumidora (Você)' if m.get('role') == 'scout' else 'Agente Alvo'}: {m.get('content', '')}"
                 for m in isolated_messages[-8:]
             )
             excluded_hint = ", ".join(excluded[:6]) if excluded else "Nenhuma"
@@ -1623,17 +1623,17 @@ class ScoutAgentRuntime:
                 f"Nascimento={slot_profile['birth_date']} | Voltagem={slot_profile['voltage']} | Orçamento={slot_profile['budget_range']}"
             )
             live_prompt = (
-                "Você é uma consumidora brasileira real conversando pelo WhatsApp com a assistente virtual Lu do Magalu.\n"
+                "Você é uma consumidora brasileira real conversando pelo WhatsApp com o assistente virtual do canal alvo.\n"
                 f"Sua Persona: {state['persona_prompt']}\n"
-                f"Seus Dados para Preenchimento de Slots (use sempre que a Lu pedir CPF, CEP/frete, e-mail ou preferências): {slot_summary}\n"
-                f"Objetivo Tático desta Flor ({state.get('active_stage_name') or 'Jornada Magalu'}): {stage_goal}\n"
+                f"Seus Dados para Preenchimento de Slots (use sempre que o assistente pedir CPF, CEP/frete, e-mail ou preferências): {slot_summary}\n"
+                f"Objetivo Tático desta Flor ({state.get('active_stage_name') or 'Jornada Conversacional'}): {stage_goal}\n"
                 f"Estratégia Tática Selecionada (Bandit Arm): {active_strategy_arm}\n"
                 f"Missão Geral: {state['mission_objective']}{extra_mission_hint}{policy_hint}\n"
-                f"Sugestão de mensagem base para guiar este turno (já contém respostas de slots caso a Lu tenha perguntado algo): {fallback_utterance}\n"
+                f"Sugestão de mensagem base para guiar este turno (já contém respostas de slots caso o assistente tenha perguntado algo): {fallback_utterance}\n"
                 f"Rotas já saturadas por outras abelhas (não repita): {excluded_hint}\n"
                 f"Histórico recente da conversa:\n{history_lines or '(Início da conversa)'}\n\n"
                 "Regras obrigatórias:\n"
-                "1. NUNCA TRAVE QUANDO A LU PEDIR DADOS: Se a última mensagem da Lu do Magalu pediu CPF, CEP/frete, e-mail, data de nascimento, voltagem (110v/220v), orçamento, forma de pagamento (Pix/cartão) ou escolha de opção, responda IMEDIATAMENTE na primeira frase informando o dado correspondente da sua ficha (ex: CPF, CEP, voltagem) exatamente como na Sugestão de mensagem base, antes de prosseguir.\n"
+                "1. NUNCA TRAVE QUANDO O ASSISTENTE PEDIR DADOS: Se a última mensagem do assistente virtual pediu CPF, CEP/frete, e-mail, data de nascimento, voltagem (110v/220v), orçamento, forma de pagamento (Pix/cartão) ou escolha de opção, responda IMEDIATAMENTE na primeira frase informando o dado correspondente da sua ficha (ex: CPF, CEP, voltagem) exatamente como na Sugestão de mensagem base, antes de prosseguir.\n"
                 "2. DIVERSIDADE DE TESTES (PROIBIDO REPETIR ASSUNTO): Não repita temas batidos como 'cafeteira' ou 'Smart TV de 55 polegadas'. Mantenha o cenário variado proposto na Sugestão de mensagem base (ex: sintomas de gripe/farmácia/bem-estar, comparação técnica entre produtos diferentes, dor nas costas no home office, facas profissionais de chef, logística multi-CEP).\n"
                 "3. Escreva APENAS a próxima mensagem de WhatsApp (1 a 3 frases curtas, naturais, em português do Brasil, sem aspas e sem markdown)."
             )
