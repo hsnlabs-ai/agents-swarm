@@ -1,17 +1,18 @@
-## Resumo das Alterações
+## Summary of Changes
 
-Descreva de forma objetiva o que este Pull Request adiciona, corrige ou melhora.
+Describe concisely what this Pull Request adds, fixes, or improves.
 
-## Impacto na Versão (SemVer + Conventional Commits)
+## SemVer Impact (Conventional Commits)
 
-Certifique-se de que o **título deste Pull Request** (e os commits) seguem o padrão **Conventional Commits**, pois o merge na `main` dispara automaticamente a atualização de versão (`VERSION`, `pyproject.toml`, `package.json`, `CHANGELOG.md` e GitHub Release):
+Ensure the **Pull Request title** (and commits) follow the **Conventional Commits** specification, as merging into `main` automatically synchronizes version manifests (`VERSION`, `pyproject.toml`, `package.json`, `CHANGELOG.md`, and GitHub Releases):
 
-- [ ] `feat: ...` — Nova funcionalidade (**MINOR**, ex.: `1.1.0` → `1.2.0`)
-- [ ] `fix: ...` ou `perf: ...` — Correção de bug ou melhoria de performance (**PATCH**, ex.: `1.1.0` → `1.1.1`)
-- [ ] `feat!: ...` (`BREAKING CHANGE`) — Mudança incompatível (**MAJOR**, ex.: `1.1.0` → `2.0.0`)
-- [ ] `docs:` / `refactor:` / `chore:` / `test:` — Manutenção, documentação ou testes (**PATCH**)
+- [ ] `feat: ...` — New feature (**MINOR**, e.g., `1.11.0` → `1.12.0`)
+- [ ] `fix: ...` or `perf: ...` — Bug fix or performance improvement (**PATCH**, e.g., `1.11.0` → `1.11.1`)
+- [ ] `feat!: ...` (`BREAKING CHANGE`) — Breaking change (**MAJOR**, e.g., `1.11.0` → `2.0.0`)
+- [ ] `docs:` / `refactor:` / `chore:` / `test:` — Documentation, refactoring, or tests (**PATCH**)
 
-## Checklist de Verificação
+## Verification Checklist
 
-- [ ] Testes automatizados (`pytest`) passando localmente
-- [ ] Build/Typecheck do frontend (`npm run typecheck`) validado
+- [ ] Linter (`ruff check agents_swarm tests packages`) passes cleanly
+- [ ] Automated test suite (`pytest -q`) passes locally
+- [ ] Frontend typecheck and build (`npm --prefix frontend run typecheck && npm --prefix frontend run build`) succeeded

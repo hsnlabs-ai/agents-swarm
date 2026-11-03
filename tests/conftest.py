@@ -18,12 +18,21 @@ def isolate_test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env_file = tmp_path / ".env.test"
     monkeypatch.setenv("HIVE_ENV_FILE", str(env_file))
     monkeypatch.setenv("HIVE_MASTER_KEY", "test-master-passphrase-for-fernet")
+    monkeypatch.setenv("HIVE_API_KEY", "")
     monkeypatch.setenv("AI_PROVIDER", "local_simulation")
     monkeypatch.setenv("TRANSPORT_MODE", "SIMULATED")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("GCP_PROJECT_ID", "")
     monkeypatch.setenv("TARGET_WHATSAPP_NUMBER", "")
     monkeypatch.setenv("LU_MAGALU_WHATSAPP_NUMBER", "")
+    monkeypatch.setenv(
+        "GENAI_MODEL_EMBEDDING",
+        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    )
+    monkeypatch.setenv(
+        "LOCAL_EMBEDDING_MODEL",
+        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    )
 
 
 @pytest.fixture

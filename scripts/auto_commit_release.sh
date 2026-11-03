@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Agents Swarm — Auto-Versionamento SemVer + Changelog + Commit Automático
+# Agents Swarm — SemVer Auto-Bump + Changelog + Automated Release Commit
 #
-# Uso:
-#   ./scripts/auto_commit_release.sh "descrição da mudança" [--push]
+# Usage:
+#   ./scripts/auto_commit_release.sh "change description" [--push] [--no-promote]
 #
-# O que este script faz sozinho:
-# 1. Detecta o prefixo Conventional Commits (feat:, fix:, docs:, etc.) se omitido
-# 2. Calcula a próxima versão SemVer (MAJOR, MINOR ou PATCH) a partir de VERSION
-# 3. Sincroniza VERSION, pyproject.toml, package.json e __init__.py
-# 4. Atualiza o CHANGELOG.md automaticamente com a data de hoje
-# 5. Faz git add + git commit + git tag vX.Y.Z (e git push se --push for passado)
-# 6. Promove automaticamente para a instância Stable (~/Apps/agents-swarm-stable -> :8090 / :5173)
+# What this script automates:
+# 1. Detects Conventional Commits prefix (feat:, fix:, docs:, etc.) if omitted
+# 2. Computes the next SemVer version (MAJOR, MINOR, or PATCH) from VERSION
+# 3. Synchronizes VERSION, pyproject.toml (root + packages), package.json & __init__.py
+# 4. Updates CHANGELOG.md automatically with today's ISO date
+# 5. Runs git add + git commit + git tag vX.Y.Z (and git push if --push is passed)
+# 6. Promotes automatically to Stable on macOS (~/Apps/agents-swarm-stable -> :8090 / :5173)
 # ==============================================================================
 set -euo pipefail
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls "$HOME/.nvm/versions/node" 2>/dev/null | tail -n 1)/bin:$PATH"
 
 ROOT_DIR="$(cd -L "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -L)"
 cd "$ROOT_DIR"
@@ -23,7 +25,7 @@ PUSH_FLAG="${2:-}"
 PROMOTE_FLAG="${3:-}"
 
 if [[ -z "$RAW_MSG" ]]; then
-  RAW_MSG="feat: atualiza funcionalidades do Agents Swarm"
+  RAW_MSG="feat: update Agents Swarm features"
 fi
 
 PATTERN='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9_./-]+\))?!?: .+'
@@ -99,25 +101,40 @@ PYEOF
 
 ./scripts/sync_version.sh "$NEXT_VERSION"
 
-# Se ainda não houver arquivos em stage, adiciona os arquivos rastreados modificados
+# Stage all modified and untracked workspace files (respecting .gitignore) if none are currently staged
 if git diff --cached --quiet; then
-  git add -u
+  git add -A
 fi
 
-# Sempre inclui os manifestos de versão e o CHANGELOG.md no commit
-git add VERSION CHANGELOG.md pyproject.toml agents_swarm/__init__.py frontend/package.json whatsapp_bridge/package.json whatsapp_bridge/package-lock.json
+# Always include version manifests and CHANGELOG.md in the release commit
+MANIFEST_FILES=(
+  VERSION
+  CHANGELOG.md
+  pyproject.toml
+  packages/honeycomb-protocol/pyproject.toml
+  packages/swarm-self-healing/pyproject.toml
+  packages/stigmergy-mesh/pyproject.toml
+  agents_swarm/__init__.py
+  frontend/package.json
+  whatsapp_bridge/package.json
+  whatsapp_bridge/package-lock.json
+)
+if [[ -f "$ROOT_DIR/frontend/package-lock.json" ]]; then
+  MANIFEST_FILES+=(frontend/package-lock.json)
+fi
+git add "${MANIFEST_FILES[@]}"
 
 git commit -m "$COMMIT_MSG"
 git tag -f -a "v${NEXT_VERSION}" -m "Release v${NEXT_VERSION}"
 
-echo "✅ Commit realizado e versão atualizada automaticamente para v${NEXT_VERSION}!"
+echo "✅ Commit created and version automatically bumped to v${NEXT_VERSION}!"
 
-if [[ "$PUSH_FLAG" != "--no-promote" && "$PROMOTE_FLAG" != "--no-promote" && -x "$ROOT_DIR/scripts/promote.sh" ]]; then
-  echo "🔄 Promovendo v${NEXT_VERSION} automaticamente para a instância Stable (:8090 / :5173)..."
+if [[ "$(uname -s 2>/dev/null || echo 'Unknown')" == "Darwin" && "$PUSH_FLAG" != "--no-promote" && "$PROMOTE_FLAG" != "--no-promote" && -x "$ROOT_DIR/scripts/promote.sh" ]]; then
+  echo "🔄 Promoting v${NEXT_VERSION} automatically to Stable instance (:8090 / :5173)..."
   "$ROOT_DIR/scripts/promote.sh"
 fi
 
 if [[ "$PUSH_FLAG" == "--push" || "$PROMOTE_FLAG" == "--push" ]]; then
   git push origin HEAD --follow-tags
-  echo "🚀 Código e tag v${NEXT_VERSION} enviados para o GitHub!"
+  echo "🚀 Code and tag v${NEXT_VERSION} pushed to GitHub!"
 fi

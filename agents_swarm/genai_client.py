@@ -33,6 +33,7 @@ class GenAIGateway:
         self.settings = settings or HiveSettings()
         self.idempotency_guard = idempotency_guard
         self._client: genai.Client | None = None
+        self._live_model_fallbacks: dict[str, str] = {}
         self.embedding_engine: LocalEmbeddingEngine = (
             embedding_engine
             or get_embedding_engine(
@@ -129,6 +130,7 @@ class GenAIGateway:
             model or self.settings.genai_model_flash,
             fallback_alias="gemini-flash-latest",
         )
+        selected_model = self._live_model_fallbacks.get(selected_model, selected_model)
         fallback_latest = (
             "gemini-pro-latest"
             if "pro" in selected_model.lower()
@@ -150,6 +152,7 @@ class GenAIGateway:
             if "429" in msg or "quota" in msg or "resource_exhausted" in msg:
                 raise GenAIQuotaExceededError(str(exc)) from exc
             if ("404" in msg or "not found" in msg) and selected_model != fallback_latest:
+                self._live_model_fallbacks[selected_model] = fallback_latest
                 try:
                     client = self._get_client()
                     resp = await client.aio.models.generate_content(

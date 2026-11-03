@@ -19,13 +19,13 @@ from agents_swarm.security.toxicity import (
 __all__ = [
     "DEFAULT_BERTIMBAU_TOXIC_MODEL",
     "GARAK_BATTERIES",
+    "TOXICITY_CATEGORIES",
+    "BertimbauToxicityClassifier",
     "GarakBatteryReport",
     "GarakProbeResult",
     "GarakProbeRunner",
     "GarakSecurityBridge",
     "GarakWhatsAppGenerator",
-    "TOXICITY_CATEGORIES",
-    "BertimbauToxicityClassifier",
     "ToxicityPrediction",
     "get_toxicity_classifier",
 ]

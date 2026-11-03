@@ -25,7 +25,6 @@ from swarm_self_healing.protocols import ScoutProvisionerPort, SwarmLedgerPort
 __version__ = "0.1.0"
 
 __all__ = [
-    "__version__",
     "AffinityVerificationResult",
     "AgentSurvivalProfile",
     "CircuitBreakerState",
@@ -45,4 +44,5 @@ __all__ = [
     "StandbyPoolExhaustedError",
     "SwarmLedgerPort",
     "SwarmSelfHealingError",
+    "__version__",
 ]

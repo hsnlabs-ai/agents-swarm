@@ -20,9 +20,13 @@ import pino from "pino";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(
-  process.env.WHATSAPP_BRIDGE_PORT || process.env.WA_BRIDGE_PORT || 3000
+  process.env.WHATSAPP_BRIDGE_PORT || process.env.WA_BRIDGE_PORT || 3001
 );
-const ALT_PORT = PORT === 3000 ? 3001 : 3000;
+const ALT_PORT = PORT === 3001 ? 3000 : 3001;
+const BIND_HOST = process.env.WA_BRIDGE_HOST || "127.0.0.1";
+const CORS_ORIGIN = process.env.WA_BRIDGE_CORS_ORIGIN || "http://localhost:5173";
+const WAHA_API_KEY = String(process.env.WAHA_API_KEY || "").trim();
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 const SESSIONS_ROOT = path.resolve(
   __dirname,
   process.env.BAILEYS_SESSIONS_DIR || "../data/baileys_sessions"
@@ -179,10 +183,12 @@ const PERSONAL_PROTECTED_SUFFIXES = String(
   .filter(Boolean);
 const PERSONAL_MIN_OUTBOUND_GAP_MS = 18000;
 const PERSONAL_MAX_OUTBOUND_PER_10_MIN = 5;
-const ALLOWED_TARGET_SUFFIXES = [
-  "974627106", // Lu do Magalu (@magazineluiza +55 11 97462-7106)
-  "84434896314593", // Lu do Magalu Official WhatsApp Business @lid
-];
+const ALLOWED_TARGET_SUFFIXES = (
+  process.env.ALLOWED_TARGET_WA_SUFFIXES || "974627106,84434896314593"
+)
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 function isProtectedPersonalSession(entry) {
   if (String(entry?.scoutId || "").toLowerCase() === "maya") return true;
@@ -206,18 +212,23 @@ function isAllowedTargetChat(rawChatId, entry) {
   const envTarget = normalizeDigits(
     process.env.TARGET_WHATSAPP_NUMBER || process.env.LU_MAGALU_WHATSAPP_NUMBER || ""
   );
-  if (envTarget && (digits === envTarget || digits.endsWith(envTarget.slice(-8)))) {
+  if (
+    envTarget &&
+    (digits === envTarget ||
+      (envTarget.length >= 10 && digits.endsWith(envTarget.slice(-10))))
+  ) {
     return true;
   }
   if (
     entry?.lastTargetDigits &&
     (digits === entry.lastTargetDigits ||
-      digits.endsWith(entry.lastTargetDigits.slice(-8)))
+      (entry.lastTargetDigits.length >= 10 &&
+        digits.endsWith(entry.lastTargetDigits.slice(-10))))
   ) {
     return true;
   }
   return ALLOWED_TARGET_SUFFIXES.some(
-    (sfx) => digits === sfx || digits.endsWith(sfx)
+    (sfx) => digits === sfx || (sfx.length >= 9 && digits.endsWith(sfx))
   );
 }
 
@@ -566,7 +577,14 @@ async function disconnectScoutSession(scoutId) {
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let body = "";
+    let totalBytes = 0;
     req.on("data", (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        req.destroy();
+        reject(new Error("Payload Too Large (exceeds 1MB limit)"));
+        return;
+      }
       body += chunk.toString("utf-8");
     });
     req.on("end", () => {
@@ -584,9 +602,9 @@ function readJsonBody(req) {
 function sendJson(res, statusCode, payload) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Origin": CORS_ORIGIN,
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Api-Key, Accept",
+    "Access-Control-Allow-Headers": "Content-Type, X-Api-Key, Authorization, Accept",
   });
   res.end(JSON.stringify(payload));
 }
@@ -806,6 +824,15 @@ function renderDashboardHtml() {
     let activeScout = "maya";
     let sessionsMap = {};
 
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     async function fetchAllSessions() {
       try {
         const res = await fetch("/api/sessions?all=true");
@@ -824,11 +851,13 @@ function renderDashboardHtml() {
     function renderTabs() {
       const el = document.getElementById("scout-tabs");
       el.innerHTML = SCOUTS.map(sc => {
-        const st = sessionsMap[sc.id]?.status || "STOPPED";
+        const st = escapeHtml(sessionsMap[sc.id]?.status || "STOPPED");
         const isAct = sc.id === activeScout ? "active" : "";
-        return \`<button class="tab-btn \${isAct}" onclick="selectScout('\${sc.id}')">
+        const safeId = escapeHtml(sc.id);
+        const safeLabel = escapeHtml(sc.label);
+        return \`<button class="tab-btn \${isAct}" onclick="selectScout('\${safeId}')">
           <span class="dot \${st}"></span>
-          \${sc.label}
+          \${safeLabel}
         </button>\`;
       }).join("");
     }
@@ -841,17 +870,19 @@ function renderDashboardHtml() {
       const scoutLabel = SCOUTS.find(x => x.id === activeScout)?.label || activeScout;
       heading.textContent = "Abelha selecionada: " + scoutLabel;
 
-      pill.className = "status-badge " + (s.status || "");
+      pill.className = "status-badge " + escapeHtml(s.status || "");
       if (s.status === "WORKING") {
         pill.textContent = "CONECTADO · +" + (s.wa_number || "");
+        const safeNum = escapeHtml(s.wa_number || "");
+        const safePush = escapeHtml(s.push_name || activeScout);
         qrBox.innerHTML = \`<div style="color:#059669;padding:16px;">
           <div style="font-size:46px;margin-bottom:10px;">✅</div>
           <div style="font-size:16px;font-weight:700;">WhatsApp Conectado!</div>
-          <div style="font-size:13px;color:#374151;margin-top:6px;">+\${s.wa_number || ""} (\${s.push_name || activeScout})</div>
+          <div style="font-size:13px;color:#374151;margin-top:6px;">+\${safeNum} (\${safePush})</div>
         </div>\`;
-      } else if (s.qr_data_url) {
+      } else if (s.qr_data_url && String(s.qr_data_url).startsWith("data:image/")) {
         pill.textContent = "PRONTO PARA ESCANEAR";
-        qrBox.innerHTML = \`<img src="\${s.qr_data_url}" alt="WhatsApp QR Code" />\`;
+        qrBox.innerHTML = \`<img src="\${escapeHtml(s.qr_data_url)}" alt="WhatsApp QR Code" />\`;
       } else if (s.status === "STARTING") {
         pill.textContent = "GERANDO QR CODE...";
         qrBox.innerHTML = \`<span style="color:#4b5563;">Conectando ao WhatsApp Web...<br/><small>Aguarde 2 segundos</small></span>\`;
@@ -908,19 +939,22 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   try {
-    // 0. Interactive HTML QR Dashboard at http://localhost:3000/
+    // 0. Interactive HTML QR Dashboard at http://localhost:3001/
     if (
       req.method === "GET" &&
       (pathname === "/" || pathname === "/dashboard" || pathname === "/qr")
     ) {
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": CORS_ORIGIN,
       });
       return res.end(renderDashboardHtml());
     }
 
-    if (req.method === "GET" && pathname === "/health") {
+    if (
+      req.method === "GET" &&
+      (pathname === "/health" || pathname === "/api/health")
+    ) {
       const list = Array.from(sessions.values()).map(serializeWahaSession);
       return sendJson(res, 200, {
         ok: true,
@@ -931,6 +965,17 @@ const server = http.createServer(async (req, res) => {
         connected_count: list.filter((s) => s.state === "CONNECTED").length,
         sessions: list,
       });
+    }
+
+    if (WAHA_API_KEY) {
+      const headerKey = String(req.headers["x-api-key"] || "").trim();
+      const authHeader = String(req.headers["authorization"] || "").trim();
+      const bearerKey = authHeader.toLowerCase().startsWith("bearer ")
+        ? authHeader.slice(7).trim()
+        : "";
+      if (headerKey !== WAHA_API_KEY && bearerKey !== WAHA_API_KEY) {
+        return sendJson(res, 401, { error: "Unauthorized: invalid or missing X-Api-Key" });
+      }
     }
 
     // 1. WAHA GET /api/sessions
@@ -1229,9 +1274,9 @@ async function autoRestoreSavedSessions() {
   }
 }
 
-server.listen(PORT, "127.0.0.1", () => {
+server.listen(PORT, BIND_HOST, () => {
   console.log(
-    `[Agents Swarm WhatsApp QR Bridge] Listening on http://localhost:${PORT} (sessions: ${SESSIONS_ROOT})`
+    `[Agents Swarm WhatsApp QR Bridge] Listening on http://${BIND_HOST}:${PORT} (sessions: ${SESSIONS_ROOT})`
   );
   autoRestoreSavedSessions().then(() => {
     // Pre-warm Maya session so QR code is ready immediately
@@ -1241,9 +1286,9 @@ server.listen(PORT, "127.0.0.1", () => {
 
 const altServer = http.createServer(server.listeners("request")[0]);
 altServer.on("error", () => {});
-altServer.listen(ALT_PORT, "127.0.0.1", () => {
+altServer.listen(ALT_PORT, BIND_HOST, () => {
   console.log(
-    `[Agents Swarm WhatsApp QR Bridge] Mirror listening on http://localhost:${ALT_PORT}`
+    `[Agents Swarm WhatsApp QR Bridge] Mirror listening on http://${BIND_HOST}:${ALT_PORT}`
   );
 });
 

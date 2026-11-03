@@ -3,7 +3,6 @@
 import time
 
 import pytest
-
 from swarm_self_healing import (
     AgentSurvivalProfile,
     HomeostasisController,

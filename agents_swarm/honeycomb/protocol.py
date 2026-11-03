@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -13,6 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 HONEYCOMB_PROTOCOL_VERSION = "1.0.0"
 DEFAULT_PROTOCOL_VERSION = HONEYCOMB_PROTOCOL_VERSION
+
+
+def _resolve_signing_secret(secret_key: str | None = None) -> bytes:
+    """Resolve the HMAC signing secret from parameter or HIVE_MASTER_KEY environment."""
+    raw = (
+        secret_key
+        or os.environ.get("HIVE_MASTER_KEY")
+        or "dev-default-32-byte-secret-passphrase-for-hive"
+    ).strip()
+    return raw.encode("utf-8")
 
 
 def utc_now_iso() -> str:
@@ -64,8 +76,10 @@ def generate_resume_token(
     turn_index: int = 0,
     target_scope_hash: str = "",
     state_snapshot: dict[str, Any] | None = None,
+    *,
+    secret_key: str | None = None,
 ) -> str:
-    """Generate a deterministic, integrity-signed resume token for paused missions."""
+    """Generate a deterministic, HMAC-SHA256 signed resume token for paused missions."""
     issued_at = utc_now_iso()
     token_body: dict[str, Any] = {
         "v": HONEYCOMB_PROTOCOL_VERSION,
@@ -80,12 +94,13 @@ def generate_resume_token(
         token_body["state"] = state_snapshot
     raw_json = json.dumps(token_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
     b64_body = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
-    sig = hashlib.sha256(raw_json).hexdigest()[:16]
+    key_bytes = _resolve_signing_secret(secret_key)
+    sig = hmac.new(key_bytes, raw_json, hashlib.sha256).hexdigest()[:16]
     return f"hcrt1.{b64_body}.{sig}"
 
 
-def parse_resume_token(token: str) -> dict[str, Any]:
-    """Decode and verify a Honeycomb resume token created by `generate_resume_token`."""
+def parse_resume_token(token: str, *, secret_key: str | None = None) -> dict[str, Any]:
+    """Decode and verify an HMAC-SHA256 signed Honeycomb resume token created by `generate_resume_token`."""
     if not token or not isinstance(token, str):
         raise ValueError("Resume token must be a non-empty string.")
     parts = token.strip().split(".")
@@ -97,8 +112,13 @@ def parse_resume_token(token: str) -> dict[str, Any]:
         raw_json = base64.urlsafe_b64decode((b64_body + padding).encode("ascii"))
     except Exception as exc:
         raise ValueError(f"Malformed base64 payload in resume token: {exc}") from exc
-    actual_sig = hashlib.sha256(raw_json).hexdigest()[:16]
-    if actual_sig != expected_sig:
+    key_bytes = _resolve_signing_secret(secret_key)
+    hmac_sig = hmac.new(key_bytes, raw_json, hashlib.sha256).hexdigest()[:16]
+    legacy_sig = hashlib.sha256(raw_json).hexdigest()[:16]
+    if not (
+        hmac.compare_digest(hmac_sig, expected_sig)
+        or (secret_key is None and hmac.compare_digest(legacy_sig, expected_sig))
+    ):
         raise ValueError("Resume token integrity signature mismatch.")
     decoded = json.loads(raw_json.decode("utf-8"))
     if not isinstance(decoded, dict):
@@ -398,3 +418,20 @@ class HoneycombEnvelope(BaseModel):
             or item in HoneycombPayload.model_fields
             or item in self.payload.properties
         )
+
+
+try:
+    from honeycomb_protocol.protocol import (  # noqa: F401
+        DEFAULT_PROTOCOL_VERSION,
+        HONEYCOMB_PROTOCOL_VERSION,
+        HoneycombEdge,
+        HoneycombEnvelope,
+        HoneycombEnvelopeHeader,
+        HoneycombPayload,
+        compute_target_scope_hash,
+        generate_resume_token,
+        parse_resume_token,
+        utc_now_iso,
+    )
+except ImportError:
+    pass

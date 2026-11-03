@@ -76,6 +76,7 @@ class HoneycombLedger:
         self.read_pool_size = max(1, read_pool_size)
         self._write_lock = asyncio.Lock()
         self._read_semaphore = asyncio.Semaphore(self.read_pool_size)
+        self._read_pools: dict[int, list[aiosqlite.Connection]] = {}
         self._subscribers: list[EventSubscriber] = []
         self.reflex_bus = reflex_bus or SwarmReflexBus()
         self.idempotency_guard = HoneycombIdempotencyGuard(ledger=self)
@@ -111,7 +112,9 @@ class HoneycombLedger:
 
     async def _connect(self, query_only: bool = False) -> aiosqlite.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = await aiosqlite.connect(str(self.db_path), timeout=5.0)
+        conn = aiosqlite.connect(str(self.db_path), timeout=5.0)
+        conn.daemon = True
+        conn = await conn
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA journal_mode=WAL;")
         await conn.execute("PRAGMA synchronous=NORMAL;")
@@ -123,19 +126,38 @@ class HoneycombLedger:
             await conn.execute("PRAGMA query_only=ON;")
         return conn
 
+    async def _drain_read_pools(self) -> None:
+        """Close all pooled query_only connections across event loops."""
+        for pool in list(self._read_pools.values()):
+            while pool:
+                conn = pool.pop()
+                with contextlib.suppress(Exception):
+                    await conn.close()
+        self._read_pools.clear()
+
     @asynccontextmanager
     async def _read_conn(self) -> AsyncIterator[aiosqlite.Connection]:
-        """Acquire one slot from the 4-reader pool with PRAGMA query_only=ON."""
+        """Acquire one reusable slot from the 4-reader pool with PRAGMA query_only=ON."""
         async with self._read_semaphore:
-            conn = await self._connect(query_only=True)
+            loop_id = id(asyncio.get_running_loop())
+            pool = self._read_pools.setdefault(loop_id, [])
+            conn = pool.pop() if pool else await self._connect(query_only=True)
+            healthy = True
             try:
                 yield conn
+            except Exception:
+                healthy = False
+                raise
             finally:
-                await conn.close()
+                if healthy and len(pool) < self.read_pool_size:
+                    pool.append(conn)
+                else:
+                    with contextlib.suppress(Exception):
+                        await conn.close()
 
     async def close(self) -> None:
-        """No-op compatibility hook; reader connections release immediately after each query."""
-        return
+        """Close all pooled reader connections cleanly."""
+        await self._drain_read_pools()
 
     async def initialize(self) -> None:
         """Initialize the SQLite WAL schema and default singleton hive_config row."""
@@ -241,6 +263,7 @@ class HoneycombLedger:
         if normalized_mode not in {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}:
             normalized_mode = "RESTART"
         async with self._write_lock:
+            await self._drain_read_pools()
             conn = await self._connect()
             try:
                 async with conn.execute(
@@ -694,8 +717,8 @@ class HoneycombLedger:
         """Select the next tactical strategy arm using Contextual UCB1 with Cross-Zone Reward Transfer."""
         from agents_swarm.scouts.graph import (
             BANDIT_ARM_IDS,
-            ScoutAgentRuntime,
             TACTICAL_BANDIT_ARMS_PT,
+            ScoutAgentRuntime,
         )
 
         gardens = await self.list_gardens()
@@ -2825,20 +2848,16 @@ class HoneycombLedger:
         }
 
     async def get_marketplace_garden(self, entry_id: str) -> dict[str, Any] | None:
-        conn = await self._connect()
-        try:
-            async with conn.execute(
-                """
+        async with self._read_conn() as conn, conn.execute(
+            """
                 SELECT * FROM marketplace_gardens
                 WHERE entry_id = ? OR whatsapp_e164 = ?
                 LIMIT 1
                 """,
-                (entry_id, entry_id),
-            ) as cur:
-                row = await cur.fetchone()
-                return self._row_to_marketplace_entry(row) if row else None
-        finally:
-            await conn.close()
+            (entry_id, entry_id),
+        ) as cur:
+            row = await cur.fetchone()
+            return self._row_to_marketplace_entry(row) if row else None
 
     async def list_marketplace_gardens(
         self,
@@ -2857,20 +2876,16 @@ class HoneycombLedger:
         clamped_page = max(1, int(page))
         clamped_size = max(1, min(50, int(page_size)))
 
-        conn = await self._connect()
-        try:
-            async with conn.execute(
-                """
+        async with self._read_conn() as conn, conn.execute(
+            """
                 SELECT * FROM marketplace_gardens
                 ORDER BY
                     CASE WHEN homologation_status = 'HOMOLOGATED' THEN 0 ELSE 1 END ASC,
                     CASE WHEN access_barrier = 'PUBLIC_OPEN' THEN 0 ELSE 1 END ASC,
                     company_name ASC
                 """
-            ) as cur:
-                all_rows = await cur.fetchall()
-        finally:
-            await conn.close()
+        ) as cur:
+            all_rows = await cur.fetchall()
 
         all_items = [self._row_to_marketplace_entry(r) for r in all_rows]
 
@@ -2937,8 +2952,7 @@ class HoneycombLedger:
 
         total_filtered = len(filtered)
         total_pages = max(1, (total_filtered + clamped_size - 1) // clamped_size)
-        if clamped_page > total_pages:
-            clamped_page = total_pages
+        clamped_page = min(clamped_page, total_pages)
         start_idx = (clamped_page - 1) * clamped_size
         end_idx = start_idx + clamped_size
         page_items = filtered[start_idx:end_idx]

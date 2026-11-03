@@ -1,7 +1,6 @@
 """Tests for HeatPolicy: discrete deltas, [0.0, 1.0] saturation clamping, and thermal hysteresis."""
 
 import pytest
-
 from swarm_self_healing import HeatPolicy, ScoutState
 
 

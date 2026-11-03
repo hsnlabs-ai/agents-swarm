@@ -32,6 +32,7 @@ logs/
 .waha_sessions/
 .baileys_sessions/
 data/baileys_sessions/
+data/whatsapp_sessions/
 frontend/data/
 *.db
 *.sqlite3
@@ -43,8 +44,9 @@ data/*.sqlite3-shm
 data/.signal_cache/
 .signal_cache/
 
-# Local Obsidian private notes & internal drafts
-01_Ideias_Internas_Hugo/
+# Local private notes & internal drafts
+*_Ideias_Internas_*/
+*_internal/
 notes/
 .obsidian/
 

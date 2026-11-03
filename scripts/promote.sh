@@ -12,6 +12,10 @@
 # ==============================================================================
 set -euo pipefail
 
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls "$HOME/.nvm/versions/node" 2>/dev/null | tail -n 1)/bin:$PATH"
+NODE_BIN="$(command -v node)"
+NPM_BIN="$(command -v npm)"
+
 DEV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VAULT_DIR="$HOME/.agents-swarm"
 STABLE_DIR="$HOME/Apps/agents-swarm-stable"
@@ -19,13 +23,18 @@ ROLLBACK_DIR="$HOME/Apps/agents-swarm-rollback"
 UID_NUM="$(id -u)"
 RESTART_BRIDGE="${1:-}"
 
+DEV_PYTHON="$DEV_DIR/.venv/bin/python"
+if [[ ! -x "$DEV_PYTHON" ]]; then
+  DEV_PYTHON="$(command -v python3)"
+fi
+
 mkdir -p "$VAULT_DIR"
 
 echo "🚀 [Promote] Iniciando promoção segura de Dev ($DEV_DIR) -> Stable ($STABLE_DIR)..."
 
 # 1. Run test suite in Dev
 echo "🧪 [1/6] Executando suíte de testes (pytest)..."
-if ! (cd "$DEV_DIR" && PYTHONPATH="$DEV_DIR" "$DEV_DIR/.venv/bin/python" -m pytest -q); then
+if ! (cd "$DEV_DIR" && PYTHONPATH="$DEV_DIR" "$DEV_PYTHON" -m pytest -q); then
   echo "❌ [ABORTADO] Testes falharam no ambiente Dev! A instância Stable (:8090) não foi tocada."
   exit 1
 fi
@@ -69,14 +78,19 @@ fi
 echo "🛡️  [3/6] Salvando cópia de rollback em $ROLLBACK_DIR..."
 if [[ -d "$STABLE_DIR" ]]; then
   mkdir -p "$ROLLBACK_DIR"
-  rsync -a --delete "$STABLE_DIR/" "$ROLLBACK_DIR/"
+  rsync -a --delete \
+    --exclude=".venv" \
+    --exclude="01_Ideias_Internas_Hugo" \
+    "$STABLE_DIR/" "$ROLLBACK_DIR/"
 fi
 
 # 4. Sync Dev -> Stable
 echo "📦 [4/6] Sincronizando código validado para $STABLE_DIR..."
 rsync -a --delete \
   --exclude=".git" \
+  --exclude=".venv" \
   --exclude=".env" \
+  --exclude="01_Ideias_Internas_Hugo" \
   --exclude="data/*.sqlite3*" \
   --exclude="data/baileys_sessions" \
   --exclude=".waha_sessions" \
@@ -92,7 +106,7 @@ if [[ -n "$STABLE_PTH" ]]; then
 fi
 
 echo "🔨 [5/6] Compilando Frontend Stable (vite build)..."
-(cd "$STABLE_DIR/frontend" && /usr/local/bin/npm run build --silent)
+(cd "$STABLE_DIR/frontend" && "$NPM_BIN" run build --silent)
 
 if [[ "$MAC_APP_CHANGED" -eq 1 && -d "/Applications/Agents Swarm.app" ]]; then
   echo "🍎 Atualizando binário do aplicativo nativo (/Applications/Agents Swarm.app)..."

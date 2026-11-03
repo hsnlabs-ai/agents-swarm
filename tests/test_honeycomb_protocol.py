@@ -1,6 +1,7 @@
 """Unit and integration tests for the Honeycomb Agent Coordination Protocol (HACP)."""
 
 import uuid
+
 import pytest
 from pydantic import ValidationError
 
@@ -14,7 +15,6 @@ from agents_swarm.honeycomb.protocol import (
     HoneycombEnvelope,
     HoneycombPayload,
     compute_target_scope_hash,
-    generate_resume_token,
     parse_resume_token,
 )
 from agents_swarm.honeycomb.reflex_bus import (

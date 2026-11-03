@@ -12,7 +12,6 @@ from swarm_self_healing.exceptions import (
 )
 from swarm_self_healing.models import (
     AgentSurvivalProfile,
-    CircuitBreakerState,
     HomeostasisTickSummary,
     ScoutState,
 )

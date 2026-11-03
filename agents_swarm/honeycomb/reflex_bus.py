@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import hmac
+import os
 import time
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
@@ -115,14 +117,45 @@ def _compute_scoped_grant_token(
     responder_agent_id: str,
     authorized_scopes: list[str],
     advertised_capabilities: list[str],
+    *,
+    secret_key: str | None = None,
 ) -> str:
-    """Compute a deterministic capability grant token for a dynamic handshake."""
+    """Compute an HMAC-SHA256 signed capability grant token for a dynamic handshake."""
     canonical = (
         f"{session_id}|{source_agent_id}|{responder_agent_id}|"
         f"{','.join(sorted(authorized_scopes))}|{','.join(sorted(advertised_capabilities))}"
     )
-    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+    key_bytes = (
+        secret_key
+        or os.environ.get("HIVE_MASTER_KEY")
+        or "dev-default-32-byte-secret-passphrase-for-hive"
+    ).strip().encode("utf-8")
+    digest = hmac.new(key_bytes, canonical.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     return f"hcgrant1.{digest}"
+
+
+def verify_scoped_grant_token(
+    token: str,
+    session_id: str,
+    source_agent_id: str,
+    responder_agent_id: str,
+    authorized_scopes: list[str],
+    advertised_capabilities: list[str],
+    *,
+    secret_key: str | None = None,
+) -> bool:
+    """Constant-time verification of an `hcgrant1.` scoped capability grant token."""
+    if not token or not isinstance(token, str):
+        return False
+    expected = _compute_scoped_grant_token(
+        session_id=session_id,
+        source_agent_id=source_agent_id,
+        responder_agent_id=responder_agent_id,
+        authorized_scopes=authorized_scopes,
+        advertised_capabilities=advertised_capabilities,
+        secret_key=secret_key,
+    )
+    return hmac.compare_digest(token.strip(), expected)
 
 
 class HoneycombHandshake:
@@ -652,3 +685,23 @@ class SwarmReflexBus:
             resume_token=resume_token,
             background=background,
         )
+
+
+try:
+    from honeycomb_protocol.reflex_bus import (  # noqa: F401
+        HONEYCOMB_DOUBLE_ACK,
+        HONEYCOMB_HANDSHAKE_ACK,
+        HONEYCOMB_SESSION_INIT,
+        HONEYCOMB_SESSION_TEARDOWN,
+        LIFECYCLE_TOPICS,
+        DoubleAckEvent,
+        HoneycombHandshake,
+        HoneycombHandshakeRecord,
+        HoneycombLifecycleEvent,
+        ReflexEvent,
+        SwarmReflexBus,
+        _compute_scoped_grant_token,
+        verify_scoped_grant_token,
+    )
+except ImportError:
+    pass

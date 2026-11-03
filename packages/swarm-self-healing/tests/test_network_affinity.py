@@ -1,7 +1,6 @@
 """Tests for NetworkAffinityGuard: 3-tier validation (Exact, DHCP /24 renewal, and ASN/subnet mismatch)."""
 
 import pytest
-
 from swarm_self_healing import (
     AffinityVerificationResult,
     AgentSurvivalProfile,

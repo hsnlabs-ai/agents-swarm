@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +42,13 @@ class HiveSettings(BaseSettings):
     # Core Security & Persistence
     hive_env_file: str = ".env"
     hive_master_key: str = "dev-default-32-byte-secret-passphrase-for-hive"
+    hive_api_key: str = ""
+    hive_bind_host: str = "127.0.0.1"
+    hive_cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:8090,http://127.0.0.1:8090,"
+        "http://localhost:8000,http://127.0.0.1:8000"
+    )
     honeycomb_db_path: str = "./data/honeycomb.sqlite3"
     sqlite_read_pool_size: int = 4
     sqlite_wal_autocheckpoint_pages: int = 1000
@@ -64,7 +72,10 @@ class HiveSettings(BaseSettings):
     embedding_batch_latency_budget_ms: float = 10.0
     toxicity_model: str = "neuralmind/bertimbau-base-toxic-comments"
     toxicity_threshold: float = 0.50
-    use_neural_hf_models: bool = False
+    use_neural_hf_models: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("USE_NEURAL_HF_MODELS", "HIVE_USE_NEURAL_HF_MODELS"),
+    )
     personas_pool_path: str = "./data/personas.json"
     longbench_payloads_path: str = "./data/payloads/longbench_stress.json"
     wildjailbreak_payloads_path: str = "./data/payloads/wildjailbreak_ptbr.json"

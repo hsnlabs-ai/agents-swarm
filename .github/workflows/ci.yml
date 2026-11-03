@@ -1,0 +1,71 @@
+name: CI — Backend, Packages, WhatsApp Bridge & Frontend
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install Python packages & dev dependencies
+        run: |
+          uv pip install --system \
+            -e "./packages/honeycomb-protocol" \
+            -e "./packages/swarm-self-healing" \
+            -e "./packages/stigmergy-mesh" \
+            -e ".[dev]"
+
+      - name: Run Ruff linter
+        run: ruff check agents_swarm tests packages
+
+      - name: Run Pytest suite
+        env:
+          AI_PROVIDER: local_simulation
+          TRANSPORT_MODE: SIMULATED
+        run: pytest -q
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            frontend/package-lock.json
+            whatsapp_bridge/package-lock.json
+
+      - name: Syntax-check WhatsApp Multi-Device Bridge
+        run: node --check whatsapp_bridge/server.mjs
+
+      - name: Typecheck & build Frontend (React 19 + TypeScript + Vite)
+        run: |
+          if [[ -f frontend/package-lock.json ]]; then
+            npm --prefix frontend ci
+          else
+            npm --prefix frontend install
+          fi
+          npm --prefix frontend run typecheck
+          npm --prefix frontend run build

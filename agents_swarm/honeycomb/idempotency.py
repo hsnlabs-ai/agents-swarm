@@ -481,3 +481,17 @@ class HoneycombIdempotencyGuard:
 HoneycombIdempotencyStore = HoneycombIdempotencyGuard
 IdempotencyController = HoneycombIdempotencyGuard
 
+try:
+    from honeycomb_protocol.idempotency import (  # noqa: F401
+        BLOCKING_IDEMPOTENCY_STATUSES,
+        IDEMPOTENCY_TABLE_DDL,
+        HoneycombIdempotencyGuard,
+        HoneycombIdempotencyStore,
+        IdempotencyClaimResult,
+        IdempotencyController,
+        IdempotencyRecord,
+        IdempotencyStatus,
+    )
+except ImportError:
+    pass
+

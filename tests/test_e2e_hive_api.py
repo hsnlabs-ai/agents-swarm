@@ -741,6 +741,7 @@ async def test_deep_agent_anti_false_positive_and_slot_bridge(
 
     # 5. sync_garden_flower_from_turn ignores placeholder & accumulates multi-scout depthLevel
     import json
+
     from agents_swarm.models import GardenRecord
 
     await temp_honeycomb_ledger.upsert_garden(
@@ -835,6 +836,7 @@ async def test_rl_contextual_bandit_cross_zone_and_boundary_resolution(
 ) -> None:
     """Verify Contextual Multi-Armed Bandit (UCB1) cross-zone transfer and RESOLVED_BOUNDARY_2_2."""
     import json
+
     from agents_swarm.models import GardenRecord
     from agents_swarm.scouts.graph import ScoutAgentRuntime
 

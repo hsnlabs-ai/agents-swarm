@@ -1,6 +1,7 @@
 """Phase 3 Unit Tests: InspectorService nx.DiGraph reconstruction, L_net bands, and 4 failure dimensions."""
 
 import json
+
 import pytest
 
 from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport

@@ -8,6 +8,7 @@ from agents_swarm.honeycomb.idempotency import (
     IdempotencyRecord,
     IdempotencyStatus,
 )
+
 try:
     from agents_swarm.honeycomb.ledger import HoneycombLedger
 except ImportError:  # Standalone Honeycomb Protocol package distribution
