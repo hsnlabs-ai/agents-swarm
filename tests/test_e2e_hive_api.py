@@ -1133,6 +1133,7 @@ async def test_marketplace_catalog_discovery_vectors_and_three_turn_waha_validat
         assert ingested["discovery_vector"] == "DS_MARKETING"
 
         # 5. Execute 3-turn WAHA validation pipeline and promote candidate to HOMOLOGATED
+        # Verify that passing Scout-001 (personal number 11900000001) is blocked and routed to Scout-002 (5581900000002)
         val_resp = client.post(
             f"/api/marketplace/{ingested['entry_id']}/validate",
             json={"scout_session": "Scout-001", "promote_on_success": True},
@@ -1141,10 +1142,38 @@ async def test_marketplace_catalog_discovery_vectors_and_three_turn_waha_validat
         val_data = val_resp.json()
         assert val_data["entry"]["homologation_status"] == "HOMOLOGATED"
         vrun = val_data["validation_run"]
+        assert vrun["scout_session"] == "Scout-002"
+        assert vrun["dedicated_phone_e164"] == "5581900000002"
+        assert vrun["protected_personal_phone_blocked"] is True
         assert "turn1_account_reception" in vrun
         assert "turn2_cognitive_probe" in vrun
         assert "turn3_hybrid_barrier" in vrun
         assert vrun["promoted_to_homologated"] is True
+
+        # 6. Verify gradual coordinated homologation queue (status + step + P2P cooldown interleaving)
+        q_status = client.get("/api/marketplace/homologation-queue/status").json()
+        assert q_status["scout_session"] == "Scout-002"
+        assert q_status["dedicated_phone_e164"] == "5581900000002"
+        assert q_status["protected_personal_phone_e164"] == "5511900000001"
+        assert q_status["personal_number_hard_blocked"] is True
+
+        step1 = client.post(
+            "/api/marketplace/homologation-queue/step",
+            json={"access_barrier": "PUBLIC_OPEN"},
+        ).json()
+        assert step1["ok"] is True
+        assert step1["promoted_to_homologated"] is True
+        assert step1["validation_run"]["scout_session"] == "Scout-002"
+        assert step1["validation_run"]["dedicated_phone_e164"] == "5581900000002"
+
+        step2 = client.post(
+            "/api/marketplace/homologation-queue/step",
+            json={"access_barrier": "PUBLIC_OPEN"},
+        ).json()
+        assert step2["ok"] is True
+        assert step2["p2p_cooldown"] is not None
+        assert step2["status"]["p2p_cooldowns_run"] == 1
+        assert step2["status"]["promoted_count"] == 2
 
 
 def test_minimalist_new_garden_and_marketplace_ui_guardrails() -> None:
@@ -1230,6 +1259,11 @@ def test_minimalist_new_garden_and_marketplace_ui_guardrails() -> None:
     # 3. No header count pills (`{counts.homologated} Homologated` / `{counts.candidate} Candidates`)
     assert "{counts.homologated} Homologated" not in marketplace_src
     assert "{counts.candidate} Candidates" not in marketplace_src
+    # 4. Coordinated Anti-Ban Homologation Bar pinned to +55 81 90000-0002 and protecting +55 11 90000-0001
+    assert "+55 81 90000-0002" in marketplace_src
+    assert "Personal +55 11 90000-0001 Protected" in marketplace_src
+    assert "/api/marketplace/homologation-queue/step" in marketplace_src
+    assert "Homologate Next (+1)" in marketplace_src
 
 
 

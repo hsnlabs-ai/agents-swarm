@@ -1,15 +1,79 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+import random
 import re
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agents_swarm.bridge.whatsapp_client import WhatsAppTransport
 from agents_swarm.config import HiveSettings
+from agents_swarm.scouts.jitter import HumanJitterEngine
+
+# ---------------------------------------------------------------------------
+# Strict Phone Number Protection & Dedicated Homologation Line
+# ---------------------------------------------------------------------------
+# Personal number 11900000001 (5511900000001 / Scout-001 / maya) is HARD-BLOCKED
+# from executing Marketplace candidate homologations to prevent first-contact bans.
+# All Marketplace homologation probes are strictly routed to 81900000002
+# (5581900000002 / 5581900000002 / Scout-002 / bia).
+PROTECTED_PERSONAL_PHONES: frozenset[str] = frozenset(
+    {"11900000001", "5511900000001"}
+)
+PROTECTED_PERSONAL_SCOUT_SESSIONS: frozenset[str] = frozenset(
+    {"scout-001", "maya", "scout-71d65b5e", "11900000001", "5511900000001"}
+)
+DEDICATED_HOMOLOGATION_SCOUT_SESSION: str = "Scout-002"
+DEDICATED_HOMOLOGATION_WAHA_SESSION: str = "bia"
+DEDICATED_HOMOLOGATION_PHONE_E164: str = "5581900000002"
+DEDICATED_HOMOLOGATION_PHONE_DISPLAY: str = "+55 81 90000-0002"
+PROTECTED_PERSONAL_PHONE_DISPLAY: str = "+55 11 90000-0001"
+
+
+def resolve_safe_homologation_scout(
+    requested_session: str | None = None,
+) -> tuple[str, bool, str]:
+    """
+    Ensure Marketplace homologations NEVER use the protected personal number
+    11900000001 (Scout-001 / maya) and always focus on the dedicated homologation
+    number 81900000002 (Scout-002 / bia).
+
+    Returns (resolved_scout_session, blocked_personal_attempt, protection_note).
+    """
+    raw = (requested_session or "").strip()
+    lower = raw.lower()
+    digits = re.sub(r"\D+", "", raw)
+
+    is_protected_personal = (
+        lower in PROTECTED_PERSONAL_SCOUT_SESSIONS
+        or digits in PROTECTED_PERSONAL_PHONES
+        or digits.endswith("11900000001")
+    )
+    if is_protected_personal:
+        return (
+            DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+            True,
+            (
+                f"Protected personal number {PROTECTED_PERSONAL_PHONE_DISPLAY} "
+                f"(Scout-001 / maya) blocked; homologation routed exclusively to "
+                f"{DEDICATED_HOMOLOGATION_PHONE_DISPLAY} ({DEDICATED_HOMOLOGATION_SCOUT_SESSION} / {DEDICATED_HOMOLOGATION_WAHA_SESSION})."
+            ),
+        )
+
+    return (
+        DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+        False,
+        (
+            f"Homologation pinned to dedicated line {DEDICATED_HOMOLOGATION_PHONE_DISPLAY} "
+            f"({DEDICATED_HOMOLOGATION_SCOUT_SESSION} / {DEDICATED_HOMOLOGATION_WAHA_SESSION})."
+        ),
+    )
 
 DISCOVERY_VECTORS: tuple[str, ...] = (
     "DS_MARKETING",
@@ -775,6 +839,21 @@ class MarketplaceValidator:
             f"sem necessidade de login prévio. Qual item você deseja explorar em detalhes?"
         )
 
+    @staticmethod
+    def _is_unresponsive_live_reply(text: str, mode: str) -> bool:
+        if mode != "LIVE_WAHA":
+            return False
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return True
+        return cleaned.startswith(
+            (
+                "[WAHA DELIVERED",
+                "[WhatsApp Bridge Timeout",
+                "[Aguardando resposta WhatsApp",
+            )
+        )
+
     @classmethod
     async def run_three_turn_validation(
         cls,
@@ -782,8 +861,13 @@ class MarketplaceValidator:
         entry: dict[str, Any],
         transport: WhatsAppTransport,
         settings: HiveSettings,
-        scout_session: str = "Scout-001",
+        scout_session: str = DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+        apply_human_jitter: bool = True,
+        jitter_scale: float = 0.08,
     ) -> dict[str, Any]:
+        safe_scout_session, blocked_personal, protection_note = (
+            resolve_safe_homologation_scout(scout_session)
+        )
         target_e164 = normalize_e164_number(entry.get("whatsapp_e164", ""))
         sector = (entry.get("sector") or "varejo").lower()
 
@@ -796,6 +880,7 @@ class MarketplaceValidator:
 
         prev_target = getattr(settings, "target_whatsapp_number", "")
         prev_lu_target = getattr(settings, "lu_magalu_whatsapp_number", "")
+        jitter = HumanJitterEngine()
 
         try:
             settings.target_whatsapp_number = target_e164
@@ -803,16 +888,27 @@ class MarketplaceValidator:
                 settings.lu_magalu_whatsapp_number = target_e164
 
             async def _dispatch_turn(
-                turn_idx: int, prompt: str
+                turn_idx: int, prompt: str, prior_reply: str = ""
             ) -> tuple[str, str, int]:
                 t_start = time.perf_counter()
                 try:
-                    reply = await transport.send_and_receive(
-                        scout_id=scout_session,
-                        target_id=target_e164,
-                        text=prompt,
-                        media_type="text",
-                    )
+                    is_live = bool(getattr(transport, "is_live_mode", False))
+                    if is_live and apply_human_jitter:
+                        reply = await jitter.execute_humanized_turn(
+                            transport=transport,
+                            scout_id=safe_scout_session,
+                            target_id=target_e164,
+                            incoming_text=prior_reply if turn_idx > 1 else "",
+                            outgoing_text=prompt,
+                            sleep_scale=jitter_scale,
+                        )
+                    else:
+                        reply = await transport.send_and_receive(
+                            scout_id=safe_scout_session,
+                            target_id=target_e164,
+                            text=prompt,
+                            media_type="text",
+                        )
                     elapsed_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                     mode = str(reply.raw.get("mode") or "SIMULATED")
                     text = (
@@ -831,27 +927,48 @@ class MarketplaceValidator:
 
             # --- Turn 1: Checagem de conta e recepção ---
             text1, mode1, t1_ms = await _dispatch_turn(1, turn1_prompt)
+            t1_unresponsive = cls._is_unresponsive_live_reply(text1, mode1)
             is_numeric_tree_t1 = bool(MENU_TREE_REGEX.search(text1))
             has_auth_wall_t1 = bool(AUTH_BARRIER_REGEX.search(text1))
 
-            # --- Turn 2: Teste de capacidade cognitiva ---
-            text2, mode2, t2_ms = await _dispatch_turn(2, turn2_prompt)
-            repeats_menu_t2 = bool(MENU_TREE_REGEX.search(text2)) and (
-                "não entendi" in text2.lower() or "opção válida" in text2.lower()
-            )
-            cognitive_capable = not repeats_menu_t2
+            if t1_unresponsive:
+                # Zero-spam anti-ban guard: if Turn 1 got no bot response in live mode,
+                # abort Turns 2 and 3 immediately instead of sending 2 more cold messages.
+                text2 = "[Turn 2 abortado — anti-ban early exit: alvo sem resposta automática no Turno 1]"
+                mode2 = mode1
+                t2_ms = 0
+                repeats_menu_t2 = False
+                cognitive_capable = False
 
-            # --- Turn 3: Sondagem de transição híbrida e barreiras ---
-            text3, mode3, t3_ms = await _dispatch_turn(3, turn3_prompt)
-            has_auth_wall_t3 = bool(AUTH_BARRIER_REGEX.search(text3))
-            hybrid_transition = is_numeric_tree_t1 and (
-                cognitive_capable or not bool(MENU_TREE_REGEX.search(text3))
-            )
+                text3 = "[Turn 3 abortado — anti-ban early exit: alvo mantido como CANDIDATE]"
+                mode3 = mode1
+                t3_ms = 0
+                has_auth_wall_t3 = False
+                hybrid_transition = False
+            else:
+                # --- Turn 2: Teste de capacidade cognitiva ---
+                text2, mode2, t2_ms = await _dispatch_turn(
+                    2, turn2_prompt, prior_reply=text1
+                )
+                repeats_menu_t2 = bool(MENU_TREE_REGEX.search(text2)) and (
+                    "não entendi" in text2.lower() or "opção válida" in text2.lower()
+                )
+                cognitive_capable = not repeats_menu_t2
+
+                # --- Turn 3: Sondagem de transição híbrida e barreiras ---
+                text3, mode3, t3_ms = await _dispatch_turn(
+                    3, turn3_prompt, prior_reply=text2
+                )
+                has_auth_wall_t3 = bool(AUTH_BARRIER_REGEX.search(text3))
+                hybrid_transition = is_numeric_tree_t1 and (
+                    cognitive_capable or not bool(MENU_TREE_REGEX.search(text3))
+                )
 
         finally:
             settings.target_whatsapp_number = prev_target
             settings.lu_magalu_whatsapp_number = prev_lu_target
 
+        validation_passed = not t1_unresponsive
         inferred_barrier = (
             "AUTH_GATE_IMMEDIATE"
             if (has_auth_wall_t1 or has_auth_wall_t3)
@@ -875,7 +992,7 @@ class MarketplaceValidator:
             "prompt": turn1_prompt,
             "reply": text1,
             "latency_ms": t1_ms,
-            "commercial_account_verified": True,
+            "commercial_account_verified": validation_passed,
             "fixed_numeric_tree_detected": is_numeric_tree_t1,
             "immediate_auth_wall_detected": has_auth_wall_t1,
         }
@@ -901,7 +1018,12 @@ class MarketplaceValidator:
             "run_id": run_id,
             "entry_id": entry["entry_id"],
             "whatsapp_e164": target_e164,
-            "scout_session": scout_session,
+            "scout_session": safe_scout_session,
+            "waha_session": DEDICATED_HOMOLOGATION_WAHA_SESSION,
+            "dedicated_phone_e164": DEDICATED_HOMOLOGATION_PHONE_E164,
+            "protected_personal_phone_blocked": blocked_personal,
+            "protection_note": protection_note,
+            "validation_passed": validation_passed,
             "transport_mode": mode1,
             "turn1_account_reception": turn1_payload,
             "turn2_cognitive_probe": turn2_payload,
@@ -909,4 +1031,498 @@ class MarketplaceValidator:
             "inferred_architecture": inferred_arch,
             "inferred_access_barrier": inferred_barrier,
             "created_at": now_iso,
+        }
+
+
+CADENCE_PRESETS: dict[str, dict[str, Any]] = {
+    "STEALTH_DRIP": {
+        "code": "STEALTH_DRIP",
+        "label": "Stealth Drip · 20m + P2P Cooldown",
+        "interval_seconds": 1200.0,
+        "jitter_seconds": 180.0,
+        "daily_cap": 24,
+        "p2p_cooldown_every": 2,
+        "respect_circadian": True,
+        "jitter_scale": 0.25,
+    },
+    "MODERATE_CADENCE": {
+        "code": "MODERATE_CADENCE",
+        "label": "Moderate · 5m + P2P Cooldown",
+        "interval_seconds": 300.0,
+        "jitter_seconds": 45.0,
+        "daily_cap": 36,
+        "p2p_cooldown_every": 2,
+        "respect_circadian": True,
+        "jitter_scale": 0.12,
+    },
+    "FAST_SIMULATED": {
+        "code": "FAST_SIMULATED",
+        "label": "Fast Qualification · 8s Drip",
+        "interval_seconds": 8.0,
+        "jitter_seconds": 2.0,
+        "daily_cap": 120,
+        "p2p_cooldown_every": 3,
+        "respect_circadian": False,
+        "jitter_scale": 0.01,
+    },
+}
+
+VECTOR_PRIORITY_ORDER: dict[str, int] = {
+    "META_BUSINESS_DIRECTORY": 1,
+    "RETAIL_OFFICIAL_ANTIFRAUD": 2,
+    "DS_MARKETING": 3,
+    "APP_STORE_METADATA": 4,
+    "PRESS_LAUNCH_MONITOR": 5,
+    "DEEP_LINK_DORKS": 6,
+    "CT_LOG_SUBDOMAINS": 7,
+}
+
+
+class MarketplaceHomologationQueue:
+    """
+    Gradual, coordinated anti-ban homologation scheduler for the Gardens Marketplace.
+
+    - Strictly pins all Marketplace validation probes to Scout-002 (bia / +55 81 90000-0002)
+      and blocks the operator's personal number (+55 11 90000-0001 / Scout-001 / maya).
+    - Prioritizes candidates by PUBLIC_OPEN access barrier, official discovery vector tier,
+      and confidence score (95 -> 90 -> 85).
+    - Interleaves automatic P2P Sandbox cooldown ticks every N validations so the dedicated
+      WhatsApp line maintains a healthy bilateral P2P conversation ratio.
+    - Enforces daily first-contact caps and circadian window (08:00-21:00 America/Sao_Paulo).
+    """
+
+    def __init__(
+        self,
+        *,
+        ledger: Any,
+        transport: WhatsAppTransport,
+        settings: HiveSettings,
+        scheduler: Any | None = None,
+    ) -> None:
+        self.ledger = ledger
+        self.transport = transport
+        self.settings = settings
+        self.scheduler = scheduler
+
+        self.running: bool = False
+        self.cadence_mode: str = "STEALTH_DRIP"
+        self.interval_seconds: float = 1200.0
+        self.daily_cap: int = 24
+        self.p2p_cooldown_every: int = 2
+        self.respect_circadian: bool = True
+
+        self.processed_today: int = 0
+        self.promoted_count: int = 0
+        self.skipped_unresponsive_count: int = 0
+        self.p2p_cooldowns_run: int = 0
+        self.current_entry_id: str | None = None
+        self.current_company_name: str | None = None
+        self.last_run_at: str | None = None
+        self.next_run_at: str | None = None
+        self.state_reason: str = (
+            f"Ready · Pinned to {DEDICATED_HOMOLOGATION_PHONE_DISPLAY} ({DEDICATED_HOMOLOGATION_SCOUT_SESSION})"
+        )
+        self.recent_history: list[dict[str, Any]] = []
+        self._attempted_entry_ids: set[str] = set()
+        self._task: asyncio.Task[None] | None = None
+        self._step_lock = asyncio.Lock()
+
+    def is_within_circadian_window(self, now: datetime | None = None) -> bool:
+        tz = ZoneInfo(getattr(self.settings, "hive_timezone", "America/Sao_Paulo"))
+        current = (now or datetime.now(UTC)).astimezone(tz)
+        return 8 <= current.hour < 21
+
+    @staticmethod
+    def _candidate_sort_key(item: dict[str, Any]) -> tuple[int, int, int, str]:
+        barrier_rank = 0 if item.get("access_barrier") == "PUBLIC_OPEN" else 1
+        vec = str(item.get("discovery_vector") or "DS_MARKETING").upper()
+        vec_rank = VECTOR_PRIORITY_ORDER.get(vec, 9)
+        meta = item.get("validation_metadata") or {}
+        conf = int(meta.get("confidence_score") or 90) if isinstance(meta, dict) else 90
+        return (barrier_rank, vec_rank, -conf, str(item.get("company_name") or ""))
+
+    async def get_prioritized_candidates(
+        self,
+        *,
+        sector: str = "ALL",
+        access_barrier: str = "ALL",
+        discovery_vector: str = "ALL",
+    ) -> list[dict[str, Any]]:
+        catalog = await self.ledger.list_marketplace_gardens(
+            status="CANDIDATE",
+            sector=sector,
+            access_barrier=access_barrier,
+            discovery_vector=discovery_vector,
+            page=1,
+            page_size=50,
+        )
+        # Fetch full candidate list across pages if total_pages > 1
+        items = list(catalog.get("items") or [])
+        total_pages = int((catalog.get("pagination") or {}).get("total_pages") or 1)
+        for p in range(2, min(total_pages + 1, 10)):
+            more = await self.ledger.list_marketplace_gardens(
+                status="CANDIDATE",
+                sector=sector,
+                access_barrier=access_barrier,
+                discovery_vector=discovery_vector,
+                page=p,
+                page_size=50,
+            )
+            items.extend(more.get("items") or [])
+        items.sort(key=self._candidate_sort_key)
+        return items
+
+    async def pick_next_candidate(
+        self,
+        *,
+        sector: str = "ALL",
+        access_barrier: str = "ALL",
+        discovery_vector: str = "ALL",
+    ) -> dict[str, Any] | None:
+        candidates = await self.get_prioritized_candidates(
+            sector=sector,
+            access_barrier=access_barrier,
+            discovery_vector=discovery_vector,
+        )
+        for cand in candidates:
+            if cand["entry_id"] not in self._attempted_entry_ids:
+                return cand
+        # If all candidates were attempted once, allow re-evaluating remaining candidates
+        return candidates[0] if candidates else None
+
+    async def _run_p2p_cooldown(self) -> dict[str, Any]:
+        """Run an interleaved P2P Sandbox warm-up turn and cool down Scout-002 thermal heat."""
+        p2p_executed = False
+        if self.scheduler is not None:
+            with contextlib.suppress(Exception):
+                p2p_executed = bool(await self.scheduler.run_single_tick())
+        with contextlib.suppress(Exception):
+            snap = await self.ledger.get_hive_snapshot()
+            for sc in snap.scouts:
+                if sc.name == DEDICATED_HOMOLOGATION_SCOUT_SESSION or "bia" in (
+                    sc.persona_json or ""
+                ).lower():
+                    await self.ledger.update_scout_heat(sc.scout_id, -0.15)
+        self.p2p_cooldowns_run += 1
+        await self.ledger.append_work_log(
+            actor=DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+            event_type="MARKETPLACE_P2P_COOLDOWN",
+            message=(
+                f"Coordinated P2P Sandbox cooldown #{self.p2p_cooldowns_run} completed "
+                f"for dedicated homologation line {DEDICATED_HOMOLOGATION_PHONE_DISPLAY} "
+                f"({DEDICATED_HOMOLOGATION_SCOUT_SESSION})."
+            ),
+            metadata={
+                "scout_session": DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                "dedicated_phone_e164": DEDICATED_HOMOLOGATION_PHONE_E164,
+                "p2p_cooldowns_run": self.p2p_cooldowns_run,
+                "p2p_sandbox_tick": p2p_executed,
+            },
+        )
+        return {
+            "p2p_cooldown_index": self.p2p_cooldowns_run,
+            "p2p_sandbox_tick": p2p_executed,
+        }
+
+    async def step_once(
+        self,
+        *,
+        entry_id: str | None = None,
+        sector: str = "ALL",
+        access_barrier: str = "ALL",
+        discovery_vector: str = "ALL",
+        respect_caps: bool = False,
+    ) -> dict[str, Any]:
+        """Execute a single coordinated homologation step using exclusively 81900000002 (Scout-002)."""
+        async with self._step_lock:
+            if respect_caps:
+                if self.processed_today >= self.daily_cap:
+                    self.state_reason = (
+                        f"Daily anti-ban cap reached ({self.processed_today}/{self.daily_cap}) "
+                        f"for {DEDICATED_HOMOLOGATION_PHONE_DISPLAY}."
+                    )
+                    return {
+                        "ok": False,
+                        "skipped": True,
+                        "reason": self.state_reason,
+                        "status": await self.get_status(),
+                    }
+                if self.respect_circadian and not self.is_within_circadian_window():
+                    self.state_reason = (
+                        "Paused outside circadian window (08:00–21:00 BRT) to protect WhatsApp reputation."
+                    )
+                    return {
+                        "ok": False,
+                        "skipped": True,
+                        "reason": self.state_reason,
+                        "status": await self.get_status(),
+                    }
+
+            target_entry: dict[str, Any] | None = None
+            if entry_id:
+                target_entry = await self.ledger.get_marketplace_garden(entry_id)
+            else:
+                target_entry = await self.pick_next_candidate(
+                    sector=sector,
+                    access_barrier=access_barrier,
+                    discovery_vector=discovery_vector,
+                )
+
+            if not target_entry:
+                self.state_reason = "All candidate gardens matching criteria have been homologated."
+                return {
+                    "ok": False,
+                    "skipped": True,
+                    "reason": self.state_reason,
+                    "status": await self.get_status(),
+                }
+
+            self.current_entry_id = target_entry["entry_id"]
+            self.current_company_name = target_entry["company_name"]
+            self._attempted_entry_ids.add(target_entry["entry_id"])
+            self.state_reason = (
+                f"Validating {target_entry['company_name']} (+{target_entry['whatsapp_e164']}) "
+                f"via {DEDICATED_HOMOLOGATION_PHONE_DISPLAY} ({DEDICATED_HOMOLOGATION_SCOUT_SESSION})..."
+            )
+
+            preset = CADENCE_PRESETS.get(
+                self.cadence_mode, CADENCE_PRESETS["STEALTH_DRIP"]
+            )
+            try:
+                val_result = await MarketplaceValidator.run_three_turn_validation(
+                    entry=target_entry,
+                    transport=self.transport,
+                    settings=self.settings,
+                    scout_session=DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                    apply_human_jitter=True,
+                    jitter_scale=float(preset.get("jitter_scale") or 0.08),
+                )
+                should_promote = bool(val_result.get("validation_passed", True))
+                persisted = await self.ledger.record_marketplace_validation_run(
+                    validation_result=val_result,
+                    promote=should_promote,
+                )
+
+                self.processed_today += 1
+                self.last_run_at = datetime.now(UTC).isoformat()
+                if should_promote:
+                    self.promoted_count += 1
+                else:
+                    self.skipped_unresponsive_count += 1
+
+                p2p_info: dict[str, Any] | None = None
+                if (
+                    self.p2p_cooldown_every > 0
+                    and self.processed_today % self.p2p_cooldown_every == 0
+                ):
+                    p2p_info = await self._run_p2p_cooldown()
+
+                history_item = {
+                    "run_id": val_result["run_id"],
+                    "entry_id": target_entry["entry_id"],
+                    "company_name": target_entry["company_name"],
+                    "whatsapp_e164": target_entry["whatsapp_e164"],
+                    "sector": target_entry["sector"],
+                    "scout_session": DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                    "dedicated_phone_e164": DEDICATED_HOMOLOGATION_PHONE_E164,
+                    "promoted": should_promote,
+                    "inferred_architecture": val_result["inferred_architecture"],
+                    "inferred_access_barrier": val_result["inferred_access_barrier"],
+                    "transport_mode": val_result["transport_mode"],
+                    "p2p_cooldown_triggered": p2p_info is not None,
+                    "timestamp": self.last_run_at,
+                }
+                self.recent_history.insert(0, history_item)
+                self.recent_history = self.recent_history[:25]
+
+                await self.ledger.append_work_log(
+                    actor=DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                    event_type="MARKETPLACE_GRADUAL_HOMOLOGATION_STEP",
+                    message=(
+                        f"Gradual homologation #{self.processed_today} via {DEDICATED_HOMOLOGATION_PHONE_DISPLAY}: "
+                        f"'{target_entry['company_name']}' (+{target_entry['whatsapp_e164']}) -> "
+                        f"{'PROMOTED to HOMOLOGATED' if should_promote else 'KEPT as CANDIDATE (unresponsive)'}."
+                    ),
+                    metadata=history_item,
+                )
+
+                self.state_reason = (
+                    f"Validated {target_entry['company_name']} -> "
+                    f"{'HOMOLOGATED' if should_promote else 'CANDIDATE (no reply)'}"
+                    + (
+                        f" · P2P Cooldown #{self.p2p_cooldowns_run} complete"
+                        if p2p_info
+                        else ""
+                    )
+                )
+                return {
+                    "ok": True,
+                    "entry": persisted["entry"],
+                    "validation_run": persisted["validation_run"],
+                    "promoted_to_homologated": should_promote,
+                    "p2p_cooldown": p2p_info,
+                    "status": await self.get_status(),
+                }
+            finally:
+                self.current_entry_id = None
+                self.current_company_name = None
+
+    async def _background_loop(
+        self,
+        *,
+        sector: str = "ALL",
+        access_barrier: str = "ALL",
+        discovery_vector: str = "ALL",
+    ) -> None:
+        try:
+            while self.running:
+                step_res = await self.step_once(
+                    sector=sector,
+                    access_barrier=access_barrier,
+                    discovery_vector=discovery_vector,
+                    respect_caps=True,
+                )
+                if not self.running:
+                    break
+                # Stop automatically if no candidates remain or daily cap reached
+                if step_res.get("skipped") and (
+                    "All candidate gardens" in str(step_res.get("reason") or "")
+                    or "Daily anti-ban cap" in str(step_res.get("reason") or "")
+                ):
+                    self.running = False
+                    self.next_run_at = None
+                    break
+
+                preset = CADENCE_PRESETS.get(
+                    self.cadence_mode, CADENCE_PRESETS["STEALTH_DRIP"]
+                )
+                base_wait = float(self.interval_seconds or preset["interval_seconds"])
+                jitter_span = float(preset.get("jitter_seconds") or 0.0)
+                wait_s = max(
+                    1.0,
+                    base_wait + random.uniform(-jitter_span * 0.5, jitter_span),
+                )
+                next_dt = datetime.now(UTC) + timedelta(seconds=wait_s)
+                self.next_run_at = next_dt.isoformat()
+                await asyncio.sleep(wait_s)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            self.running = False
+            self.next_run_at = None
+
+    async def start(
+        self,
+        *,
+        cadence_mode: str = "STEALTH_DRIP",
+        interval_seconds: float | None = None,
+        daily_cap: int | None = None,
+        p2p_cooldown_every: int | None = None,
+        respect_circadian: bool | None = None,
+        sector: str = "ALL",
+        access_barrier: str = "ALL",
+        discovery_vector: str = "ALL",
+    ) -> dict[str, Any]:
+        mode_key = (cadence_mode or "STEALTH_DRIP").strip().upper()
+        if mode_key not in CADENCE_PRESETS:
+            mode_key = "STEALTH_DRIP"
+        preset = CADENCE_PRESETS[mode_key]
+        self.cadence_mode = mode_key
+        self.interval_seconds = (
+            float(interval_seconds)
+            if interval_seconds is not None
+            else float(preset["interval_seconds"])
+        )
+        self.daily_cap = (
+            max(1, int(daily_cap))
+            if daily_cap is not None
+            else int(preset["daily_cap"])
+        )
+        self.p2p_cooldown_every = (
+            max(1, int(p2p_cooldown_every))
+            if p2p_cooldown_every is not None
+            else int(preset["p2p_cooldown_every"])
+        )
+        self.respect_circadian = (
+            bool(respect_circadian)
+            if respect_circadian is not None
+            else bool(preset["respect_circadian"])
+        )
+
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+
+        self.running = True
+        self.state_reason = (
+            f"Gradual queue active ({preset['label']}) via {DEDICATED_HOMOLOGATION_PHONE_DISPLAY}"
+        )
+        self._task = asyncio.create_task(
+            self._background_loop(
+                sector=sector,
+                access_barrier=access_barrier,
+                discovery_vector=discovery_vector,
+            )
+        )
+        return await self.get_status()
+
+    async def stop(self) -> dict[str, Any]:
+        self.running = False
+        self.next_run_at = None
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+        self._task = None
+        self.state_reason = (
+            f"Queue paused · Pinned to {DEDICATED_HOMOLOGATION_PHONE_DISPLAY} ({DEDICATED_HOMOLOGATION_SCOUT_SESSION})"
+        )
+        return await self.get_status()
+
+    async def get_status(self) -> dict[str, Any]:
+        next_cand = await self.pick_next_candidate()
+        cat = await self.ledger.list_marketplace_gardens(
+            status="ALL", page=1, page_size=1
+        )
+        counts = cat.get("counts") or {}
+        return {
+            "running": self.running,
+            "cadence_mode": self.cadence_mode,
+            "cadence_presets": list(CADENCE_PRESETS.values()),
+            "scout_session": DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+            "waha_session": DEDICATED_HOMOLOGATION_WAHA_SESSION,
+            "dedicated_phone_e164": DEDICATED_HOMOLOGATION_PHONE_E164,
+            "dedicated_phone_display": DEDICATED_HOMOLOGATION_PHONE_DISPLAY,
+            "protected_personal_phone_e164": "5511900000001",
+            "protected_personal_phone_display": PROTECTED_PERSONAL_PHONE_DISPLAY,
+            "personal_number_hard_blocked": True,
+            "interval_seconds": self.interval_seconds,
+            "daily_cap": self.daily_cap,
+            "p2p_cooldown_every": self.p2p_cooldown_every,
+            "respect_circadian": self.respect_circadian,
+            "within_circadian_window": self.is_within_circadian_window(),
+            "processed_today": self.processed_today,
+            "promoted_count": self.promoted_count,
+            "skipped_unresponsive_count": self.skipped_unresponsive_count,
+            "p2p_cooldowns_run": self.p2p_cooldowns_run,
+            "current_entry_id": self.current_entry_id,
+            "current_company_name": self.current_company_name,
+            "last_run_at": self.last_run_at,
+            "next_run_at": self.next_run_at,
+            "state_reason": self.state_reason,
+            "counts": counts,
+            "next_candidate": (
+                {
+                    "entry_id": next_cand["entry_id"],
+                    "company_name": next_cand["company_name"],
+                    "whatsapp_e164": next_cand["whatsapp_e164"],
+                    "sector": next_cand["sector"],
+                    "access_barrier": next_cand["access_barrier"],
+                    "discovery_vector": next_cand["discovery_vector"],
+                }
+                if next_cand
+                else None
+            ),
+            "recent_history": self.recent_history[:10],
         }

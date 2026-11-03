@@ -384,6 +384,14 @@ def create_app(
     hive_scheduler = scheduler or SandboxGardenScheduler(
         ledger=hive_ledger, settings=cfg
     )
+    from agents_swarm.gardens.marketplace import MarketplaceHomologationQueue
+
+    marketplace_homologation_queue = MarketplaceHomologationQueue(
+        ledger=hive_ledger,
+        transport=hybrid_transport,
+        settings=cfg,
+        scheduler=hive_scheduler,
+    )
 
     async def _reset_hive_to_zero() -> None:
         """Reset Honeycomb SQLite ledger to a clean Zero State (0 scouts, 0 turns, 1 unmapped Sandbox garden template)."""
@@ -1616,6 +1624,8 @@ def create_app(
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await homeostasis_task
             with contextlib.suppress(Exception):
+                await marketplace_homologation_queue.stop()
+            with contextlib.suppress(Exception):
                 await hive_queen.stop_autonomous_campaign()
             with contextlib.suppress(Exception):
                 await hive_ledger.reclaim_expired_scout_tasks()
@@ -1910,7 +1920,11 @@ def create_app(
         entry_id: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        from agents_swarm.gardens.marketplace import MarketplaceValidator
+        from agents_swarm.gardens.marketplace import (
+            DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+            MarketplaceValidator,
+            resolve_safe_homologation_scout,
+        )
 
         entry = await hive_ledger.get_marketplace_garden(entry_id)
         if not entry:
@@ -1919,36 +1933,102 @@ def create_app(
                 detail=f"Marketplace target '{entry_id}' not found.",
             )
         body = payload or {}
-        scout_session = str(body.get("scout_session") or "Scout-001").strip()
-        promote = bool(body.get("promote_on_success", True))
+        requested_session = str(
+            body.get("scout_session") or DEDICATED_HOMOLOGATION_SCOUT_SESSION
+        ).strip()
+        safe_scout_session, blocked_personal, protection_note = (
+            resolve_safe_homologation_scout(requested_session)
+        )
+        promote_requested = bool(body.get("promote_on_success", True))
 
         val_result = await MarketplaceValidator.run_three_turn_validation(
             entry=entry,
             transport=hybrid_transport,
             settings=cfg,
-            scout_session=scout_session,
+            scout_session=requested_session,
+        )
+        should_promote = promote_requested and bool(
+            val_result.get("validation_passed", True)
         )
         persisted = await hive_ledger.record_marketplace_validation_run(
             validation_result=val_result,
-            promote=promote,
+            promote=should_promote,
         )
         await hive_ledger.append_work_log(
-            actor=scout_session,
+            actor=safe_scout_session,
             event_type="MARKETPLACE_TARGET_VALIDATED",
             message=(
-                f"3-Turn WAHA validation completed for '{entry['company_name']}' "
-                f"(+{entry['whatsapp_e164']}): architecture='{val_result['inferred_architecture']}', "
+                f"3-Turn WAHA validation completed via {safe_scout_session} (+55 81 90000-0002) "
+                f"for '{entry['company_name']}' (+{entry['whatsapp_e164']}): "
+                f"architecture='{val_result['inferred_architecture']}', "
                 f"barrier='{val_result['inferred_access_barrier']}'."
             ),
             metadata={
                 "entry_id": entry["entry_id"],
                 "run_id": val_result["run_id"],
+                "scout_session": safe_scout_session,
+                "dedicated_phone_e164": val_result.get("dedicated_phone_e164"),
+                "protected_personal_phone_blocked": blocked_personal,
+                "protection_note": protection_note,
                 "inferred_architecture": val_result["inferred_architecture"],
                 "inferred_access_barrier": val_result["inferred_access_barrier"],
-                "promoted": promote,
+                "promoted": should_promote,
             },
         )
         return persisted
+
+    @app.get("/api/marketplace/homologation-queue/status")
+    async def get_marketplace_homologation_queue_status() -> dict[str, Any]:
+        return await marketplace_homologation_queue.get_status()
+
+    @app.post("/api/marketplace/homologation-queue/start")
+    async def post_marketplace_homologation_queue_start(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = payload or {}
+        return await marketplace_homologation_queue.start(
+            cadence_mode=str(body.get("cadence_mode") or "STEALTH_DRIP"),
+            interval_seconds=(
+                float(body["interval_seconds"])
+                if body.get("interval_seconds") is not None
+                else None
+            ),
+            daily_cap=(
+                int(body["daily_cap"])
+                if body.get("daily_cap") is not None
+                else None
+            ),
+            p2p_cooldown_every=(
+                int(body["p2p_cooldown_every"])
+                if body.get("p2p_cooldown_every") is not None
+                else None
+            ),
+            respect_circadian=(
+                bool(body["respect_circadian"])
+                if body.get("respect_circadian") is not None
+                else None
+            ),
+            sector=str(body.get("sector") or "ALL"),
+            access_barrier=str(body.get("access_barrier") or "ALL"),
+            discovery_vector=str(body.get("discovery_vector") or "ALL"),
+        )
+
+    @app.post("/api/marketplace/homologation-queue/stop")
+    async def post_marketplace_homologation_queue_stop() -> dict[str, Any]:
+        return await marketplace_homologation_queue.stop()
+
+    @app.post("/api/marketplace/homologation-queue/step")
+    async def post_marketplace_homologation_queue_step(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = payload or {}
+        return await marketplace_homologation_queue.step_once(
+            entry_id=str(body.get("entry_id") or "").strip() or None,
+            sector=str(body.get("sector") or "ALL"),
+            access_barrier=str(body.get("access_barrier") or "ALL"),
+            discovery_vector=str(body.get("discovery_vector") or "ALL"),
+            respect_caps=bool(body.get("respect_caps", False)),
+        )
 
     @app.post("/api/scouts/incubate", response_model=ScoutRecord)
     async def post_incubate_scout(body: IncubateScoutRequest) -> ScoutRecord:
