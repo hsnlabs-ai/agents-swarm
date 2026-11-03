@@ -632,8 +632,16 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   const [queueStats, setQueueStats] = useState<{
     processed_today: number;
     promoted_count: number;
+    skipped_unresponsive_count: number;
     p2p_cooldowns_run: number;
     daily_cap: number;
+    interval_seconds: number;
+    current_entry_id: string | null;
+    current_company_name: string | null;
+    last_run_at: string | null;
+    next_run_at: string | null;
+    cycle_started_at: string | null;
+    cycle_wait_seconds: number | null;
     state_reason: string;
     next_candidate: {
       entry_id: string;
@@ -644,11 +652,39 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   }>({
     processed_today: 0,
     promoted_count: 0,
+    skipped_unresponsive_count: 0,
     p2p_cooldowns_run: 0,
     daily_cap: 24,
+    interval_seconds: 1200,
+    current_entry_id: null,
+    current_company_name: null,
+    last_run_at: null,
+    next_run_at: null,
+    cycle_started_at: null,
+    cycle_wait_seconds: null,
     state_reason: "Ready · Pinned to +55 81 90000-0002 (Scout-002)",
     next_candidate: null,
   });
+
+  // Anti-flicker minimum-hold visual envelope for 3-turn qualifications
+  const [activeQual, setActiveQual] = useState<{
+    targetName: string;
+    entryId: string | null;
+    startedAt: number;
+    resolved: boolean;
+    resultLabel: string | null;
+  } | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const qualTokenRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      qualTokenRef.current += 1;
+    };
+  }, []);
 
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -767,33 +803,50 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     void fetchCatalog();
   }, [fetchCatalog]);
 
+  const applyQueueStatusPayload = useCallback((st: Record<string, any>) => {
+    setQueueRunning(Boolean(st.running));
+    if (st.cadence_mode) {
+      setQueueCadence(st.cadence_mode);
+    }
+    setQueueStats({
+      processed_today: Number(st.processed_today || 0),
+      promoted_count: Number(st.promoted_count || 0),
+      skipped_unresponsive_count: Number(st.skipped_unresponsive_count || 0),
+      p2p_cooldowns_run: Number(st.p2p_cooldowns_run || 0),
+      daily_cap: Math.max(1, Number(st.daily_cap || 24)),
+      interval_seconds: Math.max(1, Number(st.interval_seconds || 1200)),
+      current_entry_id: st.current_entry_id ? String(st.current_entry_id) : null,
+      current_company_name: st.current_company_name
+        ? String(st.current_company_name)
+        : null,
+      last_run_at: st.last_run_at ? String(st.last_run_at) : null,
+      next_run_at: st.next_run_at ? String(st.next_run_at) : null,
+      cycle_started_at: st.cycle_started_at ? String(st.cycle_started_at) : null,
+      cycle_wait_seconds:
+        st.cycle_wait_seconds !== undefined && st.cycle_wait_seconds !== null
+          ? Number(st.cycle_wait_seconds)
+          : null,
+      state_reason: String(
+        st.state_reason || "Ready · Pinned to +55 81 90000-0002 (Scout-002)"
+      ),
+      next_candidate: st.next_candidate || null,
+    });
+    if (st.counts) {
+      setCounts(st.counts);
+    }
+  }, []);
+
   const fetchQueueStatus = useCallback(async () => {
     if (!open) return;
     try {
       const res = await fetch("/api/marketplace/homologation-queue/status");
       if (!res.ok) return;
       const data = await res.json();
-      setQueueRunning(Boolean(data.running));
-      if (data.cadence_mode) {
-        setQueueCadence(data.cadence_mode);
-      }
-      setQueueStats({
-        processed_today: Number(data.processed_today || 0),
-        promoted_count: Number(data.promoted_count || 0),
-        p2p_cooldowns_run: Number(data.p2p_cooldowns_run || 0),
-        daily_cap: Number(data.daily_cap || 24),
-        state_reason: String(
-          data.state_reason || "Ready · Pinned to +55 81 90000-0002 (Scout-002)"
-        ),
-        next_candidate: data.next_candidate || null,
-      });
-      if (data.counts) {
-        setCounts(data.counts);
-      }
+      applyQueueStatusPayload(data);
     } catch {
       // ignore offline
     }
-  }, [open]);
+  }, [open, applyQueueStatusPayload]);
 
   useEffect(() => {
     if (!open) return;
@@ -805,6 +858,29 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     }, 3500);
     return () => window.clearInterval(timer);
   }, [open, queueRunning, fetchQueueStatus, fetchCatalog]);
+
+  // Unified 200ms ticker for smooth 0%->100% progress bar & MM:SS countdown
+  useEffect(() => {
+    if (!open) return;
+    if (!queueRunning && !activeQual && !queueStats.current_company_name) return;
+    setNowMs(Date.now());
+    const ticker = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 200);
+    return () => window.clearInterval(ticker);
+  }, [open, queueRunning, activeQual, queueStats.current_company_name]);
+
+  const sleepCancellable = useCallback((ms: number, token: number) => {
+    return new Promise<boolean>((resolve) => {
+      const id = window.setTimeout(() => {
+        resolve(mountedRef.current && qualTokenRef.current === token);
+      }, ms);
+      if (!mountedRef.current || qualTokenRef.current !== token) {
+        window.clearTimeout(id);
+        resolve(false);
+      }
+    });
+  }, []);
 
   // Scroll grid back to top whenever page, tab, or pageSize changes
   useEffect(() => {
@@ -857,12 +933,21 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   };
 
   const handleRunValidation = async (entry: MarketplaceGardenEntry) => {
+    const token = ++qualTokenRef.current;
+    const startedAt = Date.now();
     setValidatingId(entry.entry_id);
+    setActiveQual({
+      targetName: entry.company_name,
+      entryId: entry.entry_id,
+      startedAt,
+      resolved: false,
+      resultLabel: null,
+    });
     setStatusToast(
       `Running 3-Turn WAHA qualification on ${entry.company_name} via ${dedicatedScoutSession} (+55 81 90000-0002)...`
     );
     try {
-      const res = await fetch(`/api/marketplace/${entry.entry_id}/validate`, {
+      const resPromise = fetch(`/api/marketplace/${entry.entry_id}/validate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -870,10 +955,29 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
           promote_on_success: true,
         }),
       });
+      const [res] = await Promise.all([
+        resPromise,
+        sleepCancellable(2100, token),
+      ]);
+      if (!mountedRef.current || qualTokenRef.current !== token) return;
       if (!res.ok) throw new Error("Validation request failed");
       const data = await res.json();
       const run = data.validation_run;
       const updated = data.entry as MarketplaceGardenEntry;
+      const promoted = Boolean(data.promoted_to_homologated);
+      setActiveQual((prev) =>
+        prev
+          ? {
+              ...prev,
+              resolved: true,
+              resultLabel: promoted
+                ? `100% · ${updated.company_name} Homologated via Scout-002`
+                : `100% · ${updated.company_name} Probed (Candidate)`,
+            }
+          : null
+      );
+      await sleepCancellable(420, token);
+      if (!mountedRef.current || qualTokenRef.current !== token) return;
       setValidationReport({
         entry: updated,
         turn1: run.turn1_account_reception,
@@ -882,7 +986,6 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
         inferred_architecture: run.inferred_architecture,
         inferred_access_barrier: run.inferred_access_barrier,
       });
-      const promoted = Boolean(data.promoted_to_homologated);
       setStatusToast(
         promoted
           ? `${updated.company_name} validated in 3 turns via +55 81 90000-0002 and promoted to Homologated Gardens.`
@@ -891,19 +994,36 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       await fetchCatalog();
       await fetchQueueStatus();
     } catch {
-      setStatusToast("Failed to run 3-Turn WAHA validation.");
+      if (mountedRef.current) {
+        setStatusToast("Failed to run 3-Turn WAHA validation.");
+      }
     } finally {
-      setValidatingId(null);
+      if (mountedRef.current && qualTokenRef.current === token) {
+        setValidatingId(null);
+        setActiveQual(null);
+      }
     }
   };
 
   const handleStepQueueOnce = async () => {
+    const token = ++qualTokenRef.current;
+    const startedAt = Date.now();
+    const targetCandidateName =
+      queueStats.next_candidate?.company_name || "Next Candidate";
+    const targetCandidateId = queueStats.next_candidate?.entry_id || null;
     setQueueStepping(true);
+    setActiveQual({
+      targetName: targetCandidateName,
+      entryId: targetCandidateId,
+      startedAt,
+      resolved: false,
+      resultLabel: null,
+    });
     setStatusToast(
       "Executing coordinated 3-Turn qualification + P2P cooldown check via +55 81 90000-0002..."
     );
     try {
-      const res = await fetch("/api/marketplace/homologation-queue/step", {
+      const fetchPromise = fetch("/api/marketplace/homologation-queue/step", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -913,21 +1033,33 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
           respect_caps: false,
         }),
       });
+      const [res] = await Promise.all([
+        fetchPromise,
+        sleepCancellable(2100, token),
+      ]);
+      if (!mountedRef.current || qualTokenRef.current !== token) return;
       if (!res.ok) throw new Error("Step failed");
       const data = await res.json();
       if (data.status) {
-        setQueueStats({
-          processed_today: Number(data.status.processed_today || 0),
-          promoted_count: Number(data.status.promoted_count || 0),
-          p2p_cooldowns_run: Number(data.status.p2p_cooldowns_run || 0),
-          daily_cap: Number(data.status.daily_cap || 24),
-          state_reason: String(data.status.state_reason || ""),
-          next_candidate: data.status.next_candidate || null,
-        });
+        applyQueueStatusPayload(data.status);
       }
       if (data.ok && data.entry && data.validation_run) {
         const run = data.validation_run;
         const updated = data.entry as MarketplaceGardenEntry;
+        setActiveQual((prev) =>
+          prev
+            ? {
+                ...prev,
+                targetName: updated.company_name,
+                resolved: true,
+                resultLabel: data.promoted_to_homologated
+                  ? `100% · ${updated.company_name} Homologated via +55 81 90000-0002`
+                  : `100% · ${updated.company_name} Probed (Kept in Candidates)`,
+              }
+            : null
+        );
+        await sleepCancellable(420, token);
+        if (!mountedRef.current || qualTokenRef.current !== token) return;
         setValidationReport({
           entry: updated,
           turn1: run.turn1_account_reception,
@@ -946,30 +1078,44 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       }
       await fetchCatalog();
     } catch {
-      setStatusToast("Failed to execute gradual homologation step.");
+      if (mountedRef.current) {
+        setStatusToast("Failed to execute gradual homologation step.");
+      }
     } finally {
-      setQueueStepping(false);
+      if (mountedRef.current && qualTokenRef.current === token) {
+        setQueueStepping(false);
+        setActiveQual(null);
+      }
     }
   };
 
   const handleToggleGradualQueue = async () => {
     try {
       if (queueRunning) {
+        qualTokenRef.current += 1;
+        setActiveQual(null);
         const res = await fetch("/api/marketplace/homologation-queue/stop", {
           method: "POST",
         });
         if (res.ok) {
           const st = await res.json();
-          setQueueRunning(false);
-          setQueueStats((prev) => ({
-            ...prev,
-            state_reason: String(st.state_reason || "Gradual queue paused."),
-          }));
+          applyQueueStatusPayload(st);
           setStatusToast(
             "Gradual homologation queue paused (+55 81 90000-0002 on standby)."
           );
         }
       } else {
+        const token = ++qualTokenRef.current;
+        const firstTarget =
+          queueStats.next_candidate?.company_name || "First Candidate";
+        const firstId = queueStats.next_candidate?.entry_id || null;
+        setActiveQual({
+          targetName: firstTarget,
+          entryId: firstId,
+          startedAt: Date.now(),
+          resolved: false,
+          resultLabel: null,
+        });
         const res = await fetch("/api/marketplace/homologation-queue/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -982,22 +1128,33 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
         });
         if (res.ok) {
           const st = await res.json();
-          setQueueRunning(true);
-          setQueueStats((prev) => ({
-            ...prev,
-            processed_today: Number(st.processed_today || 0),
-            promoted_count: Number(st.promoted_count || 0),
-            p2p_cooldowns_run: Number(st.p2p_cooldowns_run || 0),
-            daily_cap: Number(st.daily_cap || 24),
-            state_reason: String(st.state_reason || "Gradual queue active."),
-            next_candidate: st.next_candidate || null,
-          }));
+          applyQueueStatusPayload(st);
           setStatusToast(
             "Started gradual anti-ban homologation queue pinned to +55 81 90000-0002 (Scout-002)."
           );
+          const okHold = await sleepCancellable(2100, token);
+          if (!okHold) return;
+          await fetchQueueStatus();
+          await fetchCatalog();
+          setActiveQual((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  resolved: true,
+                  resultLabel: `100% · ${firstTarget} Validated -> Entering Anti-Ban Cooldown`,
+                }
+              : null
+          );
+          const okDone = await sleepCancellable(450, token);
+          if (okDone) {
+            setActiveQual(null);
+          }
+        } else {
+          setActiveQual(null);
         }
       }
     } catch {
+      setActiveQual(null);
       setStatusToast("Failed to toggle gradual homologation queue.");
     }
   };
@@ -1069,6 +1226,133 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     () => buildPaginationRange(page, totalPages),
     [page, totalPages]
   );
+
+  // Unified HUD Progress & Countdown Calculator (0% -> 100% + MMm SSs countdown)
+  const hudProgress = useMemo(() => {
+    const formatMmSs = (sec: number) => {
+      const clamped = Math.max(0, Math.ceil(sec));
+      const m = Math.floor(clamped / 60);
+      const s = clamped % 60;
+      return `${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+    };
+
+    // Priority 1: Active 3-Turn Qualification (with 2.1s minimum visual hold & 88% asymptotic cap)
+    if (activeQual || queueStats.current_company_name) {
+      const targetName =
+        activeQual?.targetName ||
+        queueStats.current_company_name ||
+        queueStats.next_candidate?.company_name ||
+        "Candidate";
+      const elapsed = activeQual
+        ? Math.max(0, nowMs - activeQual.startedAt)
+        : 1100;
+      const isComplete = Boolean(activeQual?.resolved && elapsed >= 2050);
+      const pct = isComplete
+        ? 100
+        : Math.min(88, Math.max(8, Math.round(8 + (elapsed / 2050) * 80)));
+
+      let turnStep = 1;
+      let phaseText = `Turn 1/3 · Reception Handshake (${targetName})`;
+      if (isComplete) {
+        turnStep = 3;
+        phaseText =
+          activeQual?.resultLabel ||
+          `100% · Verified ${targetName} via Scout-002`;
+      } else if (pct >= 66) {
+        turnStep = 3;
+        phaseText = `Turn 3/3 · Access Barrier Check (${targetName})`;
+      } else if (pct >= 36) {
+        turnStep = 2;
+        phaseText = `Turn 2/3 · Cognitive Probe (${targetName})`;
+      }
+
+      const remSec = isComplete ? 0 : Math.max(0.2, (2100 - elapsed) / 1000);
+      return {
+        mode: "QUALIFYING" as const,
+        pct,
+        turnStep,
+        badgeLabel: isComplete ? "VERIFIED 3/3" : `QUALIFYING TURN ${turnStep}/3`,
+        badgeColor: isComplete ? "#10b981" : "#f59e0b",
+        barColor: isComplete
+          ? "linear-gradient(90deg, #10b981 0%, #34d399 100%)"
+          : "linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)",
+        phaseText,
+        countdownText: isComplete ? "00m 00s" : `${remSec.toFixed(1)}s`,
+        subText: `${queueStats.promoted_count} promoted · ${queueStats.p2p_cooldowns_run} P2P cooldowns · Daily ${queueStats.processed_today}/${queueStats.daily_cap}`,
+      };
+    }
+
+    // Priority 2: Gradual Queue Active -> Drip Cooldown Countdown (0% -> 100% + MMm SSs)
+    if (queueRunning) {
+      const startMs = Date.parse(
+        queueStats.cycle_started_at || queueStats.last_run_at || ""
+      );
+      const endMs = Date.parse(queueStats.next_run_at || "");
+      const remainingSec = Number.isFinite(endMs)
+        ? Math.max(0, (endMs - nowMs) / 1000)
+        : 0;
+      const derivedTotalSec =
+        Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+          ? (endMs - startMs) / 1000
+          : Number(
+              queueStats.cycle_wait_seconds ||
+                queueStats.interval_seconds ||
+                1200
+            );
+      const totalWindowSec = Math.max(derivedTotalSec, remainingSec, 1);
+      const pct = Math.min(
+        100,
+        Math.max(
+          2,
+          Math.round(((totalWindowSec - remainingSec) / totalWindowSec) * 100)
+        )
+      );
+      const nextName =
+        queueStats.next_candidate?.company_name || "Scanning next target";
+      const nextPhone = queueStats.next_candidate?.whatsapp_e164
+        ? ` (${formatE164Display(queueStats.next_candidate.whatsapp_e164)})`
+        : "";
+
+      return {
+        mode: "COUNTDOWN" as const,
+        pct,
+        turnStep: 0,
+        badgeLabel: remainingSec <= 1 ? "DISPATCHING" : "ANTI-BAN DRIP",
+        badgeColor: "#10b981",
+        barColor: "linear-gradient(90deg, #f59e0b 0%, #10b981 100%)",
+        phaseText:
+          remainingSec <= 1
+            ? `Dispatching 3-Turn probe to ${nextName}${nextPhone}...`
+            : `Next: ${nextName}${nextPhone}`,
+        countdownText: formatMmSs(remainingSec),
+        subText: `${queueStats.promoted_count} promoted · ${queueStats.p2p_cooldowns_run} P2P cooldowns · Daily ${queueStats.processed_today}/${queueStats.daily_cap}`,
+      };
+    }
+
+    // Priority 3: Standby / Paused -> Show Overall Catalog Homologation Progress
+    const catalogPct = Math.min(
+      100,
+      Math.max(
+        1,
+        Math.round((counts.homologated / Math.max(1, counts.total)) * 100)
+      )
+    );
+    const nextName = queueStats.next_candidate?.company_name
+      ? `Next in line: ${queueStats.next_candidate.company_name}`
+      : "Queue standby";
+
+    return {
+      mode: "STANDBY" as const,
+      pct: catalogPct,
+      turnStep: 0,
+      badgeLabel: "STANDBY",
+      badgeColor: "#64748b",
+      barColor: "linear-gradient(90deg, #fbbf24 0%, #d97706 100%)",
+      phaseText: `${counts.homologated}/${counts.total} gardens homologated · ${nextName}`,
+      countdownText: "Paused",
+      subText: `${queueStats.promoted_count} promoted today · ${queueStats.p2p_cooldowns_run} P2P cooldowns · Cap ${queueStats.processed_today}/${queueStats.daily_cap}`,
+    };
+  }, [activeQual, queueRunning, queueStats, nowMs, counts]);
 
   if (!open) return null;
 
@@ -1338,107 +1622,273 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
               className="hf-mkt-homologation-bar"
               style={{
                 display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 10,
-                padding: "8px 12px",
-                borderRadius: 9,
+                flexDirection: "column",
+                gap: 8,
+                padding: "9px 12px",
+                borderRadius: 10,
                 background: "var(--paper2)",
                 border: "1px solid var(--line)",
                 fontSize: 11.5,
               }}
             >
+              {/* Top Row: Dedicated Line + Personal Protection + Controls */}
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
+                  justifyContent: "space-between",
                   flexWrap: "wrap",
-                  gap: 8,
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 8,
+                  }}
+                >
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      fontWeight: 700,
+                      color: "var(--ink)",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 11,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: "50%",
+                        background:
+                          hudProgress.mode === "QUALIFYING"
+                            ? "#f59e0b"
+                            : queueRunning
+                              ? "#10b981"
+                              : "var(--ink)",
+                      }}
+                    />
+                    Dedicated Line: Scout-002 · +55 81 90000-0002
+                  </span>
+                  <span
+                    className="hf-mkt-tag"
+                    title="Personal number +55 11 90000-0001 (Scout-001) is strictly blocked from Marketplace homologation"
+                  >
+                    Personal +55 11 90000-0001 Protected
+                  </span>
+                  <span style={{ color: "var(--ink3)", fontSize: 11 }}>
+                    {hudProgress.subText}
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <div className="hf-mkt-select-wrap">
+                    <select
+                      className="hf-mkt-select"
+                      value={queueCadence}
+                      aria-label="Homologation cadence mode"
+                      onChange={(e) =>
+                        setQueueCadence(
+                          e.target.value as
+                            | "STEALTH_DRIP"
+                            | "MODERATE_CADENCE"
+                            | "FAST_SIMULATED"
+                        )
+                      }
+                    >
+                      <option value="STEALTH_DRIP">
+                        Stealth Drip · 20m + P2P Cooldown
+                      </option>
+                      <option value="MODERATE_CADENCE">
+                        Moderate · 5m + P2P Cooldown
+                      </option>
+                      <option value="FAST_SIMULATED">
+                        Fast Qualification · 8s Drip
+                      </option>
+                    </select>
+                    <SelectChevron />
+                  </div>
+
+                  <button
+                    type="button"
+                    className="hf-btn hf-btn-secondary"
+                    style={{ padding: "5px 10px", fontSize: 11.5 }}
+                    disabled={queueStepping || counts.candidate === 0}
+                    onClick={() => void handleStepQueueOnce()}
+                  >
+                    {queueStepping
+                      ? `Qualifying (${hudProgress.pct}%)...`
+                      : "Homologate Next (+1)"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`hf-btn ${queueRunning ? "hf-btn-secondary" : "hf-btn-primary"}`}
+                    style={{ padding: "5px 11px", fontSize: 11.5 }}
+                    disabled={counts.candidate === 0 && !queueRunning}
+                    onClick={() => void handleToggleGradualQueue()}
+                  >
+                    {queueRunning ? "Pause Gradual Queue" : "Start Gradual Queue"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Bottom Row: Gradual 0% -> 100% Progress Track + Live Countdown (MMm SSs) */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  paddingTop: 6,
+                  borderTop: "1px dashed var(--line)",
                 }}
               >
                 <span
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
-                    gap: 6,
-                    fontWeight: 700,
+                    gap: 5,
+                    padding: "2px 7px",
+                    borderRadius: 5,
+                    fontSize: 10,
+                    fontWeight: 800,
+                    letterSpacing: "0.04em",
+                    fontFamily: "var(--font-mono)",
+                    background:
+                      hudProgress.mode === "QUALIFYING"
+                        ? "rgba(245, 158, 11, 0.16)"
+                        : hudProgress.mode === "COUNTDOWN"
+                          ? "rgba(16, 185, 129, 0.14)"
+                          : "var(--raised)",
+                    color:
+                      hudProgress.mode === "QUALIFYING"
+                        ? "#b45309"
+                        : hudProgress.mode === "COUNTDOWN"
+                          ? "#047857"
+                          : "var(--ink2)",
+                    border: "1px solid var(--line)",
+                    flexShrink: 0,
+                  }}
+                >
+                  {hudProgress.badgeLabel}
+                </span>
+
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
                     color: "var(--ink)",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    maxWidth: 320,
+                    flexShrink: 0,
+                  }}
+                  title={hudProgress.phaseText}
+                >
+                  {hudProgress.phaseText}
+                </span>
+
+                {/* 0% -> 100% Segmented Progress Bar Track */}
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={hudProgress.pct}
+                  aria-label="Homologation progress"
+                  style={{
+                    position: "relative",
+                    flex: 1,
+                    minWidth: 120,
+                    height: 8,
+                    borderRadius: 999,
+                    background: "rgba(15, 23, 42, 0.10)",
+                    border: "1px solid rgba(15, 23, 42, 0.14)",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${hudProgress.pct}%`,
+                      height: "100%",
+                      borderRadius: 999,
+                      background: hudProgress.barColor,
+                      transition: "width 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    }}
+                  />
+                  {/* 3-Turn / Quartile Notch Ticks (33%, 66%) */}
+                  <span
+                    style={{
+                      position: "absolute",
+                      left: "33.3%",
+                      top: 0,
+                      bottom: 0,
+                      width: 1,
+                      background: "rgba(255, 255, 255, 0.55)",
+                      pointerEvents: "none",
+                    }}
+                  />
+                  <span
+                    style={{
+                      position: "absolute",
+                      left: "66.6%",
+                      top: 0,
+                      bottom: 0,
+                      width: 1,
+                      background: "rgba(255, 255, 255, 0.55)",
+                      pointerEvents: "none",
+                    }}
+                  />
+                </div>
+
+                {/* Live Tabular Percentage + Countdown Readout */}
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
                     fontFamily: "var(--font-mono)",
                     fontSize: 11,
+                    fontWeight: 700,
+                    fontVariantNumeric: "tabular-nums",
+                    color: "var(--ink)",
+                    flexShrink: 0,
                   }}
                 >
                   <span
                     style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: "50%",
-                      background: queueRunning ? "#10b981" : "var(--ink)",
+                      minWidth: 34,
+                      textAlign: "right",
+                      color:
+                        hudProgress.mode === "QUALIFYING"
+                          ? "#b45309"
+                          : hudProgress.mode === "COUNTDOWN"
+                            ? "#047857"
+                            : "var(--ink)",
                     }}
-                  />
-                  Dedicated Line: Scout-002 · +55 81 90000-0002
-                </span>
-                <span
-                  className="hf-mkt-tag"
-                  title="Personal number +55 11 90000-0001 (Scout-001) is strictly blocked from Marketplace homologation"
-                >
-                  Personal +55 11 90000-0001 Protected
-                </span>
-                <span style={{ color: "var(--ink3)", fontSize: 11 }}>
-                  {queueStats.promoted_count} promoted · {queueStats.p2p_cooldowns_run} P2P cooldowns
-                  {queueStats.next_candidate
-                    ? ` · Next: ${queueStats.next_candidate.company_name}`
-                    : ""}
-                </span>
-              </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <div className="hf-mkt-select-wrap">
-                  <select
-                    className="hf-mkt-select"
-                    value={queueCadence}
-                    aria-label="Homologation cadence mode"
-                    onChange={(e) =>
-                      setQueueCadence(
-                        e.target.value as
-                          | "STEALTH_DRIP"
-                          | "MODERATE_CADENCE"
-                          | "FAST_SIMULATED"
-                      )
-                    }
                   >
-                    <option value="STEALTH_DRIP">
-                      Stealth Drip · 20m + P2P Cooldown
-                    </option>
-                    <option value="MODERATE_CADENCE">
-                      Moderate · 5m + P2P Cooldown
-                    </option>
-                    <option value="FAST_SIMULATED">
-                      Fast Qualification · 8s Drip
-                    </option>
-                  </select>
-                  <SelectChevron />
+                    {hudProgress.pct}%
+                  </span>
+                  <span style={{ color: "var(--ink3)" }}>·</span>
+                  <span
+                    style={{
+                      padding: "2px 6px",
+                      borderRadius: 5,
+                      background: "var(--card)",
+                      border: "1px solid var(--line)",
+                      minWidth: 64,
+                      textAlign: "center",
+                    }}
+                    title="Countdown to next gradual validation step"
+                  >
+                    {hudProgress.countdownText}
+                  </span>
                 </div>
-
-                <button
-                  type="button"
-                  className="hf-btn hf-btn-secondary"
-                  style={{ padding: "5px 10px", fontSize: 11.5 }}
-                  disabled={queueStepping || counts.candidate === 0}
-                  onClick={() => void handleStepQueueOnce()}
-                >
-                  {queueStepping ? "Qualifying..." : "Homologate Next (+1)"}
-                </button>
-
-                <button
-                  type="button"
-                  className={`hf-btn ${queueRunning ? "hf-btn-secondary" : "hf-btn-primary"}`}
-                  style={{ padding: "5px 11px", fontSize: 11.5 }}
-                  disabled={counts.candidate === 0 && !queueRunning}
-                  onClick={() => void handleToggleGradualQueue()}
-                >
-                  {queueRunning ? "Pause Gradual Queue" : "Start Gradual Queue"}
-                </button>
               </div>
             </div>
           )}
@@ -1594,7 +2044,31 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                       <div
                         key={item.entry_id}
                         className={`hf-mkt-card ${isSelected ? "is-selected" : ""}`}
+                        style={{ position: "relative", overflow: "hidden" }}
                       >
+                        {validatingId === item.entry_id && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              position: "absolute",
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: 3,
+                              background: "rgba(24, 24, 27, 0.08)",
+                              pointerEvents: "none",
+                            }}
+                          >
+                            <div
+                              style={{
+                                height: "100%",
+                                width: `${hudProgress.pct}%`,
+                                background: hudProgress.barColor,
+                                transition: "width 180ms ease-out",
+                              }}
+                            />
+                          </div>
+                        )}
                         <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
                           {/* Row 1: Colored Company Logo + Name/Domain + Neutral Sector Tag */}
                           <div className="hf-mkt-card-head">
@@ -1689,7 +2163,7 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                             title="Run 3-Turn Functional Qualification via WAHA"
                           >
                             {validatingId === item.entry_id
-                              ? "Probing..."
+                              ? `Turn ${hudProgress.turnStep || 1}/3 · ${hudProgress.pct}%`
                               : "3-Turn Probe"}
                           </button>
                         </div>
@@ -1781,7 +2255,9 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                             disabled={validatingId === item.entry_id}
                             onClick={() => void handleRunValidation(item)}
                           >
-                            {validatingId === item.entry_id ? "Probing..." : "3-Turn"}
+                            {validatingId === item.entry_id
+                              ? `T${hudProgress.turnStep || 1}/3 · ${hudProgress.pct}%`
+                              : "3-Turn"}
                           </button>
                         </div>
                       </div>

@@ -1119,6 +1119,11 @@ class MarketplaceHomologationQueue:
         self.current_company_name: str | None = None
         self.last_run_at: str | None = None
         self.next_run_at: str | None = None
+        self.cycle_started_at: str | None = None
+        self.cycle_wait_seconds: float | None = None
+        self.active_sector: str = "ALL"
+        self.active_access_barrier: str = "ALL"
+        self.active_discovery_vector: str = "ALL"
         self.state_reason: str = (
             f"Ready · Pinned to {DEDICATED_HOMOLOGATION_PHONE_DISPLAY} ({DEDICATED_HOMOLOGATION_SCOUT_SESSION})"
         )
@@ -1376,6 +1381,8 @@ class MarketplaceHomologationQueue:
     ) -> None:
         try:
             while self.running:
+                self.next_run_at = None
+                self.cycle_wait_seconds = None
                 step_res = await self.step_once(
                     sector=sector,
                     access_barrier=access_barrier,
@@ -1391,6 +1398,8 @@ class MarketplaceHomologationQueue:
                 ):
                     self.running = False
                     self.next_run_at = None
+                    self.cycle_started_at = None
+                    self.cycle_wait_seconds = None
                     break
 
                 preset = CADENCE_PRESETS.get(
@@ -1402,7 +1411,10 @@ class MarketplaceHomologationQueue:
                     1.0,
                     base_wait + random.uniform(-jitter_span * 0.5, jitter_span),
                 )
-                next_dt = datetime.now(UTC) + timedelta(seconds=wait_s)
+                now_dt = datetime.now(UTC)
+                self.cycle_started_at = now_dt.isoformat()
+                self.cycle_wait_seconds = round(wait_s, 2)
+                next_dt = now_dt + timedelta(seconds=wait_s)
                 self.next_run_at = next_dt.isoformat()
                 await asyncio.sleep(wait_s)
         except asyncio.CancelledError:
@@ -1410,6 +1422,8 @@ class MarketplaceHomologationQueue:
         finally:
             self.running = False
             self.next_run_at = None
+            self.cycle_started_at = None
+            self.cycle_wait_seconds = None
 
     async def start(
         self,
@@ -1448,6 +1462,9 @@ class MarketplaceHomologationQueue:
             if respect_circadian is not None
             else bool(preset["respect_circadian"])
         )
+        self.active_sector = sector or "ALL"
+        self.active_access_barrier = access_barrier or "ALL"
+        self.active_discovery_vector = discovery_vector or "ALL"
 
         if self._task is not None and not self._task.done():
             self._task.cancel()
@@ -1460,9 +1477,9 @@ class MarketplaceHomologationQueue:
         )
         self._task = asyncio.create_task(
             self._background_loop(
-                sector=sector,
-                access_barrier=access_barrier,
-                discovery_vector=discovery_vector,
+                sector=self.active_sector,
+                access_barrier=self.active_access_barrier,
+                discovery_vector=self.active_discovery_vector,
             )
         )
         return await self.get_status()
@@ -1470,6 +1487,8 @@ class MarketplaceHomologationQueue:
     async def stop(self) -> dict[str, Any]:
         self.running = False
         self.next_run_at = None
+        self.cycle_started_at = None
+        self.cycle_wait_seconds = None
         if self._task is not None and not self._task.done():
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1481,7 +1500,11 @@ class MarketplaceHomologationQueue:
         return await self.get_status()
 
     async def get_status(self) -> dict[str, Any]:
-        next_cand = await self.pick_next_candidate()
+        next_cand = await self.pick_next_candidate(
+            sector=self.active_sector,
+            access_barrier=self.active_access_barrier,
+            discovery_vector=self.active_discovery_vector,
+        )
         cat = await self.ledger.list_marketplace_gardens(
             status="ALL", page=1, page_size=1
         )
@@ -1510,6 +1533,8 @@ class MarketplaceHomologationQueue:
             "current_company_name": self.current_company_name,
             "last_run_at": self.last_run_at,
             "next_run_at": self.next_run_at,
+            "cycle_started_at": self.cycle_started_at,
+            "cycle_wait_seconds": self.cycle_wait_seconds,
             "state_reason": self.state_reason,
             "counts": counts,
             "next_candidate": (
