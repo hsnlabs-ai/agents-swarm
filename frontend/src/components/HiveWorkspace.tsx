@@ -730,6 +730,7 @@ export const HiveWorkspace: React.FC = () => {
     "Oi! Tudo bem? Quero consultar uma oferta e tirar uma dúvida rápida sobre entrega."
   );
   const [runningGardenProbe, setRunningGardenProbe] = useState(false);
+  const [gardenProbeProgressPct, setGardenProbeProgressPct] = useState<number | null>(null);
   const [gardenProbeResult, setGardenProbeResult] = useState<{
     ok: boolean;
     scout_id: string;
@@ -1410,7 +1411,14 @@ export const HiveWorkspace: React.FC = () => {
     const cleanMsg =
       gardenProbeMessage.trim() ||
       "Oi! Tudo bem? Quero consultar uma oferta e tirar uma dúvida rápida sobre entrega.";
+    const startedAt = Date.now();
     setRunningGardenProbe(true);
+    setGardenProbeProgressPct(14);
+    const tickId = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const pct = Math.min(88, Math.max(14, Math.round(14 + (elapsed / 1700) * 74)));
+      setGardenProbeProgressPct(pct);
+    }, 140);
     try {
       const bases = ["", "http://127.0.0.1:8090", "http://127.0.0.1:8000"];
       let payload: {
@@ -1455,9 +1463,18 @@ export const HiveWorkspace: React.FC = () => {
           transport_mode: "Simulated Garden Handshake",
         };
       }
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 1650) {
+        await new Promise((r) => setTimeout(r, 1650 - elapsed));
+      }
+      window.clearInterval(tickId);
+      setGardenProbeProgressPct(100);
       setGardenProbeResult(payload);
+      await new Promise((r) => setTimeout(r, 380));
     } finally {
+      window.clearInterval(tickId);
       setRunningGardenProbe(false);
+      setGardenProbeProgressPct(null);
     }
   };
 
@@ -4047,6 +4064,62 @@ export const HiveWorkspace: React.FC = () => {
                                     </span>
                                   </div>
 
+                                  {/* RPG Maturity / XP 3-Segment Gauge */}
+                                  <div
+                                    aria-label={`Maturity progress ${Math.round(
+                                      (completedCount /
+                                        Math.max(1, checklist.length)) *
+                                        100
+                                    )}%`}
+                                    style={{
+                                      position: "relative",
+                                      height: 5,
+                                      borderRadius: 999,
+                                      background: "rgba(24, 24, 27, 0.09)",
+                                      border: "1px solid rgba(24, 24, 27, 0.12)",
+                                      overflow: "hidden",
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        height: "100%",
+                                        width: `${Math.round(
+                                          (completedCount /
+                                            Math.max(1, checklist.length)) *
+                                            100
+                                        )}%`,
+                                        background:
+                                          completedCount >=
+                                          Math.max(1, checklist.length)
+                                            ? "linear-gradient(90deg, #10b981 0%, #34d399 100%)"
+                                            : "linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)",
+                                        transition: "width 220ms ease-out",
+                                      }}
+                                    />
+                                    <span
+                                      aria-hidden="true"
+                                      style={{
+                                        position: "absolute",
+                                        top: 0,
+                                        bottom: 0,
+                                        left: "33.33%",
+                                        width: 1,
+                                        background: "rgba(255,255,255,0.68)",
+                                      }}
+                                    />
+                                    <span
+                                      aria-hidden="true"
+                                      style={{
+                                        position: "absolute",
+                                        top: 0,
+                                        bottom: 0,
+                                        left: "66.66%",
+                                        width: 1,
+                                        background: "rgba(255,255,255,0.68)",
+                                      }}
+                                    />
+                                  </div>
+
                                   {checklist.map((item) => (
                                     <label
                                       key={item.id}
@@ -4521,6 +4594,63 @@ export const HiveWorkspace: React.FC = () => {
                       placeholder="PT-BR opening probe message..."
                     />
                   </div>
+
+                  {gardenProbeProgressPct !== null && (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 4,
+                        padding: "6px 10px",
+                        borderRadius: 8,
+                        background: "#FFFFFF",
+                        border: "1px solid var(--line)",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "var(--ink2)",
+                          fontFamily: "var(--font-mono)",
+                        }}
+                      >
+                        <span>
+                          {gardenProbeProgressPct >= 100
+                            ? "Handshake Verified (3/3)"
+                            : gardenProbeProgressPct >= 66
+                            ? "Step 3/3 · Verifying Target Reply..."
+                            : gardenProbeProgressPct >= 36
+                            ? "Step 2/3 · WAHA Transport Dispatch..."
+                            : "Step 1/3 · Opening Channel Route..."}
+                        </span>
+                        <span>{gardenProbeProgressPct}%</span>
+                      </div>
+                      <div
+                        style={{
+                          height: 6,
+                          borderRadius: 999,
+                          background: "rgba(24, 24, 27, 0.08)",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <div
+                          style={{
+                            height: "100%",
+                            width: `${gardenProbeProgressPct}%`,
+                            background:
+                              gardenProbeProgressPct >= 100
+                                ? "linear-gradient(90deg, #10b981 0%, #34d399 100%)"
+                                : "linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)",
+                            transition: "width 140ms ease-out",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {gardenProbeResult && (
                     <div

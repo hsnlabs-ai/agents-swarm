@@ -420,6 +420,7 @@ export function drawPixelFlowerNode(
 
 /**
  * Desenha a Tag Pixel Art com Human Jitter (LENDO, PENSANDO..., DIGITANDO▋)
+ * + Barra de Ação / Mana / HP estilo RPG abaixo do nome da abelha
  */
 export function drawPixelJitterTag(
   ctx: CanvasRenderingContext2D,
@@ -429,7 +430,9 @@ export function drawPixelJitterTag(
   jitter: HumanJitterPhase,
   state: ScoutState | "QUEEN",
   tick: number,
-  customAction?: string
+  customAction?: string,
+  progress01?: number,
+  barColor?: string
 ) {
   ctx.save();
   ctx.translate(Math.round(cx), Math.round(cy - 25));
@@ -470,10 +473,13 @@ export function drawPixelJitterTag(
     else dotColor = "#007a53";
   }
 
+  const hasActionBar =
+    typeof progress01 === "number" && Number.isFinite(progress01);
+
   const fullText = `${beeName} · ${actionLabel}`;
   ctx.font = "700 10px 'TT Norms Pro', sans-serif";
-  const w = ctx.measureText(fullText).width + 20;
-  const h = 19;
+  const w = Math.max(76, Math.ceil(ctx.measureText(fullText).width + 20));
+  const h = hasActionBar ? 25 : 19;
 
   ctx.fillStyle = "rgba(255, 251, 235, 0.96)";
   ctx.strokeStyle = "#451a03";
@@ -485,11 +491,58 @@ export function drawPixelJitterTag(
 
   // Quadrado pixelado colorido de estado
   ctx.fillStyle = dotColor;
-  ctx.fillRect(-w / 2 + 6, -h + 6.5, 6, 6);
+  ctx.fillRect(-w / 2 + 6, hasActionBar ? -h + 5 : -h + 6.5, 6, 6);
 
   ctx.fillStyle = "#1d1c1b";
   ctx.textAlign = "left";
-  ctx.fillText(fullText, -w / 2 + 15, -6);
+  ctx.fillText(fullText, -w / 2 + 15, hasActionBar ? -10.5 : -6);
+
+  // Barra de Ação / Mana / HP estilo RPG abaixo do nome (sem piscar rápido)
+  if (hasActionBar) {
+    const trackX = Math.round(-w / 2 + 6);
+    const trackY = -6.5;
+    const trackW = Math.max(24, Math.round(w - 12));
+    const trackH = 4;
+
+    // Moldura escura pixelada (recessed timber well)
+    ctx.fillStyle = "#291507";
+    ctx.fillRect(trackX, trackY, trackW, trackH);
+
+    // Fundo escuro interno da barra
+    const innerW = trackW - 2;
+    ctx.fillStyle = "#180d04";
+    ctx.fillRect(trackX + 1, trackY + 1, innerW, trackH - 2);
+
+    // Preenchimento suave (mínimo 14% para nunca sumir abruptamente)
+    const clamped = Math.max(0.14, Math.min(1, progress01!));
+    const fillW = Math.max(3, Math.round(innerW * clamped));
+    const resolvedBarColor =
+      barColor ||
+      (state === "QUARANTINED"
+        ? "#e07a5f"
+        : jitter === "composing"
+          ? "#fbbf24"
+          : "#fbbf24");
+
+    ctx.fillStyle = resolvedBarColor;
+    ctx.fillRect(trackX + 1, trackY + 1, fillW, trackH - 2);
+
+    // Brilho superior de 1px (estilo barra de mana/ação 16-bit)
+    ctx.fillStyle =
+      resolvedBarColor === "#e07a5f"
+        ? "#fca5a5"
+        : resolvedBarColor === "#10b981"
+          ? "#6ee7b7"
+          : "#fef08a";
+    ctx.fillRect(trackX + 1, trackY + 1, fillW, 1);
+
+    // Divisórias sutis de 25% / 50% / 75% estilo HUD de jogo
+    ctx.fillStyle = "rgba(41, 21, 7, 0.65)";
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const nx = trackX + 1 + Math.round(innerW * frac);
+      ctx.fillRect(nx, trackY + 1, 1, trackH - 2);
+    }
+  }
 
   ctx.restore();
 }
@@ -646,16 +699,25 @@ export const GardenInteractivePixelCanvas: React.FC<{
         let bx = fx;
         let by = fy - 18;
         let facingLeft = false;
+        let beeActionProgress: number | undefined = undefined;
+        let beeBarColor = "#fbbf24";
 
         if (bee.state === "QUARANTINED" || bee.state === "STANDBY_READY") {
           // Pousada calma abaixo da placa "Hive" sem sobrepor o rótulo
           bx = hiveX + 14 + Math.sin(tick * 0.9 + idx) * 5;
           by = hiveY + 86 + Math.cos(tick * 1.1 + idx) * 3;
+          if (bee.state === "QUARANTINED") {
+            beeActionProgress = 0.22 + ((tick * 0.11 + idx * 0.27) % 1) * 0.78;
+            beeBarColor = "#e07a5f";
+          } else if (bee.jitter !== "idle") {
+            beeActionProgress = 0.2 + ((tick * 0.14 + idx * 0.3) % 1) * 0.8;
+            beeBarColor = "#fbbf24";
+          }
         } else {
           // Ciclo contínuo de 20 segundos:
           // 0.00 -> 0.35: voa suavemente da Colmeia até a Flor
-          // 0.35 -> 0.70: paira calmamente ao redor da Flor colhendo informações
-          // 0.70 -> 1.00: retorna suavemente com pólen para a Colmeia
+          // 0.35 -> 0.72: paira calmamente ao redor da Flor colhendo informações
+          // 0.72 -> 1.00: retorna suavemente com pólen para a Colmeia
           const period = 20;
           const phase = ((tick + bee.phaseOffset * 3.7) % period) / period;
 
@@ -671,11 +733,16 @@ export const GardenInteractivePixelCanvas: React.FC<{
             bx = startX + (targetX - startX) * smooth;
             by = startY + (targetY - startY) * smooth - arc;
             facingLeft = false;
+            beeActionProgress = 0.14 + p * 0.86;
+            beeBarColor = "#fbbf24";
           } else if (phase < 0.72) {
+            const p = (phase - 0.35) / 0.37;
             const hoverAngle = tick * 1.35 + idx * 1.7;
             bx = targetX + Math.cos(hoverAngle) * 20;
             by = targetY - 4 + Math.sin(hoverAngle * 2) * 6;
             facingLeft = Math.sin(hoverAngle) > 0;
+            beeActionProgress = 0.14 + p * 0.86;
+            beeBarColor = "#fbbf24";
           } else {
             const p = (phase - 0.72) / 0.28;
             const smooth = p * p * (3 - 2 * p);
@@ -683,6 +750,8 @@ export const GardenInteractivePixelCanvas: React.FC<{
             bx = targetX + (startX - targetX) * smooth;
             by = targetY + (startY - targetY) * smooth - arc;
             facingLeft = true;
+            beeActionProgress = 0.14 + p * 0.86;
+            beeBarColor = bee.carryingPollen ? "#10b981" : "#fbbf24";
           }
         }
 
@@ -710,7 +779,10 @@ export const GardenInteractivePixelCanvas: React.FC<{
           bee.name,
           bee.jitter,
           bee.state,
-          tick + bee.phaseOffset
+          tick + bee.phaseOffset,
+          undefined,
+          beeActionProgress,
+          beeBarColor
         );
 
         hitboxes.push({ beeId: bee.id, x: bx, y: by, r: 28 });
@@ -932,6 +1004,17 @@ export const BeeHabitatMiniCanvas: React.FC<{
         facingLeft: Math.cos(tick * 1.2) < 0,
       });
 
+      const miniActionProgress =
+        curBee.state === "STANDBY_READY" && curBee.jitter === "idle"
+          ? undefined
+          : 0.16 + ((tick * 0.15) % 1) * 0.84;
+      const miniBarColor =
+        curBee.state === "QUARANTINED"
+          ? "#e07a5f"
+          : curBee.carryingPollen
+            ? "#10b981"
+            : "#fbbf24";
+
       drawPixelJitterTag(
         ctx,
         bx,
@@ -939,7 +1022,10 @@ export const BeeHabitatMiniCanvas: React.FC<{
         curBee.name,
         curBee.jitter,
         curBee.state,
-        tick
+        tick,
+        undefined,
+        miniActionProgress,
+        miniBarColor
       );
 
       ctx.restore();
