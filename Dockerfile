@@ -18,6 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HIVE_BIND_HOST=0.0.0.0 \
+    HIVE_ENV_FILE=/app/data/.env \
     HONEYCOMB_DB_PATH=/app/data/honeycomb.sqlite3
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
