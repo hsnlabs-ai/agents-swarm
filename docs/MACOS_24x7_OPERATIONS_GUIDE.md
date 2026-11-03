@@ -1,10 +1,10 @@
-# Guia de Operação 24/7 no macOS, Cofre de Estado & Integração Hermes Agent
+# Guia de Operação 24/7 no macOS, Cofre de Estado & Automação via CLI
 
-Este documento descreve a arquitetura de execução contínua (**Opção A — Dual-Track Stable/Dev + Cofre Externo**) configurada neste Mac para garantir que:
+Este documento descreve a arquitetura de execução contínua (**Dual-Track Stable/Dev + Cofre Externo**) no macOS para garantir que:
 1. **O login do WhatsApp (QR Code) e o banco SQLite nunca sejam perdidos** em atualizações de código, reinicializações ou quedas de processo.
-2. **O sistema rode 24/7 em segundo plano** via daemons nativos do macOS (`launchd` + `caffeinate -di`), mesmo com a tampa fechada ou com o Antigravity IDE dormindo/fechado.
-3. **As modificações feitas no Antigravity não derrubem a instância principal**, graças à separação física entre o código em desenvolvimento (`Dev`) e a versão validada (`Stable`).
-4. **O Hermes Agent (via Telegram)** consiga inspecionar, controlar, fazer backup e promover atualizações remotamente quando você estiver fora de casa.
+2. **O sistema rode 24/7 em segundo plano** via daemons nativos do macOS (`launchd` + `caffeinate -di`), mesmo com a tampa fechada ou o IDE inativo.
+3. **As modificações em desenvolvimento não derrubem a instância principal**, graças à separação física entre o código em desenvolvimento (`Dev`) e a versão validada (`Stable`).
+4. **Agentes de operação remota ou automações CLI** consigam inspecionar, controlar, fazer backup e promover atualizações com segurança.
 
 ---
 
@@ -23,7 +23,7 @@ Este documento descreve a arquitetura de execução contínua (**Opção A — D
          ┌─────────────────────────────┴─────────────────────────────┐
          ▼                                                           ▼
 ┌─────────────────────────────────────────┐ ┌──────────────────────────────────┐
-│ 2. INSTÂNCIA STABLE 24/7 (launchd)      │ │ 3. AMBIENTE DEV (Antigravity)    │
+│ 2. INSTÂNCIA STABLE 24/7 (launchd)      │ │ 3. AMBIENTE DEV (Workspace)      │
 │    Pasta: ~/Apps/agents-swarm-stable    │ │    Pasta: ~/GitHub/agents-swarm  │
 │    • Bridge WA : :3001 (e espelho :3000)│ │    • Backend Dev : :8091 (reload)│
 │    • Backend   : :8090 (SEM --reload)   │ │    • Frontend Dev: :5174         │
@@ -38,21 +38,21 @@ Este documento descreve a arquitetura de execução contínua (**Opção A — D
 | **WhatsApp Bridge** | `:3001` (e `:3000`) | `ai.hsnlabs.agents-swarm.bridge` | Mantém o socket Multi-Device (Baileys) conectado ao WhatsApp e auto-restaura sessões salvas em `~/.agents-swarm/whatsapp-sessions/` no boot. |
 | **Backend Stable** | `:8090` | `ai.hsnlabs.agents-swarm.backend` | Orquestrador FastAPI da Colmeia (Queen, Scouts, Inspector) rodando **sem `--reload`** sobre `~/.agents-swarm/data/honeycomb.sqlite3` (bind padrão em `127.0.0.1`, configurável via `HIVE_BIND_HOST`). |
 | **Frontend Stable** | `:5173` | `ai.hsnlabs.agents-swarm.frontend` | Interface visual de produção servida a partir de `~/Apps/agents-swarm-stable/frontend/dist`. |
-| **Backend Dev** | `:8091` | *(Sob demanda via `./scripts/start_dev.sh`)* | Servidor de testes para o Antigravity com `--reload` e banco isolado (`data/honeycomb.dev.sqlite3`). |
-| **Frontend Dev** | `:5174` | *(Sob demanda via `./scripts/start_dev.sh`)* | Interface de testes apontando exclusivamente para `:8091`. |
+| **Backend Dev** | `:8091` | *(Sob demanda via `./scripts/start_dev.sh`)* | Servidor de desenvolvimento com `--reload` e banco isolado (`data/honeycomb.dev.sqlite3`). |
+| **Frontend Dev** | `:5174` | *(Sob demanda via `./scripts/start_dev.sh`)* | Interface de desenvolvimento apontando exclusivamente para `:8091`. |
 
 ---
 
 ## 2. Sessões do WhatsApp e Reconexão Automática
 
-* **Onde fica salvo seu login**: Cada abelha autenticada gera uma subpasta em `~/.agents-swarm/whatsapp-sessions/<nome>/creds.json` (por exemplo, `~/.agents-swarm/whatsapp-sessions/maya/creds.json`).
+* **Onde fica salvo o login**: Cada abelha autenticada gera uma subpasta em `~/.agents-swarm/whatsapp-sessions/<nome>/creds.json` (por exemplo, `~/.agents-swarm/whatsapp-sessions/maya/creds.json`).
 * **Correspondência entre Scouts e Sessões**:
   * `Scout-001` ↔ sessão `maya`
   * `Scout-002` ↔ sessão `bia`
   * `Scout-003` ↔ sessão `luna`
   * `Scout-004` ↔ sessão `nina`
   * `Scout-005` ↔ sessão `flora`
-* **Auto-Restore no Boot**: Toda vez que o serviço `ai.hsnlabs.agents-swarm.bridge` inicia (ou se o Mac reiniciar), a função `autoRestoreSavedSessions()` em [`whatsapp_bridge/server.mjs`](./whatsapp_bridge/server.mjs) varre `~/.agents-swarm/whatsapp-sessions/` e reconecta automaticamente todas as sessões que possuem `creds.json`, sem pedir QR Code novamente.
+* **Auto-Restore no Boot**: Toda vez que o serviço `ai.hsnlabs.agents-swarm.bridge` inicia (ou se o Mac reiniciar), a função `autoRestoreSavedSessions()` em [`whatsapp_bridge/server.mjs`](../whatsapp_bridge/server.mjs) varre `~/.agents-swarm/whatsapp-sessions/` e reconecta automaticamente todas as sessões que possuem `creds.json`, sem pedir QR Code novamente.
 * **Painéis de Pareamento QR Code**:
   * Pelo Workspace Principal: http://127.0.0.1:5173 (botão **Setup & WhatsApp QR** ou clicando na abelha).
   * Pelo Painel Direto do Bridge: http://127.0.0.1:3001/qr (ou http://127.0.0.1:3000/qr).
@@ -61,19 +61,19 @@ Este documento descreve a arquitetura de execução contínua (**Opção A — D
 
 ## 3. Fluxo de Desenvolvimento Seguro (Como Atualizar sem Derrubar)
 
-Quando você estiver editando código aqui no Antigravity (`~/GitHub/agents-swarm`):
+Quando você estiver editando código no repositório (`~/GitHub/agents-swarm`):
 
-1. **Enquanto você edita arquivos**: Nada acontece com a sua instância `:8090` / `:5173` nem com o seu WhatsApp `:3001`, pois eles rodam a partir de `~/Apps/agents-swarm-stable`.
+1. **Enquanto você edita arquivos**: Nada acontece com a instância `:8090` / `:5173` nem com o WhatsApp `:3001`, pois eles rodam a partir de `~/Apps/agents-swarm-stable`.
 2. **Para testar suas mudanças antes de publicar (Opcional)**:
    ```bash
    ./scripts/start_dev.sh
    ```
    Isso abre o ambiente de testes em http://127.0.0.1:5174 (com backend em `:8091` e banco de dados de rascunho).
-3. **Para promover suas mudanças do Antigravity para a instância Stable 24/7**:
+3. **Para promover suas mudanças do ambiente Dev para a instância Stable 24/7**:
    ```bash
    ./scripts/hive_ctl.sh promote
    ```
-   O script [`scripts/promote.sh`](./scripts/promote.sh) executa automaticamente:
+   O script [`scripts/promote.sh`](../scripts/promote.sh) executa automaticamente:
    * **[Passo 1]** Roda a suíte `pytest` completa. Se qualquer teste falhar, aborta na hora sem tocar no Stable.
    * **[Passo 2]** Cria um backup atômico do SQLite (`honeycomb.sqlite3`) e das sessões do WhatsApp em `~/.agents-swarm/backups/<timestamp>/`.
    * **[Passo 3]** Salva a versão atual de `~/Apps/agents-swarm-stable` em `~/Apps/agents-swarm-rollback`.
@@ -103,20 +103,17 @@ Quando você estiver editando código aqui no Antigravity (`~/GitHub/agents-swar
 
 ---
 
-## 5. Integração com o Hermes Agent (Acesso Remoto pelo Telegram)
+## 5. Integração com Agentes de Operação Remota (Runbook Headless)
 
-Como o seu **Hermes Agent** já roda no Mac e se comunica com você pelo Telegram, você pode adicionar a instrução abaixo às instruções/skills do Hermes Agent (ou simplesmente pedir no chat do Telegram):
-
-### Bloco de Instrução Recomendado para o Hermes Agent
+Operadores que utilizam assistentes de infraestrutura locais ou bots de ChatOps (por exemplo, agentes via Telegram/Slack/CLI) podem delegar a administração da colmeia através do script [`scripts/hive_ctl.sh`](../scripts/hive_ctl.sh):
 
 ```markdown
-# Controle do Sistema Agents Swarm (Colmeia 24/7)
+# Runbook Operacional — Agents Swarm (Colmeia 24/7)
 Diretório do repositório: `~/GitHub/agents-swarm`
 Cofre de dados e sessões WhatsApp: `~/.agents-swarm`
 Produção 24/7 (Stable): Backend em `http://127.0.0.1:8090`, Frontend em `http://127.0.0.1:5173`, WhatsApp Bridge em `http://127.0.0.1:3001`.
 
-Sempre que o usuário pedir no Telegram informações ou ações sobre o Agents Swarm / Colmeia / WhatsApp das abelhas, utilize o CLI `~/GitHub/agents-swarm/scripts/hive_ctl.sh`:
-
+Comandos de operação:
 1. Verificar saúde geral, sessões do WhatsApp conectadas e backups:
    `~/GitHub/agents-swarm/scripts/hive_ctl.sh status`
 2. Fazer backup imediato do banco e das sessões do WhatsApp:
@@ -152,7 +149,7 @@ Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami B
 ./scripts/hive_ctl.sh install-app
 ```
 
-* **Tecnologia Leve (~55 KB)**: O script [`scripts/install_mac_app.sh`](./scripts/install_mac_app.sh) compila localmente um binário Mach-O universal em Objective-C (`/usr/bin/clang -fobjc-arc -framework Cocoa -framework WebKit`) que carrega `http://127.0.0.1:5173` sem o peso de memória do Electron.
+* **Tecnologia Leve (~55 KB)**: O script [`scripts/install_mac_app.sh`](../scripts/install_mac_app.sh) compila localmente um binário Mach-O universal em Objective-C (`/usr/bin/clang -fobjc-arc -framework Cocoa -framework WebKit`) que carrega `http://127.0.0.1:5173` sem o peso de memória do Electron.
 * **Ciclo de Vida de Janela Nativo**:
   * Clicar no botão vermelho **X** da janela oculta o app suavemente para a Dock (`windowShouldClose:` → `orderOut:`) com `setReleasedWhenClosed:NO`, sem destruir a sessão do `WKWebView`.
   * Clicar novamente no ícone da abelha na Dock (ou usar `⌘0` em `Janela -> Mostrar Janela Principal`) executa `restoreAndFocusWindow`, desminimizando (`deminiaturize:`), desocultando (`unhide:`) e trazendo a janela imediatamente para o foco principal.
@@ -165,4 +162,4 @@ Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami B
   * `⌘G` — **Abrir no Chrome**: Abre a URL atual diretamente no Google Chrome.
 
 ### 7.2. Promoção Automática para o Stable (`promote.sh` + `auto_commit_release.sh`)
-Toda versão lançada com [`./scripts/auto_commit_release.sh`](./scripts/auto_commit_release.sh) (ou promovida manualmente com [`./scripts/promote.sh`](./scripts/promote.sh)) valida a suíte `pytest`, cria snapshot atômico no Cofre (`~/.agents-swarm/backups/`), compila o bundle de produção em `~/Apps/agents-swarm-stable/frontend/dist` e reinicia os serviços `:8090` e `:5173` sem derrubar as sessões ativas do WhatsApp Bridge (`:3001`).
+Toda versão lançada com [`./scripts/auto_commit_release.sh`](../scripts/auto_commit_release.sh) (quando `~/Apps/agents-swarm-stable` está presente) ou promovida manualmente com [`./scripts/promote.sh`](../scripts/promote.sh) valida a suíte `pytest`, cria snapshot atômico no Cofre (`~/.agents-swarm/backups/`), compila o bundle de produção em `~/Apps/agents-swarm-stable/frontend/dist` e reinicia os serviços `:8090` e `:5173` sem derrubar as sessões ativas do WhatsApp Bridge (`:3001`).

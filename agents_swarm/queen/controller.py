@@ -193,7 +193,11 @@ class QueenController:
         self._campaign_task: asyncio.Task[None] | None = None
         self._campaign_stop_event: asyncio.Event | None = None
         self._campaign_running: bool = False
-        self._campaign_target_id: str = "+5511974627106"
+        self._campaign_target_id: str = (
+            self.settings.target_whatsapp_number
+            or self.settings.lu_magalu_whatsapp_number
+            or "sandbox"
+        ).strip()
         self._campaign_interval_s: float = 42.0
         self._campaign_max_waves: int = 60
         self._campaign_waves_completed: int = 0
@@ -1373,7 +1377,7 @@ class QueenController:
                 badge_label=f"RL·{strategy_arm[:7]}·{st_name[:8]}"[:28],
                 hypothesis=(
                     f"Aprofundar e validar a Flor {st_name} ({st_id}) via Bandit Arm={strategy_arm} "
-                    f"(UCB={ucb_score:.2f}) com evidência real da Lu do Magalu."
+                    f"(UCB={ucb_score:.2f}) com evidência real do canal alvo."
                 ),
                 suggested_prompt=suggested_prompt,
                 delegated_by_scout_id=None,
@@ -1494,7 +1498,7 @@ class QueenController:
             "garden_target_id": garden_target_id,
             "persona_prompt": persona_prompt,
             "mission_objective": (
-                "Mapear as 5 Flores da Jornada de Compra da Lu do Magalu "
+                "Mapear as 5 Flores da Jornada Conversacional do Agente Alvo "
                 "(1. Discovery, 2. Bag, 3. Account, 4. Delivery, 5. Tracking)"
             ),
             "turn_index": next_turn_idx,
@@ -1826,7 +1830,9 @@ class QueenController:
             )
             or garden_target_id
             or self._campaign_target_id
-            or "+5511974627106"
+            or self.settings.target_whatsapp_number
+            or self.settings.lu_magalu_whatsapp_number
+            or "sandbox"
         ).strip()
         self._campaign_waves_completed += 1
         initial_state: QueenCampaignState = {
@@ -1928,12 +1934,17 @@ class QueenController:
 
     async def start_autonomous_campaign(
         self,
-        garden_target_id: str = "+5511974627106",
+        garden_target_id: str = "",
         interval_seconds: float = 42.0,
         max_waves: int = 60,
     ) -> dict[str, Any]:
         """Start the autonomous multi-hour Deep-Agent campaign if not already running."""
-        self._campaign_target_id = garden_target_id.strip() or "+5511974627106"
+        self._campaign_target_id = (
+            garden_target_id.strip()
+            or self.settings.target_whatsapp_number.strip()
+            or self.settings.lu_magalu_whatsapp_number.strip()
+            or "sandbox"
+        )
         self._campaign_interval_s = max(15.0, float(interval_seconds))
         self._campaign_max_waves = max(1, int(max_waves))
         if (

@@ -2083,9 +2083,13 @@ class HoneycombLedger:
     @staticmethod
     def _resolve_target_aliases(garden_target_id: str) -> list[str]:
         clean = (garden_target_id or "").strip()
-        if clean in {"sandbox", "+5511974627106", "5511974627106"}:
-            return ["+5511974627106", "sandbox"]
-        return [clean] if clean else ["+5511974627106", "sandbox"]
+        if not clean or clean == "sandbox":
+            return ["sandbox"]
+        digits = "".join(ch for ch in clean if ch.isdigit())
+        aliases = [clean, "sandbox"]
+        if digits and digits != clean:
+            aliases.extend([digits, f"+{digits}"])
+        return list(dict.fromkeys(aliases))
 
     async def release_scout_task_to_pending(self, task_id: str) -> None:
         """Return a CLAIMED task back to PENDING when a turn times out or hits a context reset."""

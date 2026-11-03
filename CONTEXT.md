@@ -3,7 +3,7 @@
 Este documento reúne o contexto de negócio, a investigação empírica que originou o **Agents Swarm** (o estudo de caso da *Lu do Magalu*) e os guardrails permanentes de engenharia em vigor na plataforma.
 
 > **Status da Plataforma — Implementada & Verificada:**  
-> Para a especificação visual e de navegação atualizada, consulte [`DESIGN.md`](DESIGN.md); para operação 24/7 no macOS, consulte [`MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md`](MAC_24x7_OPERATIONS_AND_HERMES_GUIDE.md).
+> Para a especificação visual e de navegação atualizada, consulte [`DESIGN.md`](DESIGN.md); para operação 24/7 no macOS, consulte [`docs/MACOS_24x7_OPERATIONS_GUIDE.md`](docs/MACOS_24x7_OPERATIONS_GUIDE.md).
 
 ---
 
@@ -12,15 +12,15 @@ Este documento reúne o contexto de negócio, a investigação empírica que ori
 - **Organização:** **hsnlabs** (`https://hsnlabs.ai` | GitHub: `hsnlabs-ai`)
 - **Criador & Project Owner:** **Hugo S. Nascimento** (`@hugosnascimento` — Founder & CPTO @ hsnlabs)
 - **Colaborador Principal (Co-Builder):** **Ednaldo B. Souza Jr. — Ed** (`@ebsj`)
-- **Licença:** Open Source **MIT** (repositório privado durante a concepção inicial, passando a público quando atingirmos uma versão **beta**).
+- **Licença:** Open Source **MIT**.
 - **Propósito do Projeto:** Criar um ativo técnico leve, pragmático e open-source que utilize um enxame de agentes (*Headless Agent Swarm*) com comportamento humano simulado (clientes sintéticos) para conversar com bots corporativos em produção (*Surface Agents*), identificar brechas operacionais/ontológicas e gerar relatórios diagnósticos claros.
 
 ---
 
 ## 2. Recursos Disponíveis e Direcionamento Arquitetural
 
-### 2.1. Recursos na Mesa
-- **Nuvem e Créditos (GCP / Gemini Enterprise Agent Platform):** O Hugo possui créditos ativos no **Google Cloud Platform (GCP)**. Utilizamos o SDK unificado **`google-genai` (`v2.34.0`)** e a geração **`Gemini 3.x`** (`gemini-3.1-pro-preview`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.8-flash-tts`, `gemini-3.1-flash-lite-image`), além de Cloud Run Jobs para rodar nossas baterias de observabilidade.
+### 2.1. Pilha de Modelos e Execução
+- **Modelos e Nuvem (GCP / Gemini Enterprise Agent Platform):** Utilizamos o SDK unificado **`google-genai` (`v2.34.0`)** e a geração **`Gemini 3.x`** (`gemini-3.1-pro-preview`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.8-flash-tts`, `gemini-3.1-flash-lite-image`), além de suporte a execução efêmera em containers ou Cloud Run Jobs para baterias de observabilidade.
 - **Orquestração e Harnesses:** Uma ideia inicial é explorar **LangChain + LangGraph** ou aproveitar padrões de orquestração multi-turno já validados no mercado para acelerar a criação dos clientes sintéticos e do controle de turnos.
 - **Execução Efêmera:** Subir o enxame apenas durante a bateria de testes contra um alvo (via containers sob demanda no Cloud Run ou sandboxes estilo E2B), coletando logs, tempos de resposta e evidências visuais.
 - **Canais Alvo:** Começar testando agentes expostos em canais como **WhatsApp** e **Web Chats**, plugando o meio de transporte que for mais prático para o nosso fluxo.
@@ -138,24 +138,11 @@ A pesquisa em documentos públicos e perfis técnicos do time confirmou a stack 
 
 ---
 
-## 5. Texto Integral do Artigo de Referência (Google Docs)
+## 5. Ensaio Técnico de Referência: Arquitetura Agêntica de Superfície
 
-Abaixo está o texto completo preparado pelo Hugo (`https://docs.google.com/document/d/1qJvbBxg5gAboiqFzdp1XFkw7gupKiuBwFzUnbsPFNEo/edit`), útil como referência da visão conceitual da **hsnlabs** (*Headless Agents vs. Surface Agents*, *Princípio do Restaurante*, *Pivot Comercial* e *ADLC*):
+Abaixo está o ensaio técnico que fundamenta a visão conceitual da **hsnlabs** (*Headless Agents vs. Surface Agents*, *Princípio do Restaurante*, *Pivot Comercial* e *ADLC*):
 
-### 5.1. Resumo Executivo (Post de Feed — 188 Palavras)
-> Na semana passada, a Lu do @Magazine Luiza virou copiloto de programação no WhatsApp, e o CEO @Frederico Trajano comemorou o caso no LinkedIn.
->
-> Fui testar o canal e encontrei sintomas ainda mais profundos. Ao perguntar sobre programação, a assistente disparou emojis agressivos de mentira e raiva. Ao relatar sintomas de gripe, o bot virou balcão de farmácia indicando inaladores e vitaminas. E ao mencionar problemas de locomoção, a busca por aproximação vetorial sugeriu um paraciclo de ferro para prender bicicletas na rua.
->
-> Isso não é incompetência técnica do time do @Luizalabs, que é excelente. É o choque entre cinquenta anos de engenharia de software determinística e a nova realidade dos sistemas estocásticos sem ontologias de negócio.
->
-> Quero tranquilizar a equipe de cibersegurança da casa: não há brecha de invasão ou vazamento de dados. O desafio é de governança, regulação em saúde, experiência do cliente e economia de tokens.
->
-> Escrevi um artigo técnico com todos os prints reais, três mockups de como a Lu deveria agir com desvios graciosos e os diagramas de arquitetura agêntica para grandes empresas.
-
----
-
-### 5.2. Artigo Completo: "Caso Lu do Magalu — Desmontagem técnica sobre o vazamento de escopo no WhatsApp e as lições de arquitetura agêntica para grandes empresas"
+### 5.1. "Caso Lu do Magalu — Desmontagem técnica sobre o vazamento de escopo no WhatsApp e as lições de arquitetura agêntica para grandes empresas"
 
 #### Retomando o que aconteceu
 Na semana passada, a assistente virtual do Magazine Luiza no WhatsApp protagonizou um dos debates mais ricos sobre inteligência artificial corporativa no país. O canal é um dos maiores cases de comércio conversacional do mundo, acumulando mais de nove milhões de conversas oficiais, segundo dados divulgados em reportagem recente do jornal Valor Econômico. O episódio expôs na prática a distância que existe entre uma demonstração comercial de poder computacional e a disciplina de engenharia necessária para sustentar agentes em produção.

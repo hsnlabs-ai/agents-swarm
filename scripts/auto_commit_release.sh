@@ -129,7 +129,7 @@ git tag -f -a "v${NEXT_VERSION}" -m "Release v${NEXT_VERSION}"
 
 echo "✅ Commit created and version automatically bumped to v${NEXT_VERSION}!"
 
-if [[ "$(uname -s 2>/dev/null || echo 'Unknown')" == "Darwin" && "$PUSH_FLAG" != "--no-promote" && "$PROMOTE_FLAG" != "--no-promote" && -x "$ROOT_DIR/scripts/promote.sh" ]]; then
+if [[ "$(uname -s 2>/dev/null || echo 'Unknown')" == "Darwin" && "$PUSH_FLAG" != "--no-promote" && "$PROMOTE_FLAG" != "--no-promote" && -x "$ROOT_DIR/scripts/promote.sh" && ( -d "$HOME/Apps/agents-swarm-stable" || "${HIVE_FORCE_PROMOTE:-0}" == "1" ) ]]; then
   echo "🔄 Promoting v${NEXT_VERSION} automatically to Stable instance (:8090 / :5173)..."
   "$ROOT_DIR/scripts/promote.sh"
 fi

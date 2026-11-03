@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.12.2] - 2026-11-03
+
+### Maintenance (`chore` / `refactor`)
+- chore(oss): sanitize incubator artifacts, generalize default target, and add DX tooling
+
+---
+
+## [1.12.1] - 2026-11-03
+
+### Maintenance (`chore` / `refactor`)
+- chore(oss): sanitize incubator artifacts, generalize default target, and add DX tooling
+
+---
+
 ## [1.12.0] - 2026-04-06
 
 ### Added (`feat`)
