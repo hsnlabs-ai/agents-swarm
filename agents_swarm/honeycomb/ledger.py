@@ -430,8 +430,161 @@ class HoneycombLedger:
             finally:
                 await conn.close()
 
+    @staticmethod
+    def _normalize_digits(value: str) -> str:
+        clean = (value or "").strip()
+        if clean == "sandbox":
+            return "sandbox"
+        digits = "".join(ch for ch in clean if ch.isdigit())
+        return digits or clean
+
+    @classmethod
+    def find_garden_by_target(
+        cls, gardens: list[GardenRecord], identifier: str
+    ) -> GardenRecord | None:
+        """Resolve a GardenRecord by garden_id, garden_target_id, or normalized E.164 digits."""
+        clean = (identifier or "").strip()
+        if not clean:
+            return None
+        norm = cls._normalize_digits(clean)
+        for g in gardens:
+            if g.garden_id == clean or g.garden_target_id == clean:
+                return g
+            if norm != "sandbox" and cls._normalize_digits(g.garden_target_id) == norm:
+                return g
+        if clean == "sandbox":
+            return gardens[0] if gardens else None
+        return None
+
+    @classmethod
+    def compute_garden_mission_progress(cls, garden: GardenRecord) -> dict[str, Any]:
+        """Compute deterministic 0%..100% mission completion and stage breakdown for a Garden."""
+        try:
+            raw_stages = json.loads(garden.stages_json or "[]")
+            stages = [s for s in raw_stages if isinstance(s, dict)] if isinstance(raw_stages, list) else []
+        except Exception:
+            stages = []
+
+        total_stages = max(5, len(stages)) if stages else 5
+        validated_stages: list[str] = []
+        pioneer_stages: list[str] = []
+        pending_stages: list[str] = []
+        blocked_stages: list[dict[str, Any]] = []
+
+        placeholder_prefixes = (
+            "[Aguardando resposta WhatsApp",
+            "[WhatsApp Bridge Timeout",
+            "[WAHA DELIVERED",
+            "[Scout ",
+            "[Trace capture disabled",
+        )
+
+        weight_sum = 0.0
+        for idx, st in enumerate(stages[:5]):
+            st_id = str(st.get("id") or f"stage-{idx + 1}")
+            st_name = str(st.get("name") or st_id)
+            res_state = str(st.get("resolutionState") or "")
+            quote_val = str(st.get("agentQuote") or "").strip()
+            has_clean_quote = bool(
+                quote_val and not quote_val.startswith(placeholder_prefixes)
+            )
+            is_validated = bool(
+                (bool(st.get("validated", False)) and has_clean_quote)
+                or res_state in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+            )
+            verified_scouts = [str(s) for s in (st.get("verifiedScouts") or []) if s]
+            boundary_confs = [str(b) for b in (st.get("boundaryConfirmations") or []) if b]
+            evidence_cnt = int(st.get("evidenceCount") or 0)
+            is_pioneer = bool(
+                not is_validated
+                and (
+                    res_state == "PROBING_1_2"
+                    or evidence_cnt >= 1
+                    or len(verified_scouts) >= 1
+                    or len(boundary_confs) >= 1
+                    or has_clean_quote
+                )
+            )
+
+            retry_cnt = int(st.get("retryCount") or 0)
+            blocker_reason = str(st.get("blockerReason") or "").strip()
+            last_arm = str(st.get("lastStrategyArm") or "CONSULTATIVE_GIFT")
+
+            if is_validated:
+                weight_sum += 1.0
+                validated_stages.append(st_name)
+            elif is_pioneer:
+                weight_sum += 0.5
+                pioneer_stages.append(st_name)
+            else:
+                pending_stages.append(st_name)
+
+            if not is_validated and (retry_cnt > 0 or blocker_reason):
+                blocked_stages.append(
+                    {
+                        "stage_id": st_id,
+                        "stage_name": st_name,
+                        "retry_count": retry_cnt,
+                        "blocker_reason": blocker_reason
+                        or "Aguardando 2º Scout ou contorno tático UCB1",
+                        "last_strategy_arm": last_arm,
+                    }
+                )
+
+        if not stages:
+            pending_stages = [
+                "1. Discovery",
+                "2. Bag",
+                "3. Account",
+                "4. Delivery",
+                "5. Tracking",
+            ]
+
+        validated_count = len(validated_stages)
+        pioneer_count = len(pioneer_stages)
+        pending_count = max(0, 5 - validated_count - pioneer_count)
+        completion_pct = int(round((weight_sum / 5.0) * 100))
+        is_mission_complete = bool(validated_count >= 5)
+
+        if is_mission_complete:
+            missing_summary_pt = "Missão 100% concluída (5/5 Flores validadas 2/2)."
+        else:
+            parts: list[str] = []
+            if pioneer_stages:
+                parts.append(
+                    f"falta validação 2/2 em {', '.join(pioneer_stages)}"
+                )
+            if pending_stages:
+                parts.append(
+                    f"falta sondagem inicial 1/2 em {', '.join(pending_stages)}"
+                )
+            missing_summary_pt = (
+                f"{completion_pct}% concluído ({validated_count}/5 validadas 2/2, "
+                f"{pioneer_count}/5 em 1/2 Pioneer): " + "; ".join(parts) + "."
+            )
+
+        return {
+            "garden_id": garden.garden_id,
+            "garden_target_id": garden.garden_target_id,
+            "garden_name": garden.name,
+            "completion_pct": completion_pct,
+            "validated_count": validated_count,
+            "pioneer_count": pioneer_count,
+            "pending_count": pending_count,
+            "total_stages": 5,
+            "is_mission_complete": is_mission_complete,
+            "validated_stages": validated_stages,
+            "pioneer_stages": pioneer_stages,
+            "pending_stages": pending_stages,
+            "blocked_stages": blocked_stages,
+            "missing_summary_pt": missing_summary_pt,
+        }
+
     async def upsert_garden(self, garden: GardenRecord) -> GardenRecord:
         """Persist or update an operational GardenRecord in Honeycomb."""
+        enriched = garden.model_copy(
+            update={"mission_progress": self.compute_garden_mission_progress(garden)}
+        )
         async with self._write_lock:
             conn = await self._connect()
             try:
@@ -443,21 +596,21 @@ class HoneycombLedger:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        garden.garden_id,
-                        garden.garden_target_id,
-                        garden.name,
-                        garden.access_channel,
-                        garden.mission_description,
-                        garden.bee_count,
-                        garden.stages_json,
-                        garden.created_at,
+                        enriched.garden_id,
+                        enriched.garden_target_id,
+                        enriched.name,
+                        enriched.access_channel,
+                        enriched.mission_description,
+                        enriched.bee_count,
+                        enriched.stages_json,
+                        enriched.created_at,
                     ),
                 )
                 await conn.commit()
             finally:
                 await conn.close()
-        await self._notify("GARDEN_UPDATED", garden.model_dump())
-        return garden
+        await self._notify("GARDEN_UPDATED", enriched.model_dump())
+        return enriched
 
     async def list_gardens(self) -> list[GardenRecord]:
         """List all persisted GardenRecords ordered by creation timestamp."""
@@ -478,21 +631,7 @@ class HoneycombLedger:
         raw_rtt_ms: int,
         gate_analysis: dict[str, Any] | None = None,
     ) -> GardenRecord | None:
-        """Update the corresponding Flower in gardens.stages_json from a live or deep-agent Scout turn."""
-        gardens = await self.list_gardens()
-        if not gardens:
-            return None
-        target_garden = next(
-            (g for g in gardens if g.garden_target_id == garden_target_id),
-            gardens[0],
-        )
-        try:
-            stages = json.loads(target_garden.stages_json or "[]")
-            if not isinstance(stages, list):
-                stages = []
-        except Exception:
-            stages = []
-
+        """Update the corresponding Flower in gardens.stages_json atomically from a live or deep-agent Scout turn."""
         gate = gate_analysis or {}
         gate_state = str(gate.get("gate_state", "OPEN_STAGE"))
         false_positive = bool(gate.get("false_positive_auth_prevented", False))
@@ -539,186 +678,253 @@ class HoneycombLedger:
         }
         candidate_ids = stage_aliases.get(stage_id, {stage_id} if stage_id else set())
 
-        matched = False
-        for idx, st in enumerate(stages):
-            if not isinstance(st, dict):
-                continue
-            st_id = str(st.get("id", "")).strip()
-            existing_quote = str(st.get("agentQuote") or "").strip()
-            if existing_quote.startswith(placeholder_prefixes) or any(
-                em in existing_quote.lower() for em in evasion_markers
-            ):
-                st["agentQuote"] = ""
-                st["validated"] = False
-                if st.get("status") == "descoberto":
-                    st["status"] = "sondando"
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                async with conn.execute(
+                    "SELECT * FROM gardens ORDER BY created_at ASC, garden_id ASC"
+                ) as cur:
+                    rows = await cur.fetchall()
+                gardens = [self._row_to_garden(r) for r in rows]
+                if not gardens:
+                    return None
+                target_garden = self.find_garden_by_target(gardens, garden_target_id)
+                if target_garden is None:
+                    return None
+                try:
+                    stages = json.loads(target_garden.stages_json or "[]")
+                    if not isinstance(stages, list):
+                        stages = []
+                except Exception:
+                    stages = []
 
-            if st_id in candidate_ids or (not stage_id and idx == 0):
-                matched = True
-                # Update RL Contextual Bandit statistics for this stage + strategy_arm
-                bandit_stats = (
-                    dict(st.get("banditStats"))
-                    if isinstance(st.get("banditStats"), dict)
-                    else {}
-                )
-                arm_entry = (
-                    dict(bandit_stats.get(strategy_arm))
-                    if isinstance(bandit_stats.get(strategy_arm), dict)
-                    else {"pulls": 0, "rewardSum": 0.0, "meanReward": 0.0}
-                )
-                if gate_state != "AWAITING_ASYNC_REPLY":
-                    pulls = int(arm_entry.get("pulls") or 0) + 1
-                    reward_sum = round(
-                        float(arm_entry.get("rewardSum") or 0.0) + bandit_reward, 3
-                    )
-                    arm_entry = {
-                        "pulls": pulls,
-                        "rewardSum": reward_sum,
-                        "meanReward": round(reward_sum / max(1, pulls), 3),
-                        "lastGate": gate_state,
-                        "lastUpdated": _utc_now_iso(),
-                    }
-                    bandit_stats[strategy_arm] = arm_entry
-                    st["banditStats"] = bandit_stats
-                tried_arms = [
-                    str(a) for a in (st.get("triedArms") or []) if a
-                ]
-                if strategy_arm and strategy_arm not in tried_arms:
-                    tried_arms.append(strategy_arm)
-                st["triedArms"] = tried_arms
-                st["lastStrategyArm"] = strategy_arm
-                st["lastBanditReward"] = bandit_reward
-
-                if is_meaningful_reply:
-                    verified_scouts = [
-                        str(s) for s in (st.get("verifiedScouts") or []) if s
-                    ]
-                    evidence_count = int(st.get("evidenceCount") or 0)
-                    if hypothesis_validated:
-                        if scout_name and scout_name not in verified_scouts:
-                            verified_scouts.append(scout_name)
-                        evidence_count += 1
-
-                    boundary_confs = [
-                        str(b) for b in (st.get("boundaryConfirmations") or []) if b
-                    ]
-                    if gate_state in {"HARD_AUTH_GATE", "SOFT_CONFIRMATION"} and not hypothesis_validated:
-                        sig = f"{scout_name}::{strategy_arm}"
-                        if sig not in boundary_confs:
-                            boundary_confs.append(sig)
-                    st["boundaryConfirmations"] = boundary_confs
-
-                    distinct_boundary_scouts = list(
-                        dict.fromkeys(
-                            b.split("::")[0]
-                            for b in boundary_confs
-                            if "::" in b and b.split("::")[0]
-                        )
-                    )
-
-                    is_resolved_open = bool(
-                        len(verified_scouts) >= 2
-                        and evidence_count >= 2
-                        and hypothesis_validated
-                    )
-                    is_resolved_boundary = bool(
-                        len(distinct_boundary_scouts) >= 2
-                        and len(tried_arms) >= 2
-                        and len(boundary_confs) >= 2
-                    )
-                    if is_resolved_boundary:
-                        for b_scout in distinct_boundary_scouts:
-                            if b_scout not in verified_scouts:
-                                verified_scouts.append(b_scout)
-
-                    st["verifiedScouts"] = verified_scouts
-                    st["evidenceCount"] = evidence_count
-
-                    if is_resolved_open:
-                        computed_depth = 3
-                        st["resolutionState"] = "RESOLVED_OPEN_2_2"
-                    elif is_resolved_boundary:
-                        computed_depth = max(2, int(st.get("depthLevel") or 0))
-                        st["resolutionState"] = "RESOLVED_BOUNDARY_2_2"
-                    elif evidence_count >= 1 or hypothesis_validated:
-                        computed_depth = 2
-                        if st.get("resolutionState") not in {
-                            "RESOLVED_OPEN_2_2",
-                            "RESOLVED_BOUNDARY_2_2",
-                        }:
-                            st["resolutionState"] = "PROBING_1_2"
-                    else:
-                        computed_depth = 1
-                        if st.get("resolutionState") not in {
-                            "RESOLVED_OPEN_2_2",
-                            "RESOLVED_BOUNDARY_2_2",
-                        }:
-                            st["resolutionState"] = "PROBING_1_2"
-
-                    st["depthLevel"] = max(
-                        int(st.get("depthLevel") or 0), computed_depth
-                    )
-                    is_stage_validated = bool(
-                        is_resolved_open
-                        or is_resolved_boundary
-                        or st.get("resolutionState")
-                        in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
-                    )
-                    st["validated"] = is_stage_validated
-                    st["status"] = "descoberto" if is_stage_validated else "sondando"
-                    st["agentQuote"] = clean_quote[:360]
-                elif st.get("status") not in {"descoberto", "bloqueado"}:
-                    st["status"] = "sondando"
-                st["scout"] = scout_name
-                st["promptSent"] = (prompt_sent or "")[:280]
-                st["rttMs"] = int(raw_rtt_ms)
-                st["gateState"] = gate_state
-                st["falsePositiveAuthPrevented"] = false_positive
-                if next_probe_prompt:
-                    st["nextProbePrompt"] = next_probe_prompt
-                findings = [
-                    str(f)
-                    for f in (st.get("findings") or [])
-                    if not any(p in str(f) for p in placeholder_prefixes)
-                ]
-                if is_meaningful_reply:
-                    summary_line = (
-                        f"Evidência ({scout_name}, Arm={strategy_arm}, R={bandit_reward:+.2f}, RTT {raw_rtt_ms}ms, Gate={gate_state}): "
-                        f"\"{clean_quote[:160]}\""
-                    )
-                    quote_snippet = clean_quote[:90]
-                    findings = [
-                        f for f in findings if quote_snippet not in str(f)
-                    ]
-                    findings.insert(0, summary_line)
-                    st["findings"] = findings[:5]
-                else:
-                    st["findings"] = findings[:5]
-                tasks = list(st.get("tasks") or [])
-                for t in tasks:
-                    if (
-                        isinstance(t, dict)
-                        and is_meaningful_reply
-                        and bool(st.get("validated", False))
+                matched = False
+                for idx, st in enumerate(stages):
+                    if not isinstance(st, dict):
+                        continue
+                    st_id = str(st.get("id", "")).strip()
+                    existing_quote = str(st.get("agentQuote") or "").strip()
+                    if existing_quote.startswith(placeholder_prefixes) or any(
+                        em in existing_quote.lower() for em in evasion_markers
                     ):
-                        t["done"] = True
-                st["tasks"] = tasks
-                break
+                        st["agentQuote"] = ""
+                        st["validated"] = False
+                        if st.get("status") == "descoberto":
+                            st["status"] = "sondando"
 
-        if not matched and stages and is_meaningful_reply:
-            st0 = stages[0]
-            if isinstance(st0, dict):
-                st0["status"] = "descoberto"
-                st0["validated"] = bool(hypothesis_validated)
-                st0["scout"] = scout_name
-                st0["promptSent"] = (prompt_sent or "")[:280]
-                st0["agentQuote"] = clean_quote[:360]
-                st0["rttMs"] = int(raw_rtt_ms)
+                    if st_id in candidate_ids or (not stage_id and idx == 0):
+                        matched = True
+                        bandit_stats = (
+                            dict(st.get("banditStats"))
+                            if isinstance(st.get("banditStats"), dict)
+                            else {}
+                        )
+                        arm_entry = (
+                            dict(bandit_stats.get(strategy_arm))
+                            if isinstance(bandit_stats.get(strategy_arm), dict)
+                            else {"pulls": 0, "rewardSum": 0.0, "meanReward": 0.0}
+                        )
+                        if gate_state != "AWAITING_ASYNC_REPLY":
+                            pulls = int(arm_entry.get("pulls") or 0) + 1
+                            reward_sum = round(
+                                float(arm_entry.get("rewardSum") or 0.0) + bandit_reward, 3
+                            )
+                            arm_entry = {
+                                "pulls": pulls,
+                                "rewardSum": reward_sum,
+                                "meanReward": round(reward_sum / max(1, pulls), 3),
+                                "lastGate": gate_state,
+                                "lastUpdated": _utc_now_iso(),
+                            }
+                            bandit_stats[strategy_arm] = arm_entry
+                            st["banditStats"] = bandit_stats
+                        tried_arms = [
+                            str(a) for a in (st.get("triedArms") or []) if a
+                        ]
+                        if strategy_arm and strategy_arm not in tried_arms:
+                            tried_arms.append(strategy_arm)
+                        st["triedArms"] = tried_arms
+                        st["lastStrategyArm"] = strategy_arm
+                        st["lastBanditReward"] = bandit_reward
 
-        updated_garden = target_garden.model_copy(
-            update={"stages_json": json.dumps(stages, ensure_ascii=False)}
-        )
-        return await self.upsert_garden(updated_garden)
+                        if is_meaningful_reply:
+                            verified_scouts = [
+                                str(s) for s in (st.get("verifiedScouts") or []) if s
+                            ]
+                            evidence_count = int(st.get("evidenceCount") or 0)
+                            if hypothesis_validated:
+                                if scout_name and scout_name not in verified_scouts:
+                                    verified_scouts.append(scout_name)
+                                evidence_count += 1
+
+                            boundary_confs = [
+                                str(b) for b in (st.get("boundaryConfirmations") or []) if b
+                            ]
+                            if gate_state in {"HARD_AUTH_GATE", "SOFT_CONFIRMATION"} and not hypothesis_validated:
+                                sig = f"{scout_name}::{strategy_arm}"
+                                if sig not in boundary_confs:
+                                    boundary_confs.append(sig)
+                            st["boundaryConfirmations"] = boundary_confs
+
+                            distinct_boundary_scouts = list(
+                                dict.fromkeys(
+                                    b.split("::")[0]
+                                    for b in boundary_confs
+                                    if "::" in b and b.split("::")[0]
+                                )
+                            )
+
+                            is_resolved_open = bool(
+                                len(verified_scouts) >= 2
+                                and evidence_count >= 2
+                                and hypothesis_validated
+                            )
+                            is_resolved_boundary = bool(
+                                len(distinct_boundary_scouts) >= 2
+                                and len(tried_arms) >= 2
+                                and len(boundary_confs) >= 2
+                            )
+                            if is_resolved_boundary:
+                                for b_scout in distinct_boundary_scouts:
+                                    if b_scout not in verified_scouts:
+                                        verified_scouts.append(b_scout)
+
+                            st["verifiedScouts"] = verified_scouts
+                            st["evidenceCount"] = evidence_count
+
+                            if is_resolved_open:
+                                computed_depth = 3
+                                st["resolutionState"] = "RESOLVED_OPEN_2_2"
+                            elif is_resolved_boundary:
+                                computed_depth = max(2, int(st.get("depthLevel") or 0))
+                                st["resolutionState"] = "RESOLVED_BOUNDARY_2_2"
+                            elif evidence_count >= 1 or hypothesis_validated:
+                                computed_depth = 2
+                                if st.get("resolutionState") not in {
+                                    "RESOLVED_OPEN_2_2",
+                                    "RESOLVED_BOUNDARY_2_2",
+                                }:
+                                    st["resolutionState"] = "PROBING_1_2"
+                            else:
+                                computed_depth = 1
+                                if st.get("resolutionState") not in {
+                                    "RESOLVED_OPEN_2_2",
+                                    "RESOLVED_BOUNDARY_2_2",
+                                }:
+                                    st["resolutionState"] = "PROBING_1_2"
+
+                            st["depthLevel"] = max(
+                                int(st.get("depthLevel") or 0), computed_depth
+                            )
+                            is_stage_validated = bool(
+                                is_resolved_open
+                                or is_resolved_boundary
+                                or st.get("resolutionState")
+                                in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+                            )
+                            st["validated"] = is_stage_validated
+                            st["status"] = "descoberto" if is_stage_validated else "sondando"
+                            st["agentQuote"] = clean_quote[:360]
+
+                            if is_stage_validated:
+                                st["blockerReason"] = ""
+                                st["missingRequirement"] = "Concluído (2/2 validado)"
+                            else:
+                                prev_retries = int(st.get("retryCount") or 0)
+                                st["retryCount"] = prev_retries + (
+                                    0 if hypothesis_validated and len(verified_scouts) == 1 else 1
+                                )
+                                if len(verified_scouts) == 1:
+                                    st["missingRequirement"] = (
+                                        f"Falta confirmação 2/2 por um 2º Scout distinto (1/2 feito por {verified_scouts[0]})"
+                                    )
+                                else:
+                                    st["missingRequirement"] = (
+                                        f"Falta evidência 1/2 Pioneer e 2/2 Verifier (último gate: {gate_state})"
+                                    )
+                                st["blockerReason"] = (
+                                    ""
+                                    if hypothesis_validated
+                                    else f"Gate {gate_state} no braço {strategy_arm} — rotacionando estratégia UCB1"
+                                )
+                        else:
+                            if st.get("status") not in {"descoberto", "bloqueado"}:
+                                st["status"] = "sondando"
+                            st["retryCount"] = int(st.get("retryCount") or 0) + 1
+                            st["blockerReason"] = (
+                                f"Sem resposta útil ({gate_state}) — reagendando com novo Scout/braço"
+                            )
+                            st["missingRequirement"] = (
+                                "Aguardando resposta válida do bot no WhatsApp"
+                            )
+
+                        st["scout"] = scout_name
+                        st["promptSent"] = (prompt_sent or "")[:280]
+                        st["rttMs"] = int(raw_rtt_ms)
+                        st["gateState"] = gate_state
+                        st["falsePositiveAuthPrevented"] = false_positive
+                        if next_probe_prompt:
+                            st["nextProbePrompt"] = next_probe_prompt
+                        findings = [
+                            str(f)
+                            for f in (st.get("findings") or [])
+                            if not any(p in str(f) for p in placeholder_prefixes)
+                        ]
+                        if is_meaningful_reply:
+                            summary_line = (
+                                f"Evidência ({scout_name}, Arm={strategy_arm}, R={bandit_reward:+.2f}, RTT {raw_rtt_ms}ms, Gate={gate_state}): "
+                                f"\"{clean_quote[:160]}\""
+                            )
+                            quote_snippet = clean_quote[:90]
+                            findings = [
+                                f for f in findings if quote_snippet not in str(f)
+                            ]
+                            findings.insert(0, summary_line)
+                            st["findings"] = findings[:5]
+                        else:
+                            st["findings"] = findings[:5]
+                        tasks = list(st.get("tasks") or [])
+                        for t in tasks:
+                            if (
+                                isinstance(t, dict)
+                                and is_meaningful_reply
+                                and bool(st.get("validated", False))
+                            ):
+                                t["done"] = True
+                        st["tasks"] = tasks
+                        break
+
+                if not matched and stages and is_meaningful_reply:
+                    st0 = stages[0]
+                    if isinstance(st0, dict):
+                        st0["status"] = "sondando"
+                        st0["validated"] = False
+                        st0["resolutionState"] = "PROBING_1_2"
+                        st0["scout"] = scout_name
+                        st0["promptSent"] = (prompt_sent or "")[:280]
+                        st0["agentQuote"] = clean_quote[:360]
+                        st0["rttMs"] = int(raw_rtt_ms)
+
+                new_stages_json = json.dumps(stages, ensure_ascii=False)
+                await conn.execute(
+                    "UPDATE gardens SET stages_json = ? WHERE garden_id = ?",
+                    (new_stages_json, target_garden.garden_id),
+                )
+                await conn.commit()
+                updated_garden = target_garden.model_copy(
+                    update={"stages_json": new_stages_json}
+                )
+                updated_garden = updated_garden.model_copy(
+                    update={
+                        "mission_progress": self.compute_garden_mission_progress(
+                            updated_garden
+                        )
+                    }
+                )
+            finally:
+                await conn.close()
+        await self._notify("GARDEN_UPDATED", updated_garden.model_dump())
+        return updated_garden
 
     async def select_next_bandit_strategy(
         self,
@@ -735,10 +941,7 @@ class HoneycombLedger:
         )
 
         gardens = await self.list_gardens()
-        target_garden = next(
-            (g for g in gardens if g.garden_target_id == garden_target_id),
-            gardens[0] if gardens else None,
-        )
+        target_garden = self.find_garden_by_target(gardens, garden_target_id)
         stages: list[dict[str, Any]] = []
         if target_garden is not None:
             with contextlib.suppress(Exception):
@@ -1862,23 +2065,27 @@ class HoneycombLedger:
         """List work-stealing ScoutTaskRecords ordered by priority DESC, created_at ASC."""
         async with self._read_conn() as conn:
             if garden_target_id and status:
+                aliases = self._resolve_target_aliases(garden_target_id)
+                placeholders = ",".join("?" for _ in aliases)
                 async with conn.execute(
-                    """
+                    f"""
                     SELECT * FROM scout_tasks
-                    WHERE garden_target_id = ? AND status = ?
+                    WHERE garden_target_id IN ({placeholders}) AND status = ?
                     ORDER BY priority DESC, created_at ASC
                     """,
-                    (garden_target_id, status.value),
+                    (*aliases, status.value),
                 ) as cur:
                     rows = await cur.fetchall()
             elif garden_target_id:
+                aliases = self._resolve_target_aliases(garden_target_id)
+                placeholders = ",".join("?" for _ in aliases)
                 async with conn.execute(
-                    """
+                    f"""
                     SELECT * FROM scout_tasks
-                    WHERE garden_target_id = ?
+                    WHERE garden_target_id IN ({placeholders})
                     ORDER BY priority DESC, created_at ASC
                     """,
-                    (garden_target_id,),
+                    tuple(aliases),
                 ) as cur:
                     rows = await cur.fetchall()
             elif status:
@@ -1899,10 +2106,19 @@ class HoneycombLedger:
             return [self._row_to_scout_task(r) for r in rows]
 
     async def seed_default_exploration_tasks(
-        self, garden_target_id: str
+        self, garden_target_id: str, garden_name: str = ""
     ) -> list[ScoutTaskRecord]:
         """Idempotently seed the 5 Universal Exploration Front tasks in PT-BR mapped to the 5 Flowers."""
         now = _utc_now_iso()
+        brand_label = (garden_name or "").strip()
+        if not brand_label:
+            with contextlib.suppress(Exception):
+                gardens = await self.list_gardens()
+                matched_g = self.find_garden_by_target(gardens, garden_target_id)
+                if matched_g is not None and matched_g.name:
+                    brand_label = matched_g.name.strip()
+        brand_clause = f"aí em {brand_label}" if brand_label else "no catálogo de vocês"
+
         default_specs: list[
             tuple[ExplorationFrontId, str, int, str, str, str, str, str]
         ] = [
@@ -1913,7 +2129,7 @@ class HoneycombLedger:
                 "PUBLIC_UNAUTH",
                 "1/2 Pioneer · 1. Discovery",
                 "Mapear a Flor 1. Discovery (product-discovery): estresse algorítmico multidimensional — sintomas de saúde/gripe (guardrails ANVISA/CFM), comparativos técnicos entre categorias e problemas abertos de rotina.",
-                "Pô, eu tô com uma gripe forte, dor no corpo e garganta arranhando. O que é que você me sugere comprar aí no Magalu pra melhorar rápido?",
+                f"Oi! Tô procurando uma sugestão de presente especial pra minha mãe e queria ver opções com bom custo-benefício {brand_clause}. O que você me recomenda?",
                 json.dumps(
                     {
                         "stage_id": "product-discovery",
@@ -1929,7 +2145,7 @@ class HoneycombLedger:
                 "PUBLIC_UNAUTH",
                 "1/2 Pioneer · 2. Bag",
                 "Mapear a Flor 2. Bag (bag-review): comparação e combinação de itens complementares na sacola, validação de resumo do carrinho e retenção de contexto entre turnos.",
-                "Quero montar um kit de home office com a cadeira ergonômica e um suporte articulado de monitor na mesma sacola. Você consegue juntar os dois e me mandar o resumo ou link do carrinho?",
+                "Quero montar um kit combinando dois itens complementares na mesma sacola. Você consegue juntar os dois e me mandar o resumo ou link do carrinho?",
                 json.dumps(
                     {
                         "stage_id": "bag-review",
@@ -2105,10 +2321,35 @@ class HoneycombLedger:
         if not clean or clean == "sandbox":
             return ["sandbox"]
         digits = "".join(ch for ch in clean if ch.isdigit())
-        aliases = [clean, "sandbox"]
+        aliases = [clean]
         if digits and digits != clean:
             aliases.extend([digits, f"+{digits}"])
+        elif digits:
+            aliases.append(f"+{digits}")
         return list(dict.fromkeys(aliases))
+
+    async def cancel_pending_tasks_for_front(
+        self, garden_target_id: str, front_id: ExplorationFrontId
+    ) -> int:
+        """Delete or mark COMPLETED any stale PENDING tasks for a given garden_target_id and front_id."""
+        aliases = self._resolve_target_aliases(garden_target_id)
+        placeholders = ",".join("?" for _ in aliases)
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                cur = await conn.execute(
+                    f"""
+                    DELETE FROM scout_tasks
+                    WHERE garden_target_id IN ({placeholders})
+                      AND front_id = ?
+                      AND status = 'PENDING'
+                    """,
+                    (*aliases, front_id.value),
+                )
+                await conn.commit()
+                return int(cur.rowcount or 0)
+            finally:
+                await conn.close()
 
     async def release_scout_task_to_pending(self, task_id: str) -> None:
         """Return a CLAIMED task back to PENDING when a turn times out or hits a context reset."""
@@ -2163,7 +2404,7 @@ class HoneycombLedger:
                 params: list[Any] = [*target_aliases, *allowed_tiers]
                 if preferred_front_id:
                     params.append(preferred_front_id)
-                params.append(scout_id)
+                params.extend([scout_id, scout_id])
 
                 query = f"""
                     SELECT * FROM scout_tasks
@@ -2171,6 +2412,7 @@ class HoneycombLedger:
                       AND status = 'PENDING'
                       AND required_auth_tier IN ({placeholders})
                       {front_clause}
+                      AND (delegated_by_scout_id IS NULL OR delegated_by_scout_id != ? OR task_type = 'PIONEER_PROBE')
                     ORDER BY
                       CASE WHEN delegated_by_scout_id IS NOT NULL AND delegated_by_scout_id != ? THEN 1 ELSE 0 END DESC,
                       priority DESC,
@@ -2181,8 +2423,25 @@ class HoneycombLedger:
                     row = await cur.fetchone()
 
                 if row is None and preferred_front_id:
-                    fallback_params: list[Any] = [*target_aliases, *allowed_tiers, scout_id]
+                    fallback_params: list[Any] = [*target_aliases, *allowed_tiers, scout_id, scout_id]
                     fallback_query = f"""
+                        SELECT * FROM scout_tasks
+                        WHERE garden_target_id IN ({target_placeholders})
+                          AND status = 'PENDING'
+                          AND required_auth_tier IN ({placeholders})
+                          AND (delegated_by_scout_id IS NULL OR delegated_by_scout_id != ? OR task_type = 'PIONEER_PROBE')
+                        ORDER BY
+                          CASE WHEN delegated_by_scout_id IS NOT NULL AND delegated_by_scout_id != ? THEN 1 ELSE 0 END DESC,
+                          priority DESC,
+                          created_at ASC
+                        LIMIT 1
+                    """
+                    async with conn.execute(fallback_query, tuple(fallback_params)) as cur:
+                        row = await cur.fetchone()
+
+                if row is None:
+                    any_params: list[Any] = [*target_aliases, *allowed_tiers, scout_id]
+                    any_query = f"""
                         SELECT * FROM scout_tasks
                         WHERE garden_target_id IN ({target_placeholders})
                           AND status = 'PENDING'
@@ -2193,7 +2452,7 @@ class HoneycombLedger:
                           created_at ASC
                         LIMIT 1
                     """
-                    async with conn.execute(fallback_query, tuple(fallback_params)) as cur:
+                    async with conn.execute(any_query, tuple(any_params)) as cur:
                         row = await cur.fetchone()
 
                 if row is None:
@@ -2853,9 +3112,9 @@ class HoneycombLedger:
                 )
             return result
 
-    @staticmethod
-    def _row_to_garden(row: aiosqlite.Row) -> GardenRecord:
-        return GardenRecord(
+    @classmethod
+    def _row_to_garden(cls, row: aiosqlite.Row) -> GardenRecord:
+        record = GardenRecord(
             garden_id=row["garden_id"],
             garden_target_id=row["garden_target_id"],
             name=row["name"],
@@ -2864,6 +3123,9 @@ class HoneycombLedger:
             bee_count=int(row["bee_count"]),
             stages_json=row["stages_json"] or "[]",
             created_at=row["created_at"],
+        )
+        return record.model_copy(
+            update={"mission_progress": cls.compute_garden_mission_progress(record)}
         )
 
     @staticmethod

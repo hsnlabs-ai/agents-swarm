@@ -157,6 +157,24 @@ export interface GardenInstance {
   mission: string;
   beeCount: 1 | 3 | 5 | 8;
   flowers: PixelGardenFlower[];
+  missionProgress?: {
+    completion_pct: number;
+    validated_stages: number;
+    probing_1_2_stages: number;
+    unmapped_stages: number;
+    total_stages: number;
+    is_mission_complete: boolean;
+    missing_summary_pt: string;
+    stage_diagnostics?: Array<{
+      id: string;
+      name: string;
+      status: string;
+      resolution_state: string;
+      retry_count: number;
+      blocker_reason: string;
+      missing_requirement: string;
+    }>;
+  };
 }
 
 export interface IncubatorChecklistItem {
@@ -580,14 +598,18 @@ export const HiveWorkspace: React.FC = () => {
             rawSandboxStages = [];
           }
           const orderedTurns = [...validTurns].reverse();
-          const syncedSandboxFlowers: PixelGardenFlower[] = SANDBOX_FLOWERS.map(
-            (fl, idx) => {
+          const normalizeStageFlowers = (
+            rawStagesList: Array<Record<string, unknown>>,
+            fallbackFlowers: PixelGardenFlower[],
+            turnsForGarden: typeof orderedTurns
+          ): PixelGardenFlower[] =>
+            fallbackFlowers.map((fl, idx) => {
               const rawMatch =
-                rawSandboxStages.find((st) => {
+                rawStagesList.find((st) => {
                   const stId = String(st.id ?? "");
                   return stId === fl.id || STAGE_ALIAS_MAP[stId] === fl.id;
-                }) ?? rawSandboxStages[idx];
-              const stageTurn = orderedTurns[idx];
+                }) ?? rawStagesList[idx];
+              const stageTurn = turnsForGarden[idx];
               const explicitStatus = rawMatch?.status;
               const rawMatchRecord = (rawMatch ?? {}) as Record<string, unknown>;
               const rawResolutionState =
@@ -659,8 +681,25 @@ export const HiveWorkspace: React.FC = () => {
                     ? rawMatchRecord.gateState
                     : undefined,
                 triedArms: rawTriedArms,
+                retryCount:
+                  typeof rawMatchRecord.retryCount === "number"
+                    ? rawMatchRecord.retryCount
+                    : rawTriedArms?.length ?? 0,
+                blockerReason:
+                  typeof rawMatchRecord.blockerReason === "string"
+                    ? rawMatchRecord.blockerReason
+                    : undefined,
+                missingRequirement:
+                  typeof rawMatchRecord.missingRequirement === "string"
+                    ? rawMatchRecord.missingRequirement
+                    : undefined,
               };
-            }
+            });
+
+          const syncedSandboxFlowers = normalizeStageFlowers(
+            rawSandboxStages,
+            SANDBOX_FLOWERS,
+            orderedTurns
           );
           return {
             id: "sandbox",
@@ -674,25 +713,134 @@ export const HiveWorkspace: React.FC = () => {
               ? dbGarden.bee_count
               : 1) as 1 | 3 | 5 | 8,
             flowers: syncedSandboxFlowers,
+            missionProgress: (dbGarden as unknown as Record<string, unknown>)
+              .mission_progress as GardenInstance["missionProgress"],
           };
         }
         const existing = prevById.get(dbGarden.garden_id);
-        let parsedStages: PixelGardenFlower[] | null = null;
+        let rawBrandStages: Array<Record<string, unknown>> = [];
         try {
-          const rawStages = JSON.parse(dbGarden.stages_json || "[]");
-          if (Array.isArray(rawStages) && rawStages.length > 0) {
-            parsedStages = rawStages as PixelGardenFlower[];
+          const parsed = JSON.parse(dbGarden.stages_json || "[]");
+          if (Array.isArray(parsed)) {
+            rawBrandStages = parsed as Array<Record<string, unknown>>;
           }
         } catch {
-          parsedStages = null;
+          rawBrandStages = [];
         }
-        const flowers =
-          parsedStages ??
+        const fallbackBrandFlowers =
           existing?.flowers ??
           buildFlowersForNewGarden(
             dbGarden.name,
             dbGarden.mission_description
           );
+        const gardenTargetDigits = String(
+          dbGarden.garden_target_id || dbGarden.access_channel || ""
+        ).replace(/\D/g, "");
+        const brandTurns = [...validTurns]
+          .filter((t) => {
+            const tDigits = String(t.garden_target_id || "").replace(/\D/g, "");
+            return (
+              t.garden_target_id === dbGarden.garden_id ||
+              t.garden_target_id === dbGarden.garden_target_id ||
+              (gardenTargetDigits.length >= 8 && tDigits === gardenTargetDigits)
+            );
+          })
+          .reverse();
+        const flowers: PixelGardenFlower[] =
+          rawBrandStages.length > 0
+            ? fallbackBrandFlowers.map((fl, idx) => {
+                const rawMatch =
+                  rawBrandStages.find((st) => {
+                    const stId = String(st.id ?? "");
+                    return stId === fl.id || STAGE_ALIAS_MAP[stId] === fl.id;
+                  }) ?? rawBrandStages[idx];
+                const stageTurn = brandTurns[idx];
+                const rawMatchRecord = (rawMatch ?? {}) as Record<string, unknown>;
+                const explicitStatus = rawMatchRecord.status;
+                const rawResolutionState =
+                  typeof rawMatchRecord.resolutionState === "string"
+                    ? rawMatchRecord.resolutionState
+                    : undefined;
+                const rawEvidenceCount = Number(rawMatchRecord.evidenceCount ?? 0);
+                const rawDepthLevel = Number(rawMatchRecord.depthLevel ?? 0);
+                const rawVerifiedScouts = Array.isArray(rawMatchRecord.verifiedScouts)
+                  ? (rawMatchRecord.verifiedScouts as string[]).map(String)
+                  : undefined;
+                const rawTriedArms = Array.isArray(rawMatchRecord.triedArms)
+                  ? (rawMatchRecord.triedArms as string[]).map(String)
+                  : undefined;
+                const isDiscovered =
+                  explicitStatus === "descoberto" ||
+                  rawMatchRecord.validated === true ||
+                  rawResolutionState === "RESOLVED_OPEN_2_2" ||
+                  rawResolutionState === "RESOLVED_BOUNDARY_2_2";
+                const isProbing12 =
+                  !isDiscovered &&
+                  (explicitStatus === "sondando" ||
+                    rawResolutionState === "PROBING_1_2" ||
+                    rawEvidenceCount >= 1 ||
+                    (rawTriedArms?.length ?? 0) >= 1);
+                const rawRtt = Number(rawMatchRecord.rttMs ?? 0);
+                return {
+                  ...fl,
+                  subtitle: String(rawMatchRecord.subtitle ?? fl.subtitle),
+                  status: isDiscovered
+                    ? "descoberto"
+                    : isProbing12
+                    ? "sondando"
+                    : "explorando",
+                  summary: String(rawMatchRecord.summary ?? fl.summary),
+                  agentQuote: String(
+                    rawMatchRecord.agentQuote &&
+                      !isMockedLegacyText(String(rawMatchRecord.agentQuote))
+                      ? rawMatchRecord.agentQuote
+                      : stageTurn?.response_received
+                      ? `“${stageTurn.response_received}”`
+                      : fl.agentQuote
+                  ),
+                  assignedScout: rawMatchRecord.assignedScout
+                    ? String(rawMatchRecord.assignedScout)
+                    : undefined,
+                  promptSent: rawMatchRecord.promptSent
+                    ? String(rawMatchRecord.promptSent)
+                    : stageTurn?.prompt_sent,
+                  rttMs: rawRtt > 0 ? rawRtt : undefined,
+                  verifiedAt: rawMatchRecord.verifiedAt
+                    ? String(rawMatchRecord.verifiedAt)
+                    : stageTurn?.timestamp,
+                  validated: Boolean(rawMatchRecord.validated ?? isDiscovered),
+                  resolutionState: rawResolutionState,
+                  verifiedScouts: rawVerifiedScouts,
+                  evidenceCount: rawEvidenceCount > 0 ? rawEvidenceCount : undefined,
+                  depthLevel: rawDepthLevel > 0 ? rawDepthLevel : undefined,
+                  lastStrategyArm:
+                    typeof rawMatchRecord.lastStrategyArm === "string"
+                      ? rawMatchRecord.lastStrategyArm
+                      : undefined,
+                  lastBanditReward:
+                    typeof rawMatchRecord.lastBanditReward === "number"
+                      ? rawMatchRecord.lastBanditReward
+                      : undefined,
+                  gateState:
+                    typeof rawMatchRecord.gateState === "string"
+                      ? rawMatchRecord.gateState
+                      : undefined,
+                  triedArms: rawTriedArms,
+                  retryCount:
+                    typeof rawMatchRecord.retryCount === "number"
+                      ? rawMatchRecord.retryCount
+                      : rawTriedArms?.length ?? 0,
+                  blockerReason:
+                    typeof rawMatchRecord.blockerReason === "string"
+                      ? rawMatchRecord.blockerReason
+                      : undefined,
+                  missingRequirement:
+                    typeof rawMatchRecord.missingRequirement === "string"
+                      ? rawMatchRecord.missingRequirement
+                      : undefined,
+                };
+              })
+            : fallbackBrandFlowers;
         return {
           id: dbGarden.garden_id,
           name: dbGarden.name,
@@ -704,6 +852,8 @@ export const HiveWorkspace: React.FC = () => {
             ? dbGarden.bee_count
             : 5) as 1 | 3 | 5 | 8,
           flowers,
+          missionProgress: (dbGarden as unknown as Record<string, unknown>)
+            .mission_progress as GardenInstance["missionProgress"],
         };
       });
     });
@@ -2142,58 +2292,112 @@ export const HiveWorkspace: React.FC = () => {
                   {gardens.map((g) => {
                     const isSelected =
                       route.macro === "gardens" && route.sub === g.id;
+                    const gValidatedCount = g.flowers.filter(
+                      (fl) => fl.status === "descoberto"
+                    ).length;
+                    const gProbingCount = g.flowers.filter(
+                      (fl) => fl.status === "sondando"
+                    ).length;
+                    const gPct =
+                      g.missionProgress?.completion_pct ??
+                      Math.round(
+                        ((gValidatedCount + 0.5 * gProbingCount) /
+                          Math.max(1, g.flowers.length)) *
+                          100
+                      );
                     return (
                       <button
                         key={g.id}
                         type="button"
                         className={`hf-sidebar-link ${isSelected ? "is-active" : ""}`}
                         onClick={() => navigate({ macro: "gardens", sub: g.id })}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
                       >
-                        <span className="hf-sidebar-icon" aria-hidden="true">
-                          <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 18 18"
-                            fill="none"
-                          >
-                            <circle
-                              cx="9"
-                              cy="9"
-                              r="2.4"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                            />
-                            <circle
-                              cx="9"
-                              cy="4"
-                              r="1.7"
-                              stroke="currentColor"
-                              strokeWidth="1.3"
-                            />
-                            <circle
-                              cx="9"
-                              cy="14"
-                              r="1.7"
-                              stroke="currentColor"
-                              strokeWidth="1.3"
-                            />
-                            <circle
-                              cx="4"
-                              cy="9"
-                              r="1.7"
-                              stroke="currentColor"
-                              strokeWidth="1.3"
-                            />
-                            <circle
-                              cx="14"
-                              cy="9"
-                              r="1.7"
-                              stroke="currentColor"
-                              strokeWidth="1.3"
-                            />
-                          </svg>
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 8,
+                            minWidth: 0,
+                          }}
+                        >
+                          <span className="hf-sidebar-icon" aria-hidden="true">
+                            <svg
+                              width="16"
+                              height="16"
+                              viewBox="0 0 18 18"
+                              fill="none"
+                            >
+                              <circle
+                                cx="9"
+                                cy="9"
+                                r="2.4"
+                                stroke="currentColor"
+                                strokeWidth="1.5"
+                              />
+                              <circle
+                                cx="9"
+                                cy="4"
+                                r="1.7"
+                                stroke="currentColor"
+                                strokeWidth="1.3"
+                              />
+                              <circle
+                                cx="9"
+                                cy="14"
+                                r="1.7"
+                                stroke="currentColor"
+                                strokeWidth="1.3"
+                              />
+                              <circle
+                                cx="4"
+                                cy="9"
+                                r="1.7"
+                                stroke="currentColor"
+                                strokeWidth="1.3"
+                              />
+                              <circle
+                                cx="14"
+                                cy="9"
+                                r="1.7"
+                                stroke="currentColor"
+                                strokeWidth="1.3"
+                              />
+                            </svg>
+                          </span>
+                          <span className="hf-sidebar-label">{g.name}</span>
                         </span>
-                        <span className="hf-sidebar-label">{g.name}</span>
+                        <span
+                          title={
+                            g.missionProgress?.missing_summary_pt ||
+                            `${gValidatedCount}/${g.flowers.length} stages validated`
+                          }
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: "1px 6px",
+                            borderRadius: 999,
+                            background:
+                              gPct >= 100
+                                ? "rgba(0, 122, 83, 0.14)"
+                                : gPct > 0
+                                ? "rgba(245, 184, 46, 0.18)"
+                                : "rgba(100, 116, 139, 0.14)",
+                            color:
+                              gPct >= 100
+                                ? "#005A3C"
+                                : gPct > 0
+                                ? "#B45309"
+                                : "#475569",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {gPct}%
+                        </span>
                       </button>
                     );
                   })}
@@ -4726,7 +4930,7 @@ export const HiveWorkspace: React.FC = () => {
                 }}
               >
                 <div
-                  style={{ display: "flex", alignItems: "baseline", gap: 12 }}
+                  style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}
                 >
                   <h1 className="hf-display-title">{activeGarden.name}</h1>
                   <span
@@ -4745,6 +4949,52 @@ export const HiveWorkspace: React.FC = () => {
                     {activeGardenBees.length} Active / {activeGarden.beeCount}{" "}
                     Slots
                   </span>
+                  {(() => {
+                    const probingCount = activeGarden.flowers.filter(
+                      (f) => f.status === "sondando"
+                    ).length;
+                    const pct =
+                      activeGarden.missionProgress?.completion_pct ??
+                      Math.round(
+                        ((validatedFlowersCount + 0.5 * probingCount) /
+                          Math.max(1, activeGarden.flowers.length)) *
+                          100
+                      );
+                    const missingSummary =
+                      activeGarden.missionProgress?.missing_summary_pt ||
+                      (validatedFlowersCount >= activeGarden.flowers.length
+                        ? "Missão 100% concluída (5/5 etapas validadas 2/2)."
+                        : `${validatedFlowersCount}/${activeGarden.flowers.length} etapas validadas (2/2)${
+                            probingCount > 0 ? ` · ${probingCount} em 1/2` : ""
+                          }`);
+                    return (
+                      <span
+                        data-testid="garden-mission-progress-badge"
+                        title={missingSummary}
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "2px 9px",
+                          borderRadius: 999,
+                          background:
+                            pct >= 100
+                              ? "rgba(0, 122, 83, 0.14)"
+                              : pct > 0
+                              ? "rgba(245, 184, 46, 0.18)"
+                              : "rgba(100, 116, 139, 0.14)",
+                          color:
+                            pct >= 100
+                              ? "#005A3C"
+                              : pct > 0
+                              ? "#B45309"
+                              : "#475569",
+                        }}
+                      >
+                        Missão {pct}% ({validatedFlowersCount}/
+                        {activeGarden.flowers.length} 2/2)
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -5366,7 +5616,30 @@ export const HiveWorkspace: React.FC = () => {
                                 wordBreak: "break-word",
                               }}
                             >
-                              {collectedSummary}
+                              <div>{collectedSummary}</div>
+                              {!isMapped &&
+                                (fl.missingRequirement ||
+                                  (fl.retryCount ?? 0) > 0 ||
+                                  fl.blockerReason) && (
+                                  <div
+                                    style={{
+                                      marginTop: 4,
+                                      fontSize: 11,
+                                      color: "#92400E",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    {fl.missingRequirement
+                                      ? `Falta: ${fl.missingRequirement}`
+                                      : ""}
+                                    {(fl.retryCount ?? 0) > 0
+                                      ? ` · Tentativas: ${fl.retryCount}`
+                                      : ""}
+                                    {fl.blockerReason
+                                      ? ` · Bloqueio: ${fl.blockerReason}`
+                                      : ""}
+                                  </div>
+                                )}
                             </div>
                           </div>
                         );
