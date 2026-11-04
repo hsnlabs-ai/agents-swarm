@@ -12,7 +12,7 @@ from typing import Any, ClassVar, NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from agents_swarm.bridge.whatsapp_client import WhatsAppTransport
+from agents_swarm.bridge.whatsapp_client import RawTurnResponse, WhatsAppTransport
 from agents_swarm.config import HiveSettings
 from agents_swarm.genai_client import GenAIGateway
 from agents_swarm.honeycomb.idempotency import (

@@ -1,7 +1,7 @@
 """End-to-End API & Lifecycle Integration Tests for Agents Swarm Alpha (Garden-Centric Architecture)."""
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
 
 from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
 from agents_swarm.config import HiveSettings

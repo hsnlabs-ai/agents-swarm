@@ -136,9 +136,6 @@ MANIFEST_FILES=(
   VERSION
   CHANGELOG.md
   pyproject.toml
-  packages/honeycomb-protocol/pyproject.toml
-  packages/swarm-self-healing/pyproject.toml
-  packages/stigmergy-mesh/pyproject.toml
   agents_swarm/__init__.py
   frontend/package.json
   whatsapp_bridge/package.json

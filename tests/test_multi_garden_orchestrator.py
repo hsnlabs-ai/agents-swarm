@@ -6,11 +6,7 @@ import pytest
 from agents_swarm.config import HiveSettings
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.models import (
-    ExplorationFrontId,
     GardenRecord,
-    ScoutTaskRecord,
-    ScoutTaskStatus,
-    ScoutTaskType,
 )
 from agents_swarm.queen.controller import QueenController
 
