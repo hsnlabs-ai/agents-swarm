@@ -28,6 +28,9 @@ export interface PixelGardenFlower {
   lastBanditReward?: number;
   gateState?: string;
   triedArms?: string[];
+  retryCount?: number;
+  blockerReason?: string;
+  missingRequirement?: string;
 }
 
 export interface PixelBeeActor {

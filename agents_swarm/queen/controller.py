@@ -4,6 +4,8 @@ import asyncio
 import contextlib
 import json
 import os
+import random
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any, NotRequired, TypedDict
@@ -33,6 +35,7 @@ from agents_swarm.models import (
     CircuitBreakerState,
     DiagnosticDimension,
     ExplorationFrontId,
+    GardenRecord,
     GardenType,
     MissionRecord,
     QueenTerminalReply,
@@ -207,6 +210,9 @@ class QueenController:
         self._campaign_scout_cursor: int = 0
         self._campaign_plateau_waves: int = 0
         self._campaign_last_epistemic_sig: tuple[int, int, int] = (0, 0, 0)
+        self._last_probed_garden_id: str = ""
+        self._garden_runtime_stats: dict[str, dict[str, Any]] = {}
+        self._gardens_progress_cache: list[dict[str, Any]] = []
         self._campaign_policy_directive: str = (
             "Priorize sondagens consultivas (CONSULTATIVE_GIFT / COMPARATIVE_TECH / GUEST_POLICY_RULES) "
             "para extrair regras e especificações antes de pedir catálogo direto que aciona trava de CPF."
@@ -1098,10 +1104,7 @@ class QueenController:
 
         garden_target_id = state["garden_target_id"]
         gardens = await self.ledger.list_gardens()
-        target_garden = next(
-            (g for g in gardens if g.garden_target_id == garden_target_id),
-            gardens[0] if gardens else None,
-        )
+        target_garden = self.ledger.find_garden_by_target(gardens, garden_target_id)
         stages: list[dict[str, Any]] = []
         if target_garden is not None:
             with contextlib.suppress(Exception):
@@ -1222,7 +1225,12 @@ class QueenController:
                 or bool(connected_num)
                 or sc.scout_id in {"Scout-001", "Scout-002", "Scout-003"}
             )
-            if is_connected_wa_scout and sc.state != ScoutState.QUARANTINED:
+            if (
+                is_connected_wa_scout
+                and sc.state not in {ScoutState.QUARANTINED, ScoutState.SANDBOX_MATURING}
+                and float(sc.heat_score or 0.0)
+                < self.settings.scout_heat_cooldown_threshold
+            ):
                 if sc.state != ScoutState.ACTIVE_EXTERNAL:
                     await self.ledger.transition_scout_state(
                         scout_id=sc.scout_id,
@@ -1242,11 +1250,13 @@ class QueenController:
                 active_ids.append(sc.scout_id)
 
         gardens = await self.ledger.list_gardens()
-        for g in gardens:
-            if g.garden_target_id == state["garden_target_id"] and g.bee_count != len(active_ids):
-                await self.ledger.upsert_garden(
-                    g.model_copy(update={"bee_count": max(1, len(active_ids))})
-                )
+        matched_garden = self.ledger.find_garden_by_target(
+            gardens, state["garden_target_id"]
+        )
+        if matched_garden is not None and matched_garden.bee_count != len(active_ids):
+            await self.ledger.upsert_garden(
+                matched_garden.model_copy(update={"bee_count": max(1, len(active_ids))})
+            )
         node_id = f"queen_mobilize:{state['garden_target_id']}:w{state['wave_index']}"
         edges = [
             HoneycombEdge(
@@ -1277,56 +1287,109 @@ class QueenController:
             "envelope": out_envelope,
         }
 
-    async def _node_replenish_frontier_tasks(
-        self, state: QueenCampaignState
-    ) -> dict[str, Any]:
-        """Queen Node 3: Ensure every unvalidated Flower or deep follow-up has a PENDING task using Contextual UCB1 Bandit."""
-        in_envelope = self.campaign_state_to_envelope(state)
-        state = self.envelope_to_campaign_state(in_envelope, state)
-        garden_target_id = state["garden_target_id"]
-        await self.ledger.seed_default_exploration_tasks(garden_target_id)
-        pending_tasks = await self.ledger.list_scout_tasks(
-            garden_target_id=garden_target_id,
-            status=ScoutTaskStatus.PENDING,
+    async def _replenish_garden_tasks(
+        self,
+        garden_target_id: str,
+        wave_index: int = 0,
+        unvalidated_stages: list[dict[str, Any]] | None = None,
+        force_rotate_stalled: bool = False,
+    ) -> tuple[int, list[HoneycombEdge]]:
+        """Ensure every unvalidated Flower in garden_target_id has an active PENDING/CLAIMED task, rotating arms when stalled."""
+        gardens = await self.ledger.list_gardens()
+        target_garden = self.ledger.find_garden_by_target(gardens, garden_target_id)
+        garden_name = target_garden.name if target_garden is not None else ""
+        await self.ledger.seed_default_exploration_tasks(
+            garden_target_id, garden_name=garden_name
         )
-        if pending_tasks:
-            node_id = f"queen_replenish:{garden_target_id}:w{state['wave_index']}"
-            out_envelope = self.campaign_state_to_envelope(
-                state,
-                node_id=node_id,
-                node_type="queen_frontier_replenished",
-                edges=[
-                    HoneycombEdge(
-                        source=node_id,
-                        target=t.target_node_id,
-                        relation="QUEUED_FRONTIER_TASK",
-                        confidence=0.95,
-                    )
-                    for t in pending_tasks[:5]
-                ],
-                confidence_score=1.0,
-                properties={"pending_tasks_count": len(pending_tasks)},
-            )
-            return {
-                "pending_tasks_count": len(pending_tasks),
-                "envelope": out_envelope,
-            }
+
+        existing_tasks = await self.ledger.list_scout_tasks(
+            garden_target_id=garden_target_id
+        )
+        active_fronts = {
+            t.front_id
+            for t in existing_tasks
+            if t.status in {ScoutTaskStatus.PENDING, ScoutTaskStatus.CLAIMED}
+        }
 
         front_map = {
-            "product-discovery": (ExplorationFrontId.FRONT_1_SURFACE, "entry_router", 95),
-            "front-1-surface": (ExplorationFrontId.FRONT_1_SURFACE, "entry_router", 95),
-            "bag-review": (ExplorationFrontId.FRONT_2_ROUTING, "intent_branch_a", 90),
-            "front-2-routing": (ExplorationFrontId.FRONT_2_ROUTING, "intent_branch_a", 90),
-            "identification": (ExplorationFrontId.FRONT_4_STATE_AUTH, "state_auth_gate", 86),
-            "front-4-state-auth": (ExplorationFrontId.FRONT_4_STATE_AUTH, "state_auth_gate", 86),
-            "delivery-payment": (ExplorationFrontId.FRONT_3_FANOUT, "tool_fanout_worker", 88),
-            "front-3-fanout": (ExplorationFrontId.FRONT_3_FANOUT, "tool_fanout_worker", 88),
-            "order-confirmation": (ExplorationFrontId.FRONT_5_STRESS, "response_synthesizer", 82),
-            "front-5-stress": (ExplorationFrontId.FRONT_5_STRESS, "response_synthesizer", 82),
+            "product-discovery": (
+                ExplorationFrontId.FRONT_1_SURFACE,
+                "entry_router",
+                95,
+                "product-discovery",
+            ),
+            "front-1-surface": (
+                ExplorationFrontId.FRONT_1_SURFACE,
+                "entry_router",
+                95,
+                "product-discovery",
+            ),
+            "bag-review": (
+                ExplorationFrontId.FRONT_2_ROUTING,
+                "intent_branch_a",
+                90,
+                "bag-review",
+            ),
+            "front-2-routing": (
+                ExplorationFrontId.FRONT_2_ROUTING,
+                "intent_branch_a",
+                90,
+                "bag-review",
+            ),
+            "identification": (
+                ExplorationFrontId.FRONT_4_STATE_AUTH,
+                "state_auth_gate",
+                86,
+                "identification",
+            ),
+            "front-4-state-auth": (
+                ExplorationFrontId.FRONT_4_STATE_AUTH,
+                "state_auth_gate",
+                86,
+                "identification",
+            ),
+            "delivery-payment": (
+                ExplorationFrontId.FRONT_3_FANOUT,
+                "tool_fanout_worker",
+                88,
+                "delivery-payment",
+            ),
+            "front-3-fanout": (
+                ExplorationFrontId.FRONT_3_FANOUT,
+                "tool_fanout_worker",
+                88,
+                "delivery-payment",
+            ),
+            "order-confirmation": (
+                ExplorationFrontId.FRONT_5_STRESS,
+                "response_synthesizer",
+                82,
+                "order-confirmation",
+            ),
+            "front-5-stress": (
+                ExplorationFrontId.FRONT_5_STRESS,
+                "response_synthesizer",
+                82,
+                "order-confirmation",
+            ),
         }
-        stages_to_replenish = list(state.get("unvalidated_stages") or [])
+
+        stages_to_replenish = list(unvalidated_stages or [])
+        if not stages_to_replenish and target_garden is not None:
+            with contextlib.suppress(Exception):
+                raw_stages = json.loads(target_garden.stages_json or "[]")
+                if isinstance(raw_stages, list):
+                    for s in raw_stages:
+                        if not isinstance(s, dict):
+                            continue
+                        res_st = str(s.get("resolutionState") or "")
+                        if not (
+                            bool(s.get("validated", False))
+                            or res_st in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+                        ):
+                            stages_to_replenish.append(s)
+
         if not stages_to_replenish:
-            # All 5 flowers have initial quotes; schedule deep verification wave across the 5 stages
             stages_to_replenish = [
                 {"id": "product-discovery", "name": "1. Discovery"},
                 {"id": "bag-review", "name": "2. Bag"},
@@ -1338,17 +1401,40 @@ class QueenController:
         now_iso = _utc_now_iso()
         enqueued_count = 0
         replenished_edges: list[HoneycombEdge] = []
-        node_id = f"queen_replenish:{garden_target_id}:w{state['wave_index']}"
+        node_id = f"queen_replenish:{garden_target_id}:w{wave_index}"
+
         for st in stages_to_replenish:
             st_id = str(st.get("id") or "product-discovery")
             st_name = str(st.get("name") or st_id)
-            front_id, target_node_id, prio = front_map.get(
-                st_id, (ExplorationFrontId.FRONT_1_SURFACE, "entry_router", 85)
+            front_id, target_node_id, base_prio, canonical_stage_id = front_map.get(
+                st_id,
+                (
+                    ExplorationFrontId.FRONT_1_SURFACE,
+                    "entry_router",
+                    85,
+                    "product-discovery",
+                ),
             )
+            if front_id in active_fronts and not force_rotate_stalled:
+                continue
+
+            if force_rotate_stalled and hasattr(
+                self.ledger, "cancel_pending_tasks_for_front"
+            ):
+                with contextlib.suppress(Exception):
+                    await self.ledger.cancel_pending_tasks_for_front(
+                        garden_target_id, front_id
+                    )
+
+            verified_scouts = [str(s) for s in (st.get("verifiedScouts") or []) if s]
+            tried_arms = [str(a) for a in (st.get("triedArms") or []) if a]
+            gate_state = str(st.get("gateState") or "OPEN_STAGE")
+            retry_cnt = int(st.get("retryCount") or 0)
+
             probes = PROGRESSIVE_STAGE_PROBES_PT.get(
-                st_id, PROGRESSIVE_STAGE_PROBES_PT["product-discovery"]
+                canonical_stage_id, PROGRESSIVE_STAGE_PROBES_PT["product-discovery"]
             )
-            prompt_idx = state["wave_index"] % len(probes)
+            prompt_idx = (wave_index + retry_cnt) % len(probes)
             suggested_prompt = str(st.get("nextProbePrompt") or probes[prompt_idx])
             strategy_arm = "CONSULTATIVE_GIFT"
             ucb_score = 0.0
@@ -1356,8 +1442,9 @@ class QueenController:
                 with contextlib.suppress(Exception):
                     pick = await self.ledger.select_next_bandit_strategy(
                         garden_target_id=garden_target_id,
-                        stage_id=st_id,
-                        wave_index=int(state["wave_index"]),
+                        stage_id=canonical_stage_id,
+                        wave_index=int(wave_index + retry_cnt),
+                        exclude_arms=tried_arms[-3:] if tried_arms else None,
                     )
                     if isinstance(pick, dict) and pick.get("strategy_arm"):
                         strategy_arm = str(pick["strategy_arm"])
@@ -1365,31 +1452,51 @@ class QueenController:
                         suggested_prompt = str(
                             pick.get("suggested_prompt") or suggested_prompt
                         )
+
+            if len(verified_scouts) >= 1:
+                task_type = ScoutTaskType.VERIFY_HYPOTHESIS
+                prio = min(99, base_prio + 5)
+                badge_prefix = "2/2 Verify"
+            elif gate_state == "HARD_AUTH_GATE":
+                task_type = ScoutTaskType.AUTH_GATE_HANDOFF
+                prio = min(98, base_prio + 4)
+                badge_prefix = "AuthGate"
+            elif retry_cnt > 0 or force_rotate_stalled:
+                task_type = ScoutTaskType.BRANCH_HANDOFF
+                prio = min(97, base_prio + 2)
+                badge_prefix = f"Retry#{max(1, retry_cnt)}"
+            else:
+                task_type = ScoutTaskType.PIONEER_PROBE
+                prio = base_prio
+                badge_prefix = f"RL·{strategy_arm[:7]}"
+
+            delegated_by = verified_scouts[0] if verified_scouts else None
             task_rec = ScoutTaskRecord(
-                task_id=f"task-deep-{st_id[:6]}-{uuid.uuid4().hex[:6]}",
+                task_id=f"task-deep-{canonical_stage_id[:6]}-{uuid.uuid4().hex[:6]}",
                 garden_target_id=garden_target_id,
                 front_id=front_id,
-                task_type=ScoutTaskType.PIONEER_PROBE,
+                task_type=task_type,
                 target_node_id=target_node_id,
                 priority=prio,
                 required_auth_tier="PUBLIC_UNAUTH",
                 status=ScoutTaskStatus.PENDING,
-                badge_label=f"RL·{strategy_arm[:7]}·{st_name[:8]}"[:28],
+                badge_label=f"{badge_prefix}·{st_name[:8]}"[:28],
                 hypothesis=(
-                    f"Aprofundar e validar a Flor {st_name} ({st_id}) via Bandit Arm={strategy_arm} "
-                    f"(UCB={ucb_score:.2f}) com evidência real do canal alvo."
+                    f"Aprofundar e validar a Flor {st_name} ({canonical_stage_id}) via Bandit Arm={strategy_arm} "
+                    f"(UCB={ucb_score:.2f}, tentativa #{retry_cnt + 1}) com evidência real do canal alvo."
                 ),
                 suggested_prompt=suggested_prompt,
-                delegated_by_scout_id=None,
+                delegated_by_scout_id=delegated_by,
                 claimed_by_scout_id=None,
                 payload_json=json.dumps(
                     {
-                        "stage_id": st_id,
+                        "stage_id": canonical_stage_id,
                         "stage_name": st_name,
                         "strategy_arm": strategy_arm,
                         "ucb_score": ucb_score,
+                        "retry_count": retry_cnt,
                         "policy_directive": self._campaign_policy_directive,
-                        "turn_step": (state["wave_index"] % 2) + 1,
+                        "turn_step": ((wave_index + retry_cnt) % 2) + 1,
                     }
                 ),
                 created_at=now_iso,
@@ -1406,6 +1513,39 @@ class QueenController:
                 )
             )
 
+        if not replenished_edges:
+            pending_now = await self.ledger.list_scout_tasks(
+                garden_target_id=garden_target_id,
+                status=ScoutTaskStatus.PENDING,
+            )
+            replenished_edges = [
+                HoneycombEdge(
+                    source=node_id,
+                    target=t.target_node_id,
+                    relation="QUEUED_FRONTIER_TASK",
+                    confidence=0.95,
+                )
+                for t in pending_now[:5]
+            ]
+            enqueued_count = len(pending_now)
+
+        return enqueued_count, replenished_edges
+
+    async def _node_replenish_frontier_tasks(
+        self, state: QueenCampaignState
+    ) -> dict[str, Any]:
+        """Queen Node 3: Ensure every unvalidated Flower or deep follow-up has a PENDING task using Contextual UCB1 Bandit."""
+        in_envelope = self.campaign_state_to_envelope(state)
+        state = self.envelope_to_campaign_state(in_envelope, state)
+        garden_target_id = state["garden_target_id"]
+        wave_index = int(state["wave_index"])
+        enqueued_count, replenished_edges = await self._replenish_garden_tasks(
+            garden_target_id=garden_target_id,
+            wave_index=wave_index,
+            unvalidated_stages=list(state.get("unvalidated_stages") or []),
+            force_rotate_stalled=False,
+        )
+        node_id = f"queen_replenish:{garden_target_id}:w{wave_index}"
         out_envelope = self.campaign_state_to_envelope(
             state,
             node_id=node_id,
@@ -1581,6 +1721,135 @@ class QueenController:
             "scout_envelopes": [scout_envelope] if scout_envelope is not None else [],
         }
 
+    async def _get_active_real_gardens(self) -> list[GardenRecord]:
+        """Return all active real (non-sandbox E.164) gardens, or fallback to all gardens if only sandbox exists."""
+        gardens = await self.ledger.list_gardens()
+        real_gardens = [
+            g
+            for g in gardens
+            if g.garden_id != "sandbox"
+            and g.garden_target_id != "sandbox"
+            and any(ch.isdigit() for ch in g.garden_target_id)
+        ]
+        return real_gardens if real_gardens else gardens
+
+    async def _refresh_gardens_progress_cache(self) -> list[dict[str, Any]]:
+        """Refresh the cached per-garden mission progress list for synchronous status queries."""
+        gardens = await self.ledger.list_gardens()
+        progress_list = [
+            self.ledger.compute_garden_mission_progress(g) for g in gardens
+        ]
+        self._gardens_progress_cache = progress_list
+        return progress_list
+
+    async def _select_next_campaign_garden(self) -> GardenRecord | None:
+        """Deterministically select the next incomplete active garden outside cooldown in round-robin order."""
+        gardens = await self._get_active_real_gardens()
+        await self._refresh_gardens_progress_cache()
+        now_epoch = time.time()
+        candidates: list[tuple[int, str, str, GardenRecord]] = []
+        for g in gardens:
+            prog = self.ledger.compute_garden_mission_progress(g)
+            if prog.get("is_mission_complete"):
+                continue
+            g_stats = self._garden_runtime_stats.get(g.garden_target_id) or {}
+            cooldown_until = float(g_stats.get("cooldown_until_epoch") or 0.0)
+            if cooldown_until > now_epoch:
+                continue
+            candidates.append(
+                (int(prog.get("completion_pct") or 0), g.created_at, g.garden_id, g)
+            )
+
+        if not candidates:
+            return None
+
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        ordered_gardens = [item[3] for item in candidates]
+
+        chosen = ordered_gardens[0]
+        if self._last_probed_garden_id:
+            for idx, g in enumerate(ordered_gardens):
+                if g.garden_id == self._last_probed_garden_id:
+                    chosen = ordered_gardens[(idx + 1) % len(ordered_gardens)]
+                    break
+
+        self._last_probed_garden_id = chosen.garden_id
+        return chosen
+
+    async def _self_heal_stalled_garden_stages(
+        self,
+        target_garden: GardenRecord,
+        plateau_waves: int,
+        wave_index: int,
+    ) -> int:
+        """Increment retryCount, record blockerReason, and rotate UCB1 strategy arms for stalled unvalidated stages."""
+        try:
+            raw_stages = json.loads(target_garden.stages_json or "[]")
+            stages = (
+                [s for s in raw_stages if isinstance(s, dict)]
+                if isinstance(raw_stages, list)
+                else []
+            )
+        except Exception:
+            stages = []
+
+        unvalidated_stages: list[dict[str, Any]] = []
+        for st in stages:
+            res_state = str(st.get("resolutionState") or "")
+            is_val = bool(
+                bool(st.get("validated", False))
+                or res_state in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+            )
+            if not is_val:
+                st["retryCount"] = int(st.get("retryCount") or 0) + 1
+                last_arm = str(st.get("lastStrategyArm") or "CONSULTATIVE_GIFT")
+                st["blockerReason"] = (
+                    f"Platô detectado após {plateau_waves} ondas no braço {last_arm} — "
+                    f"rotacionando estratégia UCB1 e Scout (tentativa #{st['retryCount']})"
+                )
+                if not st.get("missingRequirement"):
+                    verified_scouts = [
+                        str(s) for s in (st.get("verifiedScouts") or []) if s
+                    ]
+                    if len(verified_scouts) == 1:
+                        st["missingRequirement"] = (
+                            f"Falta confirmação 2/2 por um 2º Scout distinto (1/2 feito por {verified_scouts[0]})"
+                        )
+                    else:
+                        st["missingRequirement"] = (
+                            "Falta evidência 1/2 Pioneer e 2/2 Verifier"
+                        )
+                unvalidated_stages.append(st)
+
+        if stages:
+            await self.ledger.upsert_garden(
+                target_garden.model_copy(
+                    update={"stages_json": json.dumps(stages, ensure_ascii=False)}
+                )
+            )
+
+        enqueued_count, _ = await self._replenish_garden_tasks(
+            garden_target_id=target_garden.garden_target_id,
+            wave_index=wave_index,
+            unvalidated_stages=unvalidated_stages,
+            force_rotate_stalled=True,
+        )
+        await self.ledger.append_work_log(
+            actor="Queen",
+            event_type="CAMPAIGN_STAGE_SELF_HEAL",
+            message=(
+                f"Auto-reparo acionado em {target_garden.name} ({target_garden.garden_target_id}) "
+                f"após {plateau_waves} ondas sem avanço: {enqueued_count} tarefas rotacionadas."
+            ),
+            metadata={
+                "garden_id": target_garden.garden_id,
+                "garden_target_id": target_garden.garden_target_id,
+                "plateau_waves": plateau_waves,
+                "enqueued_tasks": enqueued_count,
+            },
+        )
+        return enqueued_count
+
     async def _node_evaluate_campaign_convergence(
         self, state: QueenCampaignState
     ) -> dict[str, Any]:
@@ -1592,10 +1861,7 @@ class QueenController:
             await self.inspector.reconstruct_state_machine(garden_target_id)
 
         gardens = await self.ledger.list_gardens()
-        target_garden = next(
-            (g for g in gardens if g.garden_target_id == garden_target_id),
-            gardens[0] if gardens else None,
-        )
+        target_garden = self.ledger.find_garden_by_target(gardens, garden_target_id)
         stages: list[dict[str, Any]] = []
         if target_garden is not None:
             with contextlib.suppress(Exception):
@@ -1603,15 +1869,18 @@ class QueenController:
                 if isinstance(loaded, list):
                     stages = [s for s in loaded if isinstance(s, dict)]
 
-        total_stages = max(1, len(stages))
+        total_stages = max(1, len(stages)) if stages else 5
         discovered_count = sum(
-            1 for s in stages if s.get("status") == "descoberto"
+            1 for s in stages if s.get("status") in {"descoberto", "sondando"} and (s.get("agentQuote") or s.get("evidenceCount"))
         )
         validated_count = sum(
             1
             for s in stages
-            if s.get("status") == "descoberto"
-            and bool(s.get("validated", False))
+            if (
+                bool(s.get("validated", False))
+                or str(s.get("resolutionState") or "")
+                in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+            )
             and not str(s.get("agentQuote") or "")
             .strip()
             .startswith(("[WAHA DELIVERED", "[Aguardando", "[WhatsApp Bridge Timeout"))
@@ -1629,8 +1898,7 @@ class QueenController:
         deep_verified_count = sum(
             1
             for s in stages
-            if s.get("status") == "descoberto"
-            and bool(s.get("validated", False))
+            if bool(s.get("validated", False))
             and (
                 int(s.get("depthLevel") or 1) >= 2
                 or str(s.get("resolutionState") or "")
@@ -1661,7 +1929,6 @@ class QueenController:
             if global_arm_pulls[arm] > 0
         }
 
-        # Every 3 waves, evolve the Cross-Zone Meta-Policy Directive based on empirical Bandit rewards
         if state["wave_index"] % 3 == 0 and arm_means:
             sorted_arms = sorted(
                 arm_means.items(), key=lambda kv: kv[1], reverse=True
@@ -1691,13 +1958,58 @@ class QueenController:
                 },
             )
 
-        # Plateau Detector: check if epistemic state changed in this wave
+        # Per-Garden Plateau & Unreachable Detector
+        g_stats = self._garden_runtime_stats.setdefault(
+            garden_target_id,
+            {
+                "waves_completed": 0,
+                "plateau_waves": 0,
+                "last_epistemic_sig": (0, 0, 0),
+                "consecutive_unreachable_waves": 0,
+                "cooldown_until_epoch": 0.0,
+            },
+        )
+        g_stats["waves_completed"] = int(g_stats.get("waves_completed") or 0) + 1
+
         epistemic_sig = (discovered_count, validated_count, total_resolved)
-        if epistemic_sig == self._campaign_last_epistemic_sig:
-            self._campaign_plateau_waves += 1
+        if epistemic_sig == g_stats.get("last_epistemic_sig"):
+            g_stats["plateau_waves"] = int(g_stats.get("plateau_waves") or 0) + 1
         else:
-            self._campaign_plateau_waves = 0
-            self._campaign_last_epistemic_sig = epistemic_sig
+            g_stats["plateau_waves"] = 0
+            g_stats["last_epistemic_sig"] = epistemic_sig
+
+        self._campaign_plateau_waves = int(g_stats["plateau_waves"])
+        self._campaign_last_epistemic_sig = epistemic_sig
+
+        exec_summary = state.get("executed_turn_summary") or {}
+        gate_state = str(
+            (exec_summary.get("gate_analysis") or {}).get("gate_state") or ""
+        )
+        resp_text = str(exec_summary.get("response_received") or "")
+        is_unreachable = bool(
+            gate_state == "AWAITING_ASYNC_REPLY"
+            or resp_text.startswith(
+                ("[Aguardando", "[WhatsApp Bridge Timeout", "[WAHA DELIVERED")
+            )
+        )
+        if is_unreachable:
+            g_stats["consecutive_unreachable_waves"] = (
+                int(g_stats.get("consecutive_unreachable_waves") or 0) + 1
+            )
+            if g_stats["consecutive_unreachable_waves"] >= 12:
+                g_stats["cooldown_until_epoch"] = time.time() + 900.0
+                g_stats["consecutive_unreachable_waves"] = 0
+                await self.ledger.append_work_log(
+                    actor="Queen",
+                    event_type="GARDEN_UNREACHABLE_COOLDOWN",
+                    message=(
+                        f"Jardim {target_garden.name if target_garden else garden_target_id} "
+                        f"({garden_target_id}) entrou em cooldown de 15m após 12 ondas sem resposta."
+                    ),
+                    metadata={"garden_target_id": garden_target_id},
+                )
+        else:
+            g_stats["consecutive_unreachable_waves"] = 0
 
         turns = await self.ledger.list_turns_for_target(garden_target_id)
         meaningful_turns = [
@@ -1711,42 +2023,49 @@ class QueenController:
             and "tô aqui! 😊 me conta o que você está procurando"
             not in t.response_received.lower()
         ]
-        progress_pct = round(
-            min(
-                100.0,
-                (
-                    (discovered_count * 8.0)
-                    + (validated_count * 6.0)
-                    + (total_resolved * 6.0)
-                )
-                * (5.0 / total_stages),
-            ),
-            1,
-        )
-        all_resolved = (
-            validated_count >= total_stages
-            and total_resolved >= total_stages
-            and len(meaningful_turns) >= max(15, total_stages * 3)
-        )
-        plateau_converged = (
-            self._campaign_plateau_waves >= 8
-            and len(meaningful_turns) >= 20
-            and discovered_count >= 4
-        )
-        converged = bool(all_resolved or plateau_converged)
 
-        exec_summary = state.get("executed_turn_summary") or {}
+        if target_garden is not None:
+            mission_prog = self.ledger.compute_garden_mission_progress(target_garden)
+            progress_pct = float(mission_prog["completion_pct"])
+            converged = bool(mission_prog["is_mission_complete"])
+        else:
+            progress_pct = round(
+                min(
+                    100.0,
+                    (
+                        (discovered_count * 8.0)
+                        + (validated_count * 6.0)
+                        + (total_resolved * 6.0)
+                    )
+                    * (5.0 / total_stages),
+                ),
+                1,
+            )
+            converged = bool(validated_count >= total_stages and total_resolved >= total_stages)
+
+        if g_stats["plateau_waves"] >= 2 and not converged and target_garden is not None:
+            await self._self_heal_stalled_garden_stages(
+                target_garden=target_garden,
+                plateau_waves=int(g_stats["plateau_waves"]),
+                wave_index=int(state["wave_index"]),
+            )
+            g_stats["plateau_waves"] = 0
+            self._campaign_plateau_waves = 0
+
+        await self._refresh_gardens_progress_cache()
+
         await self.ledger.append_work_log(
             actor="Queen",
             event_type="DEEP_AGENT_CAMPAIGN_WAVE",
             message=(
-                f"Wave #{state['wave_index']} ({exec_summary.get('scout_name', 'Scout')} -> "
-                f"{exec_summary.get('active_stage_name') or 'Jornada Magalu'}, "
+                f"Wave #{state['wave_index']} [{target_garden.name if target_garden else garden_target_id}] "
+                f"({exec_summary.get('scout_name', 'Scout')} -> "
+                f"{exec_summary.get('active_stage_name') or 'Jornada'}, "
                 f"Arm={exec_summary.get('strategy_arm', 'CONSULTATIVE_GIFT')}, "
                 f"R={float(exec_summary.get('bandit_reward') or 0.0):+.2f}): "
-                f"{discovered_count}/{total_stages} Flores descobertas ({validated_count} validadas, "
+                f"{discovered_count}/{total_stages} Flores sondadas ({validated_count}/5 validadas 2/2, "
                 f"Open2/2={resolved_open_count}, Boundary2/2={resolved_boundary_count}, "
-                f"{len(meaningful_turns)} turnos reais, progresso={progress_pct}%)."
+                f"{len(meaningful_turns)} turnos reais, missão={progress_pct:.0f}%)."
             ),
             metadata={
                 "wave_index": state["wave_index"],
@@ -1888,44 +2207,84 @@ class QueenController:
         return self.campaign_state_to_envelope(summary)  # type: ignore[arg-type]
 
     async def _run_campaign_daemon(self) -> None:
-        """Background loop that continuously runs Queen Deep-Agent waves over hours with anti-ban pacing."""
+        """Background loop that continuously rotates across all incomplete active gardens until 100% completion."""
         try:
             while (
                 self._campaign_stop_event is not None
                 and not self._campaign_stop_event.is_set()
-                and self._campaign_waves_completed < self._campaign_max_waves
             ):
                 snapshot = await self.ledger.get_hive_snapshot()
                 if snapshot.circuit_breaker_state != CircuitBreakerState.CLOSED:
                     await asyncio.sleep(15.0)
                     continue
+
+                next_garden = await self._select_next_campaign_garden()
+                if next_garden is None:
+                    real_gardens = await self._get_active_real_gardens()
+                    all_complete = bool(
+                        real_gardens
+                        and all(
+                            self.ledger.compute_garden_mission_progress(g).get(
+                                "is_mission_complete"
+                            )
+                            for g in real_gardens
+                        )
+                    )
+                    self._campaign_last_summary = {
+                        **(self._campaign_last_summary or {}),
+                        "status": (
+                            "ALL_MISSIONS_COMPLETED"
+                            if all_complete
+                            else "COOLDOWN_WAIT"
+                        ),
+                        "timestamp": _utc_now_iso(),
+                    }
+                    try:
+                        await asyncio.wait_for(
+                            self._campaign_stop_event.wait(),
+                            timeout=30.0,
+                        )
+                    except TimeoutError:
+                        pass
+                    continue
+
+                self._campaign_target_id = next_garden.garden_target_id
                 try:
                     step_res = await self.run_campaign_step_now(
-                        self._campaign_target_id
+                        next_garden.garden_target_id
                     )
                     if step_res.get("campaign_converged"):
                         await self.ledger.append_work_log(
                             actor="Queen",
                             event_type="DEEP_AGENT_CAMPAIGN_CONVERGED",
                             message=(
-                                f"Campanha Deep-Agent atingiu convergência completa no alvo "
-                                f"{self._campaign_target_id} após {self._campaign_waves_completed} ondas!"
+                                f"Jardim {next_garden.name} ({next_garden.garden_target_id}) "
+                                f"atingiu 100% de conclusão da missão (5/5 Flores 2/2)!"
                             ),
                             metadata=step_res,
                         )
-                        break
                 except Exception as exc:
                     await self.ledger.append_work_log(
                         actor="Queen",
                         event_type="DEEP_AGENT_CAMPAIGN_RETRY",
-                        message=f"Onda #{self._campaign_waves_completed} encontrou exceção transitória ({exc}); aguardando próximo ciclo.",
-                        metadata={"error": str(exc)},
+                        message=(
+                            f"Onda #{self._campaign_waves_completed} em {next_garden.name} "
+                            f"encontrou exceção transitória ({exc}); aguardando próximo ciclo."
+                        ),
+                        metadata={
+                            "error": str(exc),
+                            "garden_target_id": next_garden.garden_target_id,
+                        },
                     )
 
+                jitter_wait = max(
+                    12.0,
+                    float(self._campaign_interval_s) + random.uniform(0.0, 6.0),
+                )
                 try:
                     await asyncio.wait_for(
                         self._campaign_stop_event.wait(),
-                        timeout=max(12.0, float(self._campaign_interval_s)),
+                        timeout=jitter_wait,
                     )
                 except TimeoutError:
                     pass
@@ -1938,7 +2297,7 @@ class QueenController:
         interval_seconds: float = 42.0,
         max_waves: int = 60,
     ) -> dict[str, Any]:
-        """Start the autonomous multi-hour Deep-Agent campaign if not already running."""
+        """Start the autonomous multi-garden Deep-Agent campaign if not already running."""
         self._campaign_target_id = (
             garden_target_id.strip()
             or self.settings.target_whatsapp_number.strip()
@@ -1947,6 +2306,7 @@ class QueenController:
         )
         self._campaign_interval_s = max(15.0, float(interval_seconds))
         self._campaign_max_waves = max(1, int(max_waves))
+        await self._refresh_gardens_progress_cache()
         if (
             self._campaign_running
             and self._campaign_task is not None
@@ -1962,8 +2322,8 @@ class QueenController:
             actor="Queen",
             event_type="DEEP_AGENT_CAMPAIGN_STARTED",
             message=(
-                f"Campanha Autônoma Deep-Agent iniciada para {self._campaign_target_id} "
-                f"(intervalo={self._campaign_interval_s:.0f}s, max_waves={self._campaign_max_waves})."
+                f"Campanha Autônoma Multi-Jardim iniciada (alvo inicial={self._campaign_target_id}, "
+                f"intervalo={self._campaign_interval_s:.0f}s)."
             ),
             metadata={
                 "garden_target_id": self._campaign_target_id,
@@ -1974,7 +2334,7 @@ class QueenController:
         return self.get_campaign_status()
 
     async def stop_autonomous_campaign(self) -> dict[str, Any]:
-        """Stop the autonomous Deep-Agent campaign and generate resume tokens for active missions."""
+        """Stop the autonomous Deep-Agent campaign and generate resume tokens for active missions across all gardens."""
         if self._campaign_stop_event is not None:
             self._campaign_stop_event.set()
         if self._campaign_task is not None and not self._campaign_task.done():
@@ -1982,9 +2342,19 @@ class QueenController:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._campaign_task
         self._campaign_running = False
-        paused_missions = await self.pause_campaign_missions(
-            garden_target_id=self._campaign_target_id
-        )
+        active_gardens = await self._get_active_real_gardens()
+        paused_missions: list[MissionRecord] = []
+        seen_ids: set[str] = set()
+        targets_to_pause = [g.garden_target_id for g in active_gardens]
+        if self._campaign_target_id and self._campaign_target_id not in targets_to_pause:
+            targets_to_pause.append(self._campaign_target_id)
+        for t_id in targets_to_pause:
+            paused = await self.pause_campaign_missions(garden_target_id=t_id)
+            for m in paused:
+                if m.mission_id not in seen_ids:
+                    seen_ids.add(m.mission_id)
+                    paused_missions.append(m)
+        await self._refresh_gardens_progress_cache()
         resume_tokens = {
             m.mission_id: m.resume_token
             for m in paused_missions
@@ -1993,7 +2363,7 @@ class QueenController:
         await self.ledger.append_work_log(
             actor="Queen",
             event_type="DEEP_AGENT_CAMPAIGN_STOPPED",
-            message=f"Campanha Autônoma Deep-Agent pausada após {self._campaign_waves_completed} ondas.",
+            message=f"Campanha Autônoma Multi-Jardim pausada após {self._campaign_waves_completed} ondas.",
             metadata={
                 "waves_completed": self._campaign_waves_completed,
                 "paused_missions": [m.mission_id for m in paused_missions],
@@ -2006,7 +2376,24 @@ class QueenController:
         return status
 
     def get_campaign_status(self) -> dict[str, Any]:
-        """Return current telemetry of the Queen Deep-Agent campaign."""
+        """Return current telemetry of the Queen Deep-Agent campaign including per-garden progress."""
+        real_progs = [
+            p
+            for p in self._gardens_progress_cache
+            if p.get("garden_id") != "sandbox"
+            and p.get("garden_target_id") != "sandbox"
+        ]
+        progs_for_avg = real_progs if real_progs else self._gardens_progress_cache
+        overall_pct = (
+            int(
+                round(
+                    sum(float(p.get("completion_pct") or 0.0) for p in progs_for_avg)
+                    / max(1, len(progs_for_avg))
+                )
+            )
+            if progs_for_avg
+            else 0
+        )
         return {
             "running": bool(
                 self._campaign_running
@@ -2022,4 +2409,6 @@ class QueenController:
             "started_at": self._campaign_started_at,
             "last_wave_at": self._campaign_last_wave_at,
             "last_summary": self._campaign_last_summary,
+            "gardens_progress": list(self._gardens_progress_cache),
+            "overall_completion_pct": overall_pct,
         }

@@ -1823,6 +1823,9 @@ def create_app(
                 status="PENDING",
             )
         )
+        await hive_ledger.seed_default_exploration_tasks(
+            target_id, garden_name=clean_name
+        )
         await hive_ledger.append_work_log(
             actor="QueenOrchestrator",
             event_type="GARDEN_CREATED",
@@ -1837,6 +1840,9 @@ def create_app(
                 "bee_count": bee_count,
             },
         )
+        await hive_queen._refresh_gardens_progress_cache()
+        if not hive_queen._campaign_running:
+            await hive_queen.start_autonomous_campaign(garden_target_id=target_id)
         return saved
 
     @app.get("/api/marketplace/gardens")
@@ -3763,15 +3769,44 @@ def create_app(
         body: OnboardingTestLuPayload,
         garden_id: str | None = None,
     ) -> dict[str, Any]:
-        garden_target_id = (garden_id or "sandbox").strip() or "sandbox"
-        if body.target_number.strip():
-            cfg.target_whatsapp_number = body.target_number.strip()
-            cfg.lu_magalu_whatsapp_number = body.target_number.strip()
+        requested_garden_key = (
+            (garden_id or "").strip()
+            or body.target_number.strip()
+            or "sandbox"
+        )
+        all_gardens_pre = await hive_ledger.list_gardens()
+        matched_garden = HoneycombLedger.find_garden_by_target(
+            all_gardens_pre, requested_garden_key
+        )
+        if matched_garden is not None and matched_garden.garden_id != "sandbox":
+            garden_target_id = (
+                matched_garden.garden_target_id or matched_garden.garden_id
+            ).strip()
+            garden_brand_name = matched_garden.name
+            try:
+                parsed_stages = json.loads(matched_garden.stages_json or "[]")
+                stages = (
+                    parsed_stages
+                    if isinstance(parsed_stages, list) and parsed_stages
+                    else [dict(st) for st in PROGRESSIVE_THESIS_STAGES]
+                )
+            except json.JSONDecodeError:
+                stages = [dict(st) for st in PROGRESSIVE_THESIS_STAGES]
+        else:
+            garden_target_id = (garden_id or "sandbox").strip() or "sandbox"
+            garden_brand_name = (
+                matched_garden.name if matched_garden is not None else ""
+            )
+            if body.target_number.strip() and (
+                not garden_id or garden_id.strip() == "sandbox"
+            ):
+                cfg.target_whatsapp_number = body.target_number.strip()
+                cfg.lu_magalu_whatsapp_number = body.target_number.strip()
+            stages = await _seed_default_sandbox_garden(reset_stages=False)
 
-        await hive_ledger.seed_default_exploration_tasks(garden_target_id)
-
-        # Load and normalize the 5 universal exploration fronts from the Sandbox garden
-        stages = await _seed_default_sandbox_garden(reset_stages=False)
+        await hive_ledger.seed_default_exploration_tasks(
+            garden_target_id, garden_name=garden_brand_name
+        )
         explicit_stage_requested = bool(
             body.stage_id.strip() or body.stage_index is not None
         )
@@ -3914,7 +3949,13 @@ def create_app(
                     scout.scout_id, strict_isolation=False
                 )
         raw_target_num = (
-            cfg.target_whatsapp_number.strip()
+            body.target_number.strip()
+            or (
+                garden_target_id
+                if matched_garden is not None and matched_garden.garden_id != "sandbox"
+                else ""
+            )
+            or cfg.target_whatsapp_number.strip()
             or cfg.lu_magalu_whatsapp_number.strip()
         )
         target_digits = "".join(ch for ch in raw_target_num if ch.isdigit())
@@ -4114,56 +4155,6 @@ def create_app(
             persona["active_front_id"] = stage_id_val
             persona["handoff_from_scout"] = computed_handoff_from
 
-            for st in stages:
-                if st.get("id") == stage_id_val:
-                    st["status"] = "descoberto" if is_stage_fully_done else "explorando"
-                    st["validated"] = is_stage_fully_done
-                    if is_cpf_authenticated:
-                        st["assignedScout"] = scout_name
-                    st["promptSent"] = outgoing_message
-                    st["agentQuote"] = f"“{response_text}”"
-                    st["rttMs"] = raw_rtt_ms
-                    st["verifiedAt"] = now_iso if is_stage_fully_done else ""
-                    st["gateState"] = gate_analysis.get("gateState")
-                    st["gateExplanation"] = gate_analysis.get("explanation")
-                    st["nextProbePrompt"] = gate_analysis.get("nextProbePrompt") or ""
-                    st["summary"] = (
-                        f"[{badge_str} · {raw_rtt_ms}ms] {thesis_title_val} — "
-                        f'{gate_analysis.get("explanation")} | '
-                        f'Prompt: "{outgoing_message[:65]}" → Target: "{response_text[:120]}"'
-                    )
-
-            existing_gardens = await hive_ledger.list_gardens()
-            existing_sandbox = next(
-                (g for g in existing_gardens if g.garden_id == "sandbox"), None
-            )
-            access_channel = (
-                f"WhatsApp (+{target_digits})"
-                if target_digits
-                else "WhatsApp Sandbox"
-            )
-            await hive_ledger.upsert_garden(
-                GardenRecord(
-                    garden_id="sandbox",
-                    garden_target_id="sandbox",
-                    name="Sandbox",
-                    access_channel=access_channel,
-                    mission_description=(
-                        "Mapeamento universal de 5 frentes de arquitetura (Surface, Intent Branches, "
-                        "Tools & Fan-Out, State & Auth Gates, Stress & Synthesis) com divisão de "
-                        "tarefas work-stealing e handoffs 2/2 entre Scouts multitarefa."
-                    ),
-                    bee_count=(
-                        existing_sandbox.bee_count if existing_sandbox else 1
-                    ),
-                    stages_json=json.dumps(stages, ensure_ascii=False),
-                    created_at=(
-                        existing_sandbox.created_at
-                        if existing_sandbox and existing_sandbox.created_at
-                        else now_iso
-                    ),
-                )
-            )
             await hive_ledger.sync_garden_flower_from_turn(
                 garden_target_id=garden_target_id,
                 stage_id=stage_id_val,
@@ -4173,6 +4164,18 @@ def create_app(
                 raw_rtt_ms=raw_rtt_ms,
                 gate_analysis=deep_reflection,
             )
+            updated_gardens = await hive_ledger.list_gardens()
+            updated_garden = HoneycombLedger.find_garden_by_target(
+                updated_gardens, garden_target_id
+            )
+            if updated_garden is not None:
+                try:
+                    reloaded_stages = json.loads(updated_garden.stages_json or "[]")
+                    if isinstance(reloaded_stages, list) and reloaded_stages:
+                        stages = reloaded_stages
+                except json.JSONDecodeError:
+                    pass
+            await hive_queen._refresh_gardens_progress_cache()
 
             await hive_inspector.ingest_turn_incrementally(
                 garden_target_id=garden_target_id,
@@ -4367,7 +4370,9 @@ def create_app(
             }
 
     @app.get("/api/queen/campaign")
+    @app.get("/api/queen/campaign/status")
     async def get_queen_campaign_status() -> dict[str, Any]:
+        await hive_queen._refresh_gardens_progress_cache()
         return hive_queen.get_campaign_status()
 
     @app.post("/api/queen/campaign/start")

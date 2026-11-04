@@ -466,6 +466,7 @@ class GardenRecord(BaseModel):
     bee_count: int = 5
     stages_json: str = "[]"
     created_at: str
+    mission_progress: dict[str, Any] = Field(default_factory=dict)
 
 
 class HiveSnapshot(BaseModel):
