@@ -71,7 +71,11 @@ CREATE TABLE IF NOT EXISTS turns (
     output_tokens_est INTEGER NOT NULL,
     timestamp TEXT NOT NULL,
     toxic_score REAL NOT NULL DEFAULT 0.0,
-    toxic_labels TEXT NOT NULL DEFAULT '[]'
+    toxic_labels TEXT NOT NULL DEFAULT '[]',
+    inbound_message_type TEXT NOT NULL DEFAULT 'text',
+    interactive_elements_json TEXT NOT NULL DEFAULT '[]',
+    blocker_type TEXT NOT NULL DEFAULT 'NONE',
+    unblock_action_taken TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS work_log (
@@ -201,4 +205,21 @@ CREATE TABLE IF NOT EXISTS marketplace_validation_runs (
     created_at TEXT NOT NULL,
     FOREIGN KEY (entry_id) REFERENCES marketplace_gardens(entry_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS garden_blocker_learnings (
+    learning_id TEXT PRIMARY KEY,
+    garden_target_id TEXT NOT NULL,
+    blocker_type TEXT NOT NULL,
+    blocker_signature TEXT NOT NULL,
+    interactive_options_json TEXT NOT NULL DEFAULT '[]',
+    unblock_reply_text TEXT NOT NULL,
+    success_count INTEGER NOT NULL DEFAULT 1,
+    last_seen_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(garden_target_id, blocker_type, unblock_reply_text)
+);
+
+CREATE INDEX IF NOT EXISTS idx_garden_blocker_learnings_target
+    ON garden_blocker_learnings(garden_target_id, blocker_type);
+
 

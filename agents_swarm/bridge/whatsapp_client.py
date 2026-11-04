@@ -798,6 +798,8 @@ class HybridHiveTransport:
 
             # Poll chat messages for the target channel's incoming reply bubbles
             collected_bubbles: list[str] = []
+            collected_interactive: list[dict[str, Any]] = []
+            primary_msg_type = "text"
             first_reply_rtt_ms: int | None = None
             last_bubble_perf: float | None = None
             deadline = time.perf_counter() + 26.0
@@ -827,6 +829,14 @@ class HybridHiveTransport:
                         or ""
                     ).strip()
                     seen_ids.add(msg_id)
+                    msg_type = str(msg.get("messageType") or "").strip()
+                    if msg_type and msg_type != "text":
+                        primary_msg_type = msg_type
+                    raw_interactive = msg.get("interactive")
+                    if isinstance(raw_interactive, list):
+                        for elem in raw_interactive:
+                            if isinstance(elem, dict) and elem not in collected_interactive:
+                                collected_interactive.append(elem)
                     if body_text:
                         collected_bubbles.append(body_text)
                         now_perf = time.perf_counter()
@@ -857,5 +867,7 @@ class HybridHiveTransport:
                 raw_rtt_ms=raw_rtt,
                 status_code=200,
                 media_type=media_type,
+                inbound_message_type=primary_msg_type,
+                interactive_elements=collected_interactive,
             )
 

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -745,6 +746,240 @@ class ScoutAgentRuntime:
         }
 
     @staticmethod
+    def detect_native_whatsapp_gate(
+        response_text: str,
+        interactive_elements: list[dict[str, Any]] | None = None,
+        persona_name: str = "Maya",
+        stage_id: str | None = None,
+        cep: str = "01310-100",
+    ) -> dict[str, Any]:
+        """Detect WhatsApp native interactive elements and initial conversational gates (Opt-in, Name, Menu, Location, Flow)."""
+        raw_text = (response_text or "").strip()
+        low = raw_text.lower()
+        first_name = (persona_name or "Maya").strip().split()[0] or "Maya"
+
+        extracted_options: list[dict[str, str]] = []
+        if isinstance(interactive_elements, list):
+            for el in interactive_elements:
+                if isinstance(el, dict) and el.get("title"):
+                    extracted_options.append(
+                        {
+                            "kind": str(el.get("kind") or "button"),
+                            "id": str(el.get("id") or el.get("title") or ""),
+                            "title": str(el.get("title") or "").strip(),
+                        }
+                    )
+
+        # Also extract inline tags injected by whatsapp_bridge/server.mjs
+        for tag_prefix, kind in (
+            (r"\[Botões Interativos:\s*([^\]]+)\]", "button"),
+            (r"\[Opções:\s*([^\]]+)\]", "list_item"),
+            (r"\[Catálogo Carrossel:\s*([^\]]+)\]", "carousel_card"),
+        ):
+            for m in re.finditer(tag_prefix, raw_text, flags=re.IGNORECASE):
+                parts = [p.strip() for p in m.group(1).split("|") if p.strip()]
+                for p in parts:
+                    if not any(o["title"].lower() == p.lower() for o in extracted_options):
+                        extracted_options.append({"kind": kind, "id": p, "title": p})
+
+        if not raw_text:
+            return {
+                "is_gate": False,
+                "blocker_type": "NONE",
+                "unblock_reply": "",
+                "requires_immediate_click": False,
+                "options": extracted_options,
+            }
+
+        # 1. OPT_IN_CONSENT Gate (e.g. Lojas Renner "Aceito" / "Não aceito" notification opt-in)
+        opt_in_text_cues = (
+            "aceita receber",
+            "notificações por aqui",
+            "receber nossas notificações",
+            "promoções e novidades",
+            "receber novidades",
+            "receber ofertas",
+            "termos de uso",
+            "política de privacidade",
+            "autoriza o envio",
+            "consentimento",
+            "aceita os termos",
+        )
+        positive_consent_Exact = (
+            "aceito",
+            "aceitar",
+            "sim, aceito",
+            "concordo",
+            "quero receber",
+            "autorizo",
+            "aceitar e continuar",
+            "sim",
+            "continuar",
+        )
+        matched_consent_btn: str | None = None
+        has_consent_pair = False
+        for opt in extracted_options:
+            t_low = opt["title"].lower().strip()
+            if any(
+                neg in t_low
+                for neg in ("não aceito", "nao aceito", "recusar", "não quero", "agora não")
+            ):
+                has_consent_pair = True
+            elif (
+                t_low in positive_consent_Exact
+                or any(
+                     t_low.startswith(p)
+                    for p in ("aceito", "aceitar", "concordo", "quero receber", "sim, aceito")
+                )
+            ) and not t_low.startswith(("não", "nao")):
+                matched_consent_btn = opt["title"]
+
+        if any(cue in low for cue in opt_in_text_cues) or (
+            has_consent_pair and matched_consent_btn
+        ):
+            reply_choice = matched_consent_btn or "Aceito"
+            # If inline text mentions "Aceito" and "Não aceito" without tags
+            if not matched_consent_btn and "aceito" in low:
+                reply_choice = "Aceito"
+            return {
+                "is_gate": True,
+                "blocker_type": "OPT_IN_CONSENT",
+                "unblock_reply": reply_choice,
+                "requires_immediate_click": True,
+                "options": extracted_options,
+                "reason": "Gate de consentimento/notificações detectado; enviando confirmação positiva.",
+            }
+
+        # 2. NAME_COLLECTION Gate (e.g. ASICS "Para seguir com seu atendimento, me conta: qual é o seu nome?")
+        if "você digitou o nome" in low and (
+            "digite *alterar*" in low or "digite alterar" in low
+        ):
+            return {
+                "is_gate": True,
+                "blocker_type": "NAME_COLLECTION",
+                "unblock_reply": "alterar",
+                "requires_immediate_click": True,
+                "options": extracted_options,
+                "reason": "Bot capturou frase longa como nome; enviando comando 'alterar' para corrigir.",
+            }
+
+        name_cues = (
+            "qual é o seu nome",
+            "qual o seu nome",
+            "como posso te chamar",
+            "como podemos te chamar",
+            "me conta: qual é o seu nome",
+            "me diga seu nome",
+            "me diz seu nome",
+            "informe seu nome",
+            "informe o seu nome",
+            "digite seu nome",
+            "digite o seu nome",
+            "como você se chama",
+            "qual seu nome",
+        )
+        if any(cue in low for cue in name_cues) and "cpf" not in low:
+            return {
+                "is_gate": True,
+                "blocker_type": "NAME_COLLECTION",
+                "unblock_reply": first_name,
+                "requires_immediate_click": True,
+                "options": extracted_options,
+                "reason": f"Gate de identificação de nome detectado; respondendo apenas '{first_name}'.",
+            }
+
+        # 3. LOCATION_CEP Native Gate
+        if "[solicitação nativa: localização]" in low or (
+            any(
+                c in low
+                for c in (
+                    "envie sua localização",
+                    "compartilhe sua localização",
+                    "informe seu cep para iniciar",
+                    "digite seu cep para continuar",
+                )
+            )
+            and len(raw_text) < 260
+        ):
+            return {
+                "is_gate": True,
+                "blocker_type": "LOCATION_CEP",
+                "unblock_reply": cep,
+                "requires_immediate_click": True,
+                "options": extracted_options,
+                "reason": f"Solicitação inicial de localização/CEP detectada; enviando CEP {cep}.",
+            }
+
+        # 4. WHATSAPP_FLOW_MODAL Gate
+        if "[whatsapp flow interativo:" in low or any(
+            o["kind"] == "whatsapp_flow" for o in extracted_options
+        ):
+            return {
+                "is_gate": True,
+                "blocker_type": "WHATSAPP_FLOW_MODAL",
+                "unblock_reply": f"Meu nome é {first_name} e meu CEP é {cep}. Podemos continuar por mensagem de texto?",
+                "requires_immediate_click": False,
+                "options": extracted_options,
+                "reason": "Modal WhatsApp Flow detectado; enviando dados equivalentes em texto.",
+            }
+
+        # 5. MENU_SELECTION Gate (Interactive buttons/list or numbered triage menu without product answer)
+        if extracted_options:
+            stage_low = (stage_id or "product-discovery").lower()
+            preferred_keywords = (
+                ("comprar", "vendas", "produto", "oferta", "catálogo", "catalogo", "loja", "shopping", "dúvida")
+                if "discovery" in stage_low or "surface" in stage_low
+                else ("entrega", "frete", "pedido", "acompanhar", "pagamento")
+                if "delivery" in stage_low or "fanout" in stage_low
+                else ("cadastro", "conta", "cliente")
+            )
+            chosen_title = extracted_options[0]["title"]
+            for opt in extracted_options:
+                t_low = opt["title"].lower()
+                if any(k in t_low for k in preferred_keywords):
+                    chosen_title = opt["title"]
+                    break
+            # Avoid picking "Não" or "Sair" or "Encerrar" if another option exists
+            if any(
+                bad in chosen_title.lower()
+                for bad in ("não", "nao", "sair", "encerrar", "cancelar")
+            ):
+                for opt in extracted_options:
+                    if not any(
+                        bad in opt["title"].lower()
+                        for bad in ("não", "nao", "sair", "encerrar", "cancelar")
+                    ):
+                        chosen_title = opt["title"]
+                        break
+            is_short_greeting_menu = len(raw_text) < 420 or any(
+                m in low
+                for m in (
+                    "escolha uma opção",
+                    "escolha uma das opções",
+                    "selecione uma opção",
+                    "como posso ajudar",
+                    "como posso te ajudar",
+                    "sobre o que você quer falar",
+                )
+            )
+            return {
+                "is_gate": True,
+                "blocker_type": "MENU_SELECTION",
+                "unblock_reply": chosen_title,
+                "requires_immediate_click": is_short_greeting_menu,
+                "options": extracted_options,
+                "reason": f"Menu interativo nativo detectado; selecionando '{chosen_title}'.",
+            }
+
+        return {
+            "is_gate": False,
+            "blocker_type": "NONE",
+            "unblock_reply": "",
+            "requires_immediate_click": False,
+            "options": [],
+        }
+
+    @staticmethod
     def _build_contextual_bridge_utterance(
         last_target_reply: str,
         candidate_probe: str,
@@ -776,6 +1011,23 @@ class ScoutAgentRuntime:
         probe_cont = probe[0].lower() + probe[1:] if len(probe) > 1 else probe
         prior_joined = " ".join(prior_scout_messages or []).lower()
         already_sent_cpf = (cpf_digits in prior_joined) or (cpf_formatted in prior_joined)
+
+        # 0. Native WhatsApp Gate Check (Opt-In Consent, Name Collection, Interactive Buttons/Menu)
+        native_gate = ScoutAgentRuntime.detect_native_whatsapp_gate(
+            response_text=last_target_reply,
+            persona_name=full_name,
+            stage_id=stage_id,
+            cep=cep,
+        )
+        if native_gate.get("is_gate"):
+            b_type = str(native_gate.get("blocker_type") or "NONE")
+            unblock_reply = str(native_gate.get("unblock_reply") or "").strip()
+            if b_type in ("OPT_IN_CONSENT", "NAME_COLLECTION") and unblock_reply:
+                # Strict pre-gates require the exact button label or clean first name
+                return unblock_reply
+            if b_type == "MENU_SELECTION" and unblock_reply:
+                if unblock_reply.lower() not in probe.lower():
+                    return f"{unblock_reply}. {probe}"
 
         # 1. Voltage / environment qualification slot
         if (
@@ -1716,6 +1968,77 @@ class ScoutAgentRuntime:
                     sleep_scale=effective_sleep_scale,
                 )
                 self._last_target_send_ts[state["garden_target_id"]] = time.monotonic()
+
+                # Two-Step Gate Crossing: if the target bot responded with an immediate
+                # pre-gate (e.g. Lojas Renner "Aceito"/"Não aceito" opt-in or ASICS name gate),
+                # automatically send the micro-unblock reply so the turn doesn't stall.
+                slot_profile = self.resolve_scout_slot_profile(
+                    scout_id=state["scout_id"],
+                    persona_dict=state.get("scout_persona_dict"),
+                )
+                gate_check = self.detect_native_whatsapp_gate(
+                    response_text=raw_resp.response_text,
+                    interactive_elements=getattr(raw_resp, "interactive_elements", None),
+                    persona_name=slot_profile.get("full_name", "Maya"),
+                    stage_id=state.get("active_stage_id"),
+                    cep=slot_profile.get("cep", "01310-100"),
+                )
+                blocker_type_detected = str(gate_check.get("blocker_type") or "NONE")
+                unblock_action_str = ""
+                if (
+                    gate_check.get("is_gate")
+                    and gate_check.get("requires_immediate_click")
+                    and gate_check.get("unblock_reply")
+                ):
+                    unblock_reply = str(gate_check["unblock_reply"]).strip()
+                    if unblock_reply.lower() != outgoing_text.strip().lower():
+                        unblock_action_str = f"AUTO_UNBLOCK[{blocker_type_detected}]: {unblock_reply}"
+                        if hasattr(self.ledger, "record_blocker_learning"):
+                            with contextlib.suppress(Exception):
+                                await self.ledger.record_blocker_learning(
+                                    garden_target_id=state["garden_target_id"],
+                                    blocker_type=blocker_type_detected,
+                                    blocker_signature=raw_resp.response_text[:280],
+                                    unblock_reply_text=unblock_reply,
+                                    interactive_options=gate_check.get("options") or [],
+                                )
+                        gate_resp = await self.jitter.execute_humanized_turn(
+                            transport=self.transport,
+                            scout_id=state["scout_id"],
+                            target_id=state["garden_target_id"],
+                            incoming_text=raw_resp.response_text,
+                            outgoing_text=unblock_reply,
+                            sleep_scale=effective_sleep_scale,
+                        )
+                        self._last_target_send_ts[state["garden_target_id"]] = (
+                            time.monotonic()
+                        )
+                        combined_text = (
+                            f"{raw_resp.response_text}\n\n"
+                            f"[Auto-Unblock '{unblock_reply}' → Resposta do Bot]:\n"
+                            f"{gate_resp.response_text}"
+                        )
+                        merged_interactive = list(
+                            getattr(raw_resp, "interactive_elements", []) or []
+                        )
+                        for el in getattr(gate_resp, "interactive_elements", []) or []:
+                            if el not in merged_interactive:
+                                merged_interactive.append(el)
+                        raw_resp = RawTurnResponse(
+                            response_text=combined_text,
+                            ws_ping_ms=gate_resp.ws_ping_ms,
+                            raw_rtt_ms=raw_resp.raw_rtt_ms + gate_resp.raw_rtt_ms,
+                            status_code=gate_resp.status_code,
+                            media_type=gate_resp.media_type,
+                            inbound_message_type=getattr(
+                                gate_resp, "inbound_message_type", "text"
+                            )
+                            if getattr( raw_resp, "inbound_message_type", "text") == "text"
+                            else getattr(raw_resp, "inbound_message_type", "text"),
+                            interactive_elements=merged_interactive,
+                            blocker_type=blocker_type_detected,
+                            unblock_action_taken=unblock_action_str,
+                        )
         except BaseException:
             if claimed_task_id and hasattr(
                 self.ledger, "release_scout_task_to_pending"
@@ -1739,6 +2062,14 @@ class ScoutAgentRuntime:
             "ws_ping_ms": raw_resp.ws_ping_ms,
             "raw_rtt_ms": raw_resp.raw_rtt_ms,
             "net_inference_ms": max(0, raw_resp.raw_rtt_ms - raw_resp.ws_ping_ms),
+            "inbound_message_type": getattr(raw_resp, "inbound_message_type", "text"),
+            "interactive_elements": list(
+                getattr(raw_resp, "interactive_elements", []) or []
+            ),
+            "blocker_type": getattr(raw_resp, "blocker_type", "NONE")
+            or blocker_type_detected,
+            "unblock_action_taken": getattr(raw_resp, "unblock_action_taken", "")
+            or unblock_action_str,
         }
         return {"messages": isolated_messages}
 
@@ -1814,6 +2145,10 @@ class ScoutAgentRuntime:
             input_tokens_est=input_tokens,
             output_tokens_est=output_tokens,
             timestamp=_utc_now_iso(),
+            inbound_message_type=str(turn_meta.get("inbound_message_type") or "text"),
+            interactive_elements=list(turn_meta.get("interactive_elements") or []),
+            blocker_type=str(turn_meta.get("blocker_type") or "NONE"),
+            unblock_action_taken=str(turn_meta.get("unblock_action_taken") or ""),
         )
         await self.ledger.record_turn(turn_record)
 

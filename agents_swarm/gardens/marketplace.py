@@ -910,10 +910,19 @@ class MarketplaceValidator:
                             media_type="text",
                         )
                     elapsed_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                    mode = str(reply.raw.get("mode") or "SIMULATED")
+                    raw_dict = getattr(reply, "raw", None)
+                    if isinstance(raw_dict, dict) and raw_dict.get("mode"):
+                        mode = str(raw_dict.get("mode"))
+                    else:
+                        mode = "LIVE_WAHA" if is_live else "SIMULATED"
+                    reply_text = str(
+                        getattr(reply, "response_text", None)
+                        or getattr(reply, "text", None)
+                        or ""
+                    ).strip()
                     text = (
-                        reply.text
-                        if mode == "LIVE_WAHA"
+                        reply_text
+                        if (mode == "LIVE_WAHA" and reply_text)
                         else cls._synthesize_simulated_reply(entry, turn_idx)
                     )
                     return text, mode, elapsed_ms
@@ -928,6 +937,28 @@ class MarketplaceValidator:
             # --- Turn 1: Checagem de conta e recepção ---
             text1, mode1, t1_ms = await _dispatch_turn(1, turn1_prompt)
             t1_unresponsive = cls._is_unresponsive_live_reply(text1, mode1)
+            if not t1_unresponsive:
+                from agents_swarm.scouts.graph import ScoutAgentRuntime
+
+                gate_t1 = ScoutAgentRuntime.detect_native_whatsapp_gate(
+                    response_text=text1,
+                    persona_name="Bia",
+                )
+                if (
+                    gate_t1.get("is_gate")
+                    and gate_t1.get("blocker_type") in ("OPT_IN_CONSENT", "NAME_COLLECTION")
+                    and gate_t1.get("unblock_reply")
+                ):
+                    unblock_msg = str(gate_t1["unblock_reply"]).strip()
+                    unblock_reply, _, unblock_ms = await _dispatch_turn(
+                        1, unblock_msg, prior_reply=text1
+                    )
+                    if not cls._is_unresponsive_live_reply(unblock_reply, mode1):
+                        text1 = (
+                            f"{text1}\n\n"
+                            f"[Auto-Unblock '{unblock_msg}' → Resposta]: {unblock_reply}"
+                        )
+                        t1_ms += unblock_ms
             is_numeric_tree_t1 = bool(MENU_TREE_REGEX.search(text1))
             has_auth_wall_t1 = bool(AUTH_BARRIER_REGEX.search(text1))
 

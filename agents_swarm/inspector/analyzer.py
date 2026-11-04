@@ -248,7 +248,7 @@ class InspectorService:
                 t.response_received
             )
         ]
-        effective_turns = non_ack_turns if non_ack_turns else turns
+        effective_turns = non_ack_turns
         for t in effective_turns:
             turns_by_mission.setdefault(t.mission_id, []).append(t)
 

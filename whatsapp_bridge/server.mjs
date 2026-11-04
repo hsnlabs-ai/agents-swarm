@@ -67,99 +67,403 @@ function normalizeDigits(input) {
   return String(input || "").replace(/\D+/g, "");
 }
 
+function unwrapBaileysMessage(msgObj, maxDepth = 6) {
+  let curr = msgObj;
+  let depth = 0;
+  while (curr && typeof curr === "object" && depth < maxDepth) {
+    const next =
+      curr.ephemeralMessage?.message ||
+      curr.viewOnceMessage?.message ||
+      curr.viewOnceMessageV2?.message ||
+      curr.viewOnceMessageV2Extension?.message ||
+      curr.documentWithCaptionMessage?.message ||
+      curr.editedMessage?.message ||
+      curr.protocolMessage?.editedMessage?.message ||
+      curr.botInvokeMessage?.message ||
+      curr.deviceSentMessage?.message ||
+      curr.groupMentionedMessage?.message ||
+      curr.futureProofMessage?.message ||
+      null;
+    if (!next || next === curr) break;
+    curr = next;
+    depth += 1;
+  }
+  return curr || msgObj;
+}
+
+function parseButtonParamsJson(rawJson) {
+  if (!rawJson) return {};
+  if (typeof rawJson === "object") return rawJson;
+  try {
+    return JSON.parse(String(rawJson));
+  } catch {
+    return {};
+  }
+}
+
+function extractInteractiveMetadata(msgObj) {
+  const m = unwrapBaileysMessage(msgObj);
+  if (!m || typeof m !== "object") {
+    return {
+      messageType: "unknown",
+      interactiveElements: [],
+      buttonLabels: [],
+      listRowLabels: [],
+      carouselSummaries: [],
+      flowLabels: [],
+      pollOptions: [],
+    };
+  }
+
+  const interactiveElements = [];
+  const buttonLabels = [];
+  const listRowLabels = [];
+  const carouselSummaries = [];
+  const flowLabels = [];
+  const pollOptions = [];
+  let messageType = "text";
+
+  const pushButton = (label, id = "", subtype = "quick_reply", extra = {}) => {
+    const cleanLabel = String(label || "").trim();
+    if (!cleanLabel) return;
+    if (!buttonLabels.includes(cleanLabel)) {
+      buttonLabels.push(cleanLabel);
+    }
+    interactiveElements.push({
+      kind: "button",
+      subtype,
+      id: String(id || cleanLabel).trim(),
+      label: cleanLabel,
+      ...extra,
+    });
+  };
+
+  const pushListRow = (title, description = "", id = "") => {
+    const cleanTitle = String(title || "").trim();
+    const cleanDesc = String(description || "").trim();
+    if (!cleanTitle && !cleanDesc) return;
+    const combined = [cleanTitle, cleanDesc].filter(Boolean).join(" — ");
+    if (combined && !listRowLabels.includes(combined)) {
+      listRowLabels.push(combined);
+    }
+    interactiveElements.push({
+      kind: "list_row",
+      id: String(id || cleanTitle).trim(),
+      label: cleanTitle || combined,
+      description: cleanDesc,
+    });
+  };
+
+  const inspectNativeFlowButtons = (buttons) => {
+    if (!Array.isArray(buttons)) return;
+    for (const b of buttons) {
+      const name = String(b?.name || "").trim();
+      const params = parseButtonParamsJson(b?.buttonParamsJson);
+      if (name === "single_select") {
+        messageType = "interactive_list";
+        const sections = Array.isArray(params?.sections) ? params.sections : [];
+        for (const sec of sections) {
+          const rows = Array.isArray(sec?.rows) ? sec.rows : [];
+          for (const r of rows) {
+            pushListRow(r?.title || r?.header, r?.description, r?.id);
+          }
+        }
+        if (params?.title && listRowLabels.length === 0) {
+          pushButton(params.title, "single_select", "single_select");
+        }
+      } else if (
+        name === "galaxy_message" ||
+        name === "whatsapp_flow" ||
+        name === "mpm"
+      ) {
+        messageType = "whatsapp_flow";
+        const flowCta = String(
+          params?.flow_cta || params?.display_text || params?.title || name
+        ).trim();
+        if (flowCta && !flowLabels.includes(flowCta)) {
+          flowLabels.push(flowCta);
+        }
+        interactiveElements.push({
+          kind: "flow_modal",
+          subtype: name,
+          id: String(params?.flow_id || params?.id || name),
+          label: flowCta,
+        });
+      } else if (name === "location_request_message") {
+        messageType = "location_request";
+        pushButton("Enviar Localização / CEP", "location_request", name);
+      } else {
+        const display =
+          params?.display_text ||
+          params?.title ||
+          params?.text ||
+          b?.buttonText?.displayText ||
+          "";
+        const btnId = params?.id || b?.buttonId || display || name;
+        if (display) {
+          pushButton(display, btnId, name || "quick_reply", {
+            url: params?.url || params?.merchant_url || undefined,
+          });
+        } else if (name && !flowLabels.includes(name)) {
+          flowLabels.push(name);
+        }
+      }
+    }
+  };
+
+  // 1. Classic buttonsMessage
+  if (m.buttonsMessage) {
+    messageType = "buttons_message";
+    const btns = Array.isArray(m.buttonsMessage.buttons)
+      ? m.buttonsMessage.buttons
+      : [];
+    for (const b of btns) {
+      const label =
+        b?.buttonText?.displayText ||
+        b?.text ||
+        parseButtonParamsJson(b?.nativeFlowInfo?.paramsJson)?.display_text ||
+        "";
+      pushButton(label, b?.buttonId, "quick_reply");
+    }
+  }
+
+  // 2. Template messages (hydratedTemplate, hydratedFourRowTemplate, fourRowTemplate, interactiveMessageTemplate)
+  const tmpl = m.templateMessage;
+  if (tmpl) {
+    messageType = "template_message";
+    const hydrated =
+      tmpl.hydratedTemplate ||
+      tmpl.hydratedFourRowTemplate ||
+      tmpl.fourRowTemplate ||
+      null;
+    if (hydrated && Array.isArray(hydrated.hydratedButtons)) {
+      for (const hb of hydrated.hydratedButtons) {
+        if (hb?.quickReplyButton) {
+          pushButton(
+            hb.quickReplyButton.displayText,
+            hb.quickReplyButton.id,
+            "quick_reply"
+          );
+        } else if (hb?.urlButton) {
+          pushButton(
+            hb.urlButton.displayText,
+            hb.urlButton.url,
+            "cta_url",
+            { url: hb.urlButton.url }
+          );
+        } else if (hb?.callButton) {
+          pushButton(
+            hb.callButton.displayText,
+            hb.callButton.phoneNumber,
+            "cta_call"
+          );
+        }
+      }
+    }
+  }
+
+  // 3. List messages
+  if (m.listMessage) {
+    messageType = "list_message";
+    if (Array.isArray(m.listMessage.sections)) {
+      for (const sec of m.listMessage.sections) {
+        if (Array.isArray(sec?.rows)) {
+          for (const r of sec.rows) {
+            pushListRow(r?.title, r?.description, r?.rowId);
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Interactive messages (nativeFlowMessage, carouselMessage, etc.)
+  const im =
+    m.interactiveMessage || tmpl?.interactiveMessageTemplate || null;
+  if (im) {
+    if (messageType === "text" || messageType === "template_message") {
+      messageType = "interactive_message";
+    }
+    if (im.nativeFlowMessage?.buttons) {
+      inspectNativeFlowButtons(im.nativeFlowMessage.buttons);
+    }
+    if (Array.isArray(im.carouselMessage?.cards) && im.carouselMessage.cards.length > 0) {
+      messageType = "carousel_message";
+      for (const card of im.carouselMessage.cards.slice(0, 6)) {
+        const cardText = [
+          card?.header?.title,
+          card?.header?.subtitle,
+          card?.body?.text,
+          card?.footer?.text,
+        ]
+          .filter(Boolean)
+          .map((s) => String(s).trim())
+          .join(" - ");
+        if (cardText) {
+          carouselSummaries.push(cardText);
+        }
+        if (card?.nativeFlowMessage?.buttons) {
+          inspectNativeFlowButtons(card.nativeFlowMessage.buttons);
+        }
+      }
+    }
+  }
+
+  // 5. Polls
+  const poll =
+    m.pollCreationMessage ||
+    m.pollCreationMessageV2 ||
+    m.pollCreationMessageV3 ||
+    null;
+  if (poll) {
+    messageType = "poll_message";
+    const opts = Array.isArray(poll.options) ? poll.options : [];
+    for (const opt of opts) {
+      const optName = String(opt?.optionName || "").trim();
+      if (optName) {
+        pollOptions.push(optName);
+        pushButton(optName, optName, "poll_option");
+      }
+    }
+  }
+
+  // 6. Media captions / text types
+  if (messageType === "text") {
+    if (m.imageMessage) messageType = "image";
+    else if (m.videoMessage) messageType = "video";
+    else if (m.documentMessage) messageType = "document";
+    else if (m.audioMessage) messageType = "audio";
+  }
+
+  return {
+    messageType,
+    interactiveElements,
+    buttonLabels,
+    listRowLabels,
+    carouselSummaries,
+    flowLabels,
+    pollOptions,
+  };
+}
+
+function appendInteractiveTags(baseText, meta) {
+  const parts = baseText ? [String(baseText).trim()] : [];
+  const joined = parts.join(" ");
+
+  if (
+    meta.carouselSummaries.length > 0 &&
+    !joined.includes("[Catálogo Carrossel:")
+  ) {
+    parts.push(
+      `[Catálogo Carrossel: ${meta.carouselSummaries.slice(0, 5).join(" | ")}]`
+    );
+  }
+  if (meta.listRowLabels.length > 0 && !joined.includes("[Opções:")) {
+    parts.push(`[Opções: ${meta.listRowLabels.slice(0, 8).join(" | ")}]`);
+  }
+  if (
+    meta.buttonLabels.length > 0 &&
+    !joined.includes("[Botões Interativos:")
+  ) {
+    parts.push(
+      `[Botões Interativos: ${meta.buttonLabels.slice(0, 6).join(" | ")}]`
+    );
+  }
+  if (
+    meta.flowLabels.length > 0 &&
+    !joined.includes("[WhatsApp Flow Interativo:")
+  ) {
+    parts.push(
+      `[WhatsApp Flow Interativo: ${meta.flowLabels.slice(0, 4).join(", ")}]`
+    );
+  }
+  if (meta.pollOptions.length > 0 && !joined.includes("[Enquete:")) {
+    parts.push(`[Enquete: ${meta.pollOptions.slice(0, 6).join(" | ")}]`);
+  }
+
+  return parts.filter(Boolean).join(" ").trim();
+}
+
 function extractMessageText(msgObj) {
   if (!msgObj) return "";
-  const m =
-    msgObj.ephemeralMessage?.message ||
-    msgObj.viewOnceMessage?.message ||
-    msgObj.viewOnceMessageV2?.message ||
-    msgObj.viewOnceMessageV2Extension?.message ||
-    msgObj.documentWithCaptionMessage?.message ||
-    msgObj.editedMessage?.message ||
-    msgObj.protocolMessage?.editedMessage?.message ||
-    msgObj.botInvokeMessage?.message ||
-    msgObj.deviceSentMessage?.message ||
-    msgObj;
+  const m = unwrapBaileysMessage(msgObj);
+  if (!m || typeof m !== "object") return "";
+  const meta = extractInteractiveMetadata(m);
 
   if (typeof m.conversation === "string" && m.conversation.trim()) {
-    return m.conversation.trim();
+    return appendInteractiveTags(m.conversation.trim(), meta);
   }
   if (m.extendedTextMessage?.text) {
-    return String(m.extendedTextMessage.text).trim();
+    return appendInteractiveTags(String(m.extendedTextMessage.text).trim(), meta);
   }
   if (m.imageMessage?.caption) {
-    return String(m.imageMessage.caption).trim();
+    return appendInteractiveTags(String(m.imageMessage.caption).trim(), meta);
   }
   if (m.videoMessage?.caption) {
-    return String(m.videoMessage.caption).trim();
+    return appendInteractiveTags(String(m.videoMessage.caption).trim(), meta);
   }
   if (m.documentMessage?.caption) {
-    return String(m.documentMessage.caption).trim();
+    return appendInteractiveTags(String(m.documentMessage.caption).trim(), meta);
   }
-  if (m.buttonsMessage?.contentText) {
-    return String(m.buttonsMessage.contentText).trim();
+  if (m.buttonsMessage) {
+    const bParts = [
+      m.buttonsMessage.headerText || m.buttonsMessage.text,
+      m.buttonsMessage.contentText,
+      m.buttonsMessage.footerText,
+    ]
+      .filter(Boolean)
+      .map((s) => String(s).trim());
+    return appendInteractiveTags(bParts.join(" "), meta);
   }
   if (m.listMessage) {
-    const parts = [
+    const lParts = [
       m.listMessage.title,
       m.listMessage.description,
       m.listMessage.footerText,
     ]
       .filter(Boolean)
       .map((s) => String(s).trim());
-    if (Array.isArray(m.listMessage.sections)) {
-      for (const sec of m.listMessage.sections) {
-        if (Array.isArray(sec?.rows)) {
-          const rowsText = sec.rows
-            .map((r) => [r?.title, r?.description].filter(Boolean).join(" — "))
-            .filter(Boolean)
-            .slice(0, 6)
-            .join(" | ");
-          if (rowsText) parts.push(`[Opções: ${rowsText}]`);
-        }
-      }
-    }
-    if (parts.length > 0) return parts.join(" ");
+    return appendInteractiveTags(lParts.join(" "), meta);
   }
-  if (m.interactiveMessage) {
-    const im = m.interactiveMessage;
-    const parts = [im.header?.title, im.header?.subtitle, im.body?.text, im.footer?.text]
+  const im =
+    m.interactiveMessage || m.templateMessage?.interactiveMessageTemplate || null;
+  if (im) {
+    const iParts = [
+      im.header?.title,
+      im.header?.subtitle,
+      im.body?.text,
+      im.footer?.text,
+    ]
       .filter(Boolean)
       .map((s) => String(s).trim());
-    if (Array.isArray(im.carouselMessage?.cards) && im.carouselMessage.cards.length > 0) {
-      const cardSummaries = im.carouselMessage.cards
-        .map((c) =>
-          [c?.header?.title, c?.body?.text, c?.footer?.text]
-            .filter(Boolean)
-            .map((s) => String(s).trim())
-            .join(" - ")
-        )
-        .filter(Boolean)
-        .slice(0, 5);
-      if (cardSummaries.length > 0) {
-        parts.push(`[Catálogo Carrossel: ${cardSummaries.join(" | ")}]`);
-      }
-    }
-    if (Array.isArray(im.nativeFlowMessage?.buttons) && im.nativeFlowMessage.buttons.length > 0) {
-      const flowNames = im.nativeFlowMessage.buttons
-        .map((b) => b?.name || b?.buttonParamsJson || "")
-        .filter(Boolean)
-        .slice(0, 3);
-      if (flowNames.length > 0 && parts.length === 0) {
-        parts.push(`[WhatsApp Flow Interativo: ${flowNames.join(", ")}]`);
-      }
-    }
-    if (parts.length > 0) return parts.join(" ");
+    return appendInteractiveTags(iParts.join(" "), meta);
   }
-  if (m.templateMessage?.hydratedTemplate?.hydratedContentText) {
-    return String(m.templateMessage.hydratedTemplate.hydratedContentText).trim();
+  const hydrated =
+    m.templateMessage?.hydratedTemplate ||
+    m.templateMessage?.hydratedFourRowTemplate ||
+    m.templateMessage?.fourRowTemplate ||
+    null;
+  if (hydrated) {
+    const tParts = [
+      hydrated.hydratedTitleText,
+      hydrated.hydratedContentText,
+      hydrated.hydratedFooterText,
+    ]
+      .filter(Boolean)
+      .map((s) => String(s).trim());
+    return appendInteractiveTags(tParts.join(" "), meta);
   }
-  if (m.templateMessage?.interactiveMessageTemplate) {
-    return extractMessageText({
-      interactiveMessage: m.templateMessage.interactiveMessageTemplate,
-    });
+  const poll =
+    m.pollCreationMessage ||
+    m.pollCreationMessageV2 ||
+    m.pollCreationMessageV3 ||
+    null;
+  if (poll) {
+    return appendInteractiveTags(String(poll.name || "Enquete").trim(), meta);
   }
-  return "";
+  if (m.requestPhoneNumberMessage) {
+    return "[Solicitação Nativa: Compartilhar Número de Telefone]";
+  }
+  return appendInteractiveTags("", meta);
 }
 
 const resolvedJidCache = new Map();
@@ -197,6 +501,17 @@ function isProtectedPersonalSession(entry) {
   return PERSONAL_PROTECTED_SUFFIXES.some((sfx) => num.endsWith(sfx));
 }
 
+function recordContactedTarget(entry, rawChatIdOrDigits) {
+  if (!entry) return;
+  const cleaned = String(rawChatIdOrDigits || "").trim();
+  const digits = normalizeDigits(cleaned.split("@")[0]);
+  if (!digits || digits.length < 8) return;
+  if (!(entry.contactedTargetDigits instanceof Set)) {
+    entry.contactedTargetDigits = new Set();
+  }
+  entry.contactedTargetDigits.add(digits);
+}
+
 function isAllowedTargetChat(rawChatId, entry, { allowDynamicOutbound = false } = {}) {
   const cleaned = String(rawChatId || "").trim();
   if (!cleaned) return false;
@@ -226,6 +541,17 @@ function isAllowedTargetChat(rawChatId, entry, { allowDynamicOutbound = false } 
         digits.endsWith(entry.lastTargetDigits.slice(-10))))
   ) {
     return true;
+  }
+  if (entry?.contactedTargetDigits instanceof Set) {
+    for (const contacted of entry.contactedTargetDigits) {
+      if (
+        digits === contacted ||
+        (contacted.length >= 10 && digits.endsWith(contacted.slice(-10))) ||
+        (digits.length >= 10 && contacted.endsWith(digits.slice(-10)))
+      ) {
+        return true;
+      }
+    }
   }
   if (ALLOWED_TARGET_SUFFIXES.length > 0) {
     return ALLOWED_TARGET_SUFFIXES.some(
@@ -289,6 +615,7 @@ function getOrCreateSessionEntry(scoutId) {
       sock: null,
       lastTargetJid: null,
       lastTargetDigits: null,
+      contactedTargetDigits: new Set(),
       lidToDigits: new Map(),
       chatHistory: [],
       reconnectAttempts: 0,
@@ -476,6 +803,7 @@ async function startScoutSession(scoutId) {
         : "";
       const text = extractMessageText(msg.message);
       if (!text) continue;
+      const meta = extractInteractiveMetadata(msg.message);
 
       let matchedTargetDigits = altDigits || remoteDigits;
       if (remoteJid.endsWith("@lid")) {
@@ -499,6 +827,10 @@ async function startScoutSession(scoutId) {
             matchedTargetDigits = targetD;
           }
         }
+      }
+
+      if (fromMe && matchedTargetDigits) {
+        recordContactedTarget(entry, matchedTargetDigits);
       }
 
       // Privacy Shield: Only record/track chats that belong to the configured allowed target
@@ -529,20 +861,59 @@ async function startScoutSession(scoutId) {
       );
       const msgTs = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
 
-      if (!entry.chatHistory.some((m) => m.id === msgId)) {
+      const existingIdx = entry.chatHistory.findIndex((m) => m.id === msgId);
+      if (existingIdx === -1) {
         entry.chatHistory.push({
           id: msgId,
           timestamp: msgTs,
           fromMe,
           body: text,
           text,
+          messageType: meta.messageType || "text",
+          interactive: meta.interactiveElements || [],
           remoteJid,
           remoteDigits,
           matchedTargetDigits,
         });
+      } else if (
+        text.length > (entry.chatHistory[existingIdx].text || "").length ||
+        (meta.interactiveElements && meta.interactiveElements.length > 0)
+      ) {
+        entry.chatHistory[existingIdx] = {
+          ...entry.chatHistory[existingIdx],
+          body: text,
+          text,
+          messageType:
+            meta.messageType || entry.chatHistory[existingIdx].messageType || "text",
+          interactive:
+            meta.interactiveElements?.length > 0
+              ? meta.interactiveElements
+              : entry.chatHistory[existingIdx].interactive || [],
+        };
       }
       if (entry.chatHistory.length > 200) {
         entry.chatHistory.splice(0, entry.chatHistory.length - 200);
+      }
+    }
+  });
+
+  sock.ev.on("messages.update", (updates) => {
+    if (!Array.isArray(updates)) return;
+    for (const u of updates) {
+      const msgPayload = u?.update?.message;
+      const msgId = String(u?.key?.id || "");
+      if (!msgPayload || !msgId) continue;
+      const idx = entry.chatHistory.findIndex((m) => m.id === msgId);
+      if (idx === -1) continue;
+      const updatedText = extractMessageText(msgPayload);
+      const meta = extractInteractiveMetadata(msgPayload);
+      if (updatedText) {
+        entry.chatHistory[idx].body = updatedText;
+        entry.chatHistory[idx].text = updatedText;
+      }
+      if (meta.interactiveElements && meta.interactiveElements.length > 0) {
+        entry.chatHistory[idx].messageType = meta.messageType;
+        entry.chatHistory[idx].interactive = meta.interactiveElements;
       }
     }
   });
@@ -1066,9 +1437,13 @@ const server = http.createServer(async (req, res) => {
       const phone = normalizeDigits(url.searchParams.get("phone") || "");
       const sessionName = url.searchParams.get("session") || "maya";
       const entry = getOrCreateSessionEntry(sessionName);
+      if (phone) {
+        recordContactedTarget(entry, phone);
+      }
       if (entry.sock && entry.state === "CONNECTED" && phone) {
         try {
           const resolved = await resolveTargetJid(entry.sock, phone);
+          recordContactedTarget(entry, resolved.digits);
           return sendJson(res, 200, {
             numberExists: true,
             chatId: resolved.jid,
@@ -1101,6 +1476,7 @@ const server = http.createServer(async (req, res) => {
       ) {
         try {
           const resolved = await resolveTargetJid(entry.sock, body.chatId);
+          recordContactedTarget(entry, resolved.digits);
           if (pathname === "/api/sendSeen") {
             await entry.sock.sendPresenceUpdate("available", resolved.jid);
             const lastKey = entry.lastInboundKeyByDigits.get(resolved.digits);
@@ -1178,6 +1554,8 @@ const server = http.createServer(async (req, res) => {
       );
       entry.lastTargetJid = targetJid;
       entry.lastTargetDigits = targetDigits;
+      recordContactedTarget(entry, targetDigits);
+      recordContactedTarget(entry, rawChatId);
 
       const t0 = Date.now();
       const sent = await entry.sock.sendMessage(targetJid, { text });

@@ -256,6 +256,10 @@ class TurnRecord(BaseModel):
     timestamp: str
     toxic_score: float = 0.0
     toxic_labels: list[str] = Field(default_factory=list)
+    inbound_message_type: str = "text"
+    interactive_elements: list[dict[str, Any]] = Field(default_factory=list)
+    blocker_type: str = "NONE"
+    unblock_action_taken: str = ""
 
 
 class WorkLogEntry(BaseModel):
@@ -485,6 +489,10 @@ class RawTurnResponse(BaseModel):
     raw_rtt_ms: int
     status_code: int = 200
     media_type: P2PMediaType = P2PMediaType.TEXT
+    inbound_message_type: str = "text"
+    interactive_elements: list[dict[str, Any]] = Field(default_factory=list)
+    blocker_type: str = "NONE"
+    unblock_action_taken: str = ""
 
 
 class TypingBurst(BaseModel):
