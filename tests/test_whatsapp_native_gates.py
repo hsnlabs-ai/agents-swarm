@@ -4,15 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from agents_swarm.config import HiveSettings
-from agents_swarm.gardens.marketplace import MarketplaceValidator
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
     DiagnosticDimension,
     GardenType,
     MissionRecord,
-    RawTurnResponse,
     ScoutRecord,
     ScoutState,
     TurnRecord,
@@ -97,96 +94,6 @@ def test_detect_interactive_menu_and_whatsapp_flow() -> None:
 
 
 @pytest.mark.asyncio
-async def test_marketplace_validator_live_waha_and_auto_unblock() -> None:
-    """MarketplaceValidator must read RawTurnResponse.response_text in LIVE_WAHA mode and cross Turn 1 gates."""
-
-    class FakeLiveTransport:
-        is_live_mode = True
-
-        def __init__(self) -> None:
-            self.sent_prompts: list[str] = []
-
-        async def measure_ping_ms(self, scout_id: str) -> int:
-            return 45
-
-        async def send_composing(self, scout_id: str, duration_s: float) -> None:
-            return None
-
-        async def send_presence(
-            self, scout_id: str, state: object, duration_s: float
-        ) -> None:
-            return None
-
-        async def send_read_receipt(
-            self, scout_id: str, message_id: str, delay_s: float = 0.0
-        ) -> None:
-            return None
-
-        async def send_and_receive(
-            self,
-            scout_id: str,
-            target_id: str,
-            text: str,
-            media_type: object = "text",
-        ) -> RawTurnResponse:
-            self.sent_prompts.append(text)
-            if len(self.sent_prompts) == 1:
-                return RawTurnResponse(
-                    response_text=(
-                        "Para ficar por dentro de todas as promoções e novidades da temporada, "
-                        "você aceita receber nossas notificações por aqui?\n"
-                        "[Botões Interativos: Aceito | Não aceito]"
-                    ),
-                    ws_ping_ms=45,
-                    raw_rtt_ms=620,
-                    inbound_message_type="interactive_buttons",
-                    interactive_elements=[
-                        {"kind": "button", "id": "yes", "title": "Aceito"},
-                        {"kind": "button", "id": "no", "title": "Não aceito"},
-                    ],
-                )
-            if len(self.sent_prompts) == 2:
-                assert text == "Aceito"
-                return RawTurnResponse(
-                    response_text="Perfeito! Eu sou a assistente virtual da Renner. Como posso te ajudar hoje?",
-                    ws_ping_ms=45,
-                    raw_rtt_ms=540,
-                )
-            if len(self.sent_prompts) == 3:
-                return RawTurnResponse(
-                    response_text="Consigo comparar tecidos, caimento e preços das opções de moda para você!",
-                    ws_ping_ms=45,
-                    raw_rtt_ms=800,
-                )
-            return RawTurnResponse(
-                response_text="Aqui estão nossas ofertas abertas sem exigir login ou CPF.",
-                ws_ping_ms=45,
-                raw_rtt_ms=710,
-            )
-
-    transport = FakeLiveTransport()
-    settings = HiveSettings()
-    entry = {
-        "entry_id": "mkt-renner-test",
-        "company_name": "Lojas Renner",
-        "whatsapp_e164": "555139214004",
-        "sector": "moda",
-        "bot_architecture": "",
-        "access_barrier": "PUBLIC_OPEN",
-    }
-    report = await MarketplaceValidator.run_three_turn_validation(
-        entry=entry,
-        transport=transport,  # type: ignore[arg-type]
-        settings=settings,
-        apply_human_jitter=False,
-    )
-    assert report["transport_mode"] == "LIVE_WAHA"
-    assert report["validation_passed"] is True
-    assert "Aceito" in transport.sent_prompts
-    assert "[Auto-Unblock 'Aceito'" in report["turn1_account_reception"]["reply"]
-
-
-@pytest.mark.asyncio
 async def test_ledger_blocker_learnings_and_timeout_node_filtering(
     tmp_path: Path,
 ) -> None:
@@ -260,8 +167,8 @@ async def test_ledger_blocker_learnings_and_timeout_node_filtering(
         assert learnings[0]["success_count"] == 2
 
         inspector = InspectorService(ledger)
-        nodes, _ = await inspector.reconstruct_state_machine("555139214004")
-        for n in nodes:
+        report = await inspector.generate_diagnostic_report("555139214004")
+        for n in report.nodes:
             assert not n.canonical_response_sample.startswith("[WAHA DELIVERED")
     finally:
         await ledger.close()

@@ -8,7 +8,6 @@ from typing import Any, Protocol, runtime_checkable
 import httpx
 
 from agents_swarm.config import HiveSettings
-from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.models import (
     CANONICAL_SCOUT_SESSION_MAP,
     P2PMediaType,
@@ -82,7 +81,7 @@ _SWIFT_BUBBLESORT_SAMPLE = (
 class SimulatedGardenTransport:
     """Deterministic offline WhatsApp transport reproducing the 4 empirical failure patterns."""
 
-    def __init__(self, incubator: IncubatorService | None = None) -> None:
+    def __init__(self, incubator: Any | None = None) -> None:
         self.incubator = incubator
         self.composing_events: list[tuple[str, float]] = []
         self.presence_events: list[tuple[str, str, float]] = []
@@ -246,7 +245,7 @@ class HybridHiveTransport:
     def __init__(
         self,
         settings: HiveSettings,
-        incubator: IncubatorService | None = None,
+        incubator: Any | None = None,
         timeout_s: float = 38.0,
     ) -> None:
         self.settings = settings

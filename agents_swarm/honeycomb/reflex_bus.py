@@ -686,22 +686,3 @@ class SwarmReflexBus:
             background=background,
         )
 
-
-try:
-    from honeycomb_protocol.reflex_bus import (  # noqa: F401
-        HONEYCOMB_DOUBLE_ACK,
-        HONEYCOMB_HANDSHAKE_ACK,
-        HONEYCOMB_SESSION_INIT,
-        HONEYCOMB_SESSION_TEARDOWN,
-        LIFECYCLE_TOPICS,
-        DoubleAckEvent,
-        HoneycombHandshake,
-        HoneycombHandshakeRecord,
-        HoneycombLifecycleEvent,
-        ReflexEvent,
-        SwarmReflexBus,
-        _compute_scoped_grant_token,
-        verify_scoped_grant_token,
-    )
-except ImportError:
-    pass

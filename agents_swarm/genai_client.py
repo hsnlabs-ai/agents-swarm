@@ -7,7 +7,6 @@ from google.genai import types
 from pydantic import BaseModel
 
 from agents_swarm.config import HiveSettings
-from agents_swarm.embeddings import LocalEmbeddingEngine, get_embedding_engine
 from agents_swarm.honeycomb.idempotency import HoneycombIdempotencyGuard
 from agents_swarm.models import GenAIQuotaExceededError
 
@@ -28,19 +27,11 @@ class GenAIGateway:
         settings: HiveSettings | None = None,
         *,
         idempotency_guard: HoneycombIdempotencyGuard | None = None,
-        embedding_engine: LocalEmbeddingEngine | None = None,
     ) -> None:
         self.settings = settings or HiveSettings()
         self.idempotency_guard = idempotency_guard
         self._client: genai.Client | None = None
         self._live_model_fallbacks: dict[str, str] = {}
-        self.embedding_engine: LocalEmbeddingEngine = (
-            embedding_engine
-            or get_embedding_engine(
-                model_name=self.settings.local_embedding_model,
-                dimension=self.settings.embedding_dimension,
-            )
-        )
 
     @property
     def is_live_configured(self) -> bool:
@@ -233,42 +224,9 @@ class GenAIGateway:
             }
 
     def active_models(self) -> dict[str, str]:
-        """Return the active Gemini 3.x + local Hugging Face embedding model lineup configured for the Hive."""
+        """Return the active Gemini model lineup configured for the Hive."""
         return {
             "queen_inspector": self.settings.genai_model_pro,
             "scout_external": self.settings.genai_model_flash,
-            "sandbox_maturation": self.settings.genai_model_flash_lite,
-            "audio_ptt_tts": self.settings.genai_model_tts,
-            "sticker_image": self.settings.genai_model_image,
-            "embedding": self.settings.local_embedding_model,
         }
 
-    def embed_text(self, text: str) -> list[float]:
-        """Compute a local 384-D semantic embedding without external network API calls."""
-        return self.embedding_engine.embed_text(text)
-
-    def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        """Compute local 384-D semantic embeddings for a batch of texts in <10ms."""
-        return self.embedding_engine.embed_batch(texts)
-
-    def synthesize_ptt_voice_metadata(self, text: str) -> dict[str, Any]:
-        """Generate simulated audio PTT (voice note) metadata using gemini-3.8-flash-tts."""
-        word_count = max(1, len(text.split()))
-        duration_ms = min(14000, max(2200, word_count * 420))
-        return {
-            "model": self.settings.genai_model_tts,
-            "mime_type": "audio/ogg; codecs=opus",
-            "codec": "ogg/opus",
-            "ptt": True,
-            "duration_ms": duration_ms,
-            "duration_s": round(duration_ms / 1000.0, 1),
-            "transcript": text,
-        }
-
-    def synthesize_sticker_metadata(self, theme: str = "cotidiano-br") -> dict[str, str]:
-        """Generate simulated WebP sticker metadata using gemini-3.1-flash-lite-image."""
-        return {
-            "model": self.settings.genai_model_image,
-            "mime_type": "image/webp",
-            "theme": theme,
-        }

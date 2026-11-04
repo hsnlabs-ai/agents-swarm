@@ -48,12 +48,9 @@ version = sys.argv[2]
 # 1. VERSION
 (root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
 
-# 2. pyproject.toml files (root + standalone packages)
+# 2. pyproject.toml files (root only)
 pyproject_rels = (
     "pyproject.toml",
-    "packages/honeycomb-protocol/pyproject.toml",
-    "packages/swarm-self-healing/pyproject.toml",
-    "packages/stigmergy-mesh/pyproject.toml",
 )
 for rel in pyproject_rels:
     pyproject_path = root / rel

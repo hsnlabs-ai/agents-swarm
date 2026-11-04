@@ -9,7 +9,6 @@ export type ActiveRoute =
 
 export type FooterModalId = "terms" | "privacy" | "documentation";
 
-const HIVE_TABS = new Set<HiveSubTabId>(["queen", "swarm", "incubator"]);
 const SETTINGS_TABS = new Set<SettingsTabId>([
   "onboarding",
   "ai_models",
@@ -18,21 +17,12 @@ const SETTINGS_TABS = new Set<SettingsTabId>([
   "general",
 ]);
 
-export function isSpatialPreviewLocation(loc: Pick<Location, "pathname" | "search">): boolean {
-  const cleanPath = loc.pathname.replace(/\/+$/, "") || "/";
-  if (cleanPath === "/preview/spatial") {
-    return true;
-  }
-  const params = new URLSearchParams(loc.search);
-  return params.get("preview") === "spatial";
-}
-
 export function parseRouteFromLocation(
   loc: Pick<Location, "pathname" | "search" | "hash">
 ): ActiveRoute {
   const cleanPath = loc.pathname.replace(/\/+$/, "") || "/";
 
-  if (cleanPath === "/") {
+  if (cleanPath === "/" || cleanPath.startsWith("/hive")) {
     const params = new URLSearchParams(loc.search);
     const viewParam = params.get("view");
     const hash = loc.hash.replace(/^#\/?/, "").toLowerCase();
@@ -40,29 +30,10 @@ export function parseRouteFromLocation(
     if (viewParam === "settings" || hash === "settings") {
       return { macro: "settings", sub: "onboarding" };
     }
-    if (
-      viewParam === "sandbox" ||
-      viewParam === "langgraph" ||
-      hash === "gardens" ||
-      hash === "sandbox" ||
-      hash === "langgraph"
-    ) {
-      return { macro: "gardens", sub: "sandbox" };
-    }
-    return { macro: "hive", sub: "queen" };
+    return { macro: "gardens", sub: "sandbox" };
   }
 
   const segments = cleanPath.split("/").filter(Boolean);
-
-  if (segments[0] === "hive") {
-    if (segments.length === 1) {
-      return { macro: "hive", sub: "queen" };
-    }
-    if (segments.length === 2 && HIVE_TABS.has(segments[1] as HiveSubTabId)) {
-      return { macro: "hive", sub: segments[1] as HiveSubTabId };
-    }
-    return { macro: "not_found", path: loc.pathname };
-  }
 
   if (segments[0] === "gardens") {
     if (segments.length === 1) {
@@ -96,7 +67,7 @@ export function parseRouteFromLocation(
 export function routeToPath(route: ActiveRoute): string {
   switch (route.macro) {
     case "hive":
-      return `/hive/${route.sub}`;
+      return "/gardens/sandbox";
     case "gardens":
       return `/gardens/${encodeURIComponent(route.sub)}`;
     case "settings":
@@ -117,32 +88,26 @@ export function getPreservedSearch(search: string): string {
   return serialized ? `?${serialized}` : "";
 }
 
-const HIVE_TITLES: Record<HiveSubTabId, string> = {
-  queen: "Queen's Chamber — Agents Swarm",
-  swarm: "Swarm Overview — Agents Swarm",
-  incubator: "Scout Incubator — Agents Swarm",
-};
-
 const SETTINGS_TITLES: Record<SettingsTabId, string> = {
-  onboarding: "Settings: Onboarding — Agents Swarm",
-  ai_models: "Settings: AI & Models — Agents Swarm",
-  channels: "Settings: Channels — Agents Swarm",
-  swarm: "Settings: Swarm & Pacing — Agents Swarm",
-  general: "Settings: General — Agents Swarm",
+  onboarding: "Settings: Onboarding — Agents Swarm Alpha",
+  ai_models: "Settings: AI & Models — Agents Swarm Alpha",
+  channels: "Settings: Channels — Agents Swarm Alpha",
+  swarm: "Settings: Swarm & Pacing — Agents Swarm Alpha",
+  general: "Settings: General — Agents Swarm Alpha",
 };
 
 export function getRouteTitle(route: ActiveRoute, gardenName?: string): string {
   switch (route.macro) {
     case "hive":
-      return HIVE_TITLES[route.sub];
+      return `Garden: ${gardenName || "Sandbox"} — Agents Swarm Alpha`;
     case "gardens":
       if (route.sub === "new") {
-        return "New Garden — Agents Swarm";
+        return "New Garden — Agents Swarm Alpha";
       }
-      return `Garden: ${gardenName || route.sub} — Agents Swarm`;
+      return `Garden: ${gardenName || route.sub} — Agents Swarm Alpha`;
     case "settings":
       return SETTINGS_TITLES[route.sub];
     case "not_found":
-      return "Page Not Found — Agents Swarm";
+      return "Page Not Found — Agents Swarm Alpha";
   }
 }

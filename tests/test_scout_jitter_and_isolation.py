@@ -1,20 +1,18 @@
-"""Phase 2 Unit Tests: HumanJitterEngine, ScoutSessionState isolation, and SandboxGardenScheduler."""
+"""Phase 2 Unit Tests: HumanJitterEngine and ScoutSessionState cognitive isolation."""
 
+import json
 import random
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
-from agents_swarm.config import HiveSettings
-from agents_swarm.gardens.sandbox_scheduler import SandboxGardenScheduler
 from agents_swarm.honeycomb.ledger import HoneycombLedger
-from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.models import (
     DiagnosticDimension,
     GardenType,
     MissionRecord,
     RoomId,
+    ScoutRecord,
     ScoutState,
 )
 from agents_swarm.scouts.graph import ScoutAgentRuntime, ScoutSessionState
@@ -46,7 +44,6 @@ def test_human_jitter_engine_mathematical_bounds() -> None:
             assert 0.4 <= burst.pause_after_s <= 0.9
         else:
             assert burst.pause_after_s == 0.0
-        # Rate must fall within [3.5, 5.2] chars/s
         cps = len(burst.chunk_text) / burst.typing_duration_s
         assert 3.49 <= cps <= 5.21
 
@@ -54,11 +51,24 @@ def test_human_jitter_engine_mathematical_bounds() -> None:
 @pytest.mark.asyncio
 async def test_scout_session_state_strict_cognitive_isolation(
     temp_honeycomb_ledger: HoneycombLedger,
-    incubator_service: IncubatorService,
     simulated_transport: SimulatedGardenTransport,
 ) -> None:
-    scout_a = await incubator_service.provision_new_scout({"name": "Scout Alpha"})
-    scout_b = await incubator_service.provision_new_scout({"name": "Scout Beta"})
+    scout_a = await temp_honeycomb_ledger.upsert_scout(
+        ScoutRecord(
+            scout_id="Scout-001",
+            state=ScoutState.ACTIVE_EXTERNAL,
+            room_id=RoomId.EXTERNAL_GARDEN,
+            persona_json=json.dumps({"name": "Scout Alpha"}),
+        )
+    )
+    scout_b = await temp_honeycomb_ledger.upsert_scout(
+        ScoutRecord(
+            scout_id="Scout-002",
+            state=ScoutState.ACTIVE_EXTERNAL,
+            room_id=RoomId.EXTERNAL_GARDEN,
+            persona_json=json.dumps({"name": "Scout Beta"}),
+        )
+    )
 
     mission_a = MissionRecord(
         mission_id="mission-alpha",
@@ -116,7 +126,6 @@ async def test_scout_session_state_strict_cognitive_isolation(
     assert len(next_a["messages"]) == 2
     assert len(next_b["messages"]) == 2
 
-    # Ensure zero cross-contamination between Scout Alpha and Scout Beta
     alpha_corpus = " ".join(m["content"] for m in next_a["messages"]).lower()
     beta_corpus = " ".join(m["content"] for m in next_b["messages"]).lower()
 
@@ -124,52 +133,3 @@ async def test_scout_session_state_strict_cognitive_isolation(
     assert "cadeirante" not in alpha_corpus
     assert "cadeirante" in beta_corpus
     assert "swift" not in beta_corpus
-
-
-@pytest.mark.asyncio
-async def test_sandbox_garden_scheduler_maturation_and_72h_40_turns_graduation(
-    temp_honeycomb_ledger: HoneycombLedger,
-    incubator_service: IncubatorService,
-    hive_settings: HiveSettings,
-) -> None:
-    now_utc = datetime.now(UTC)
-    eighty_hours_ago = (now_utc - timedelta(hours=80)).isoformat()
-    ten_hours_ago = (now_utc - timedelta(hours=10)).isoformat()
-
-    veteran_scout = await incubator_service.provision_new_scout(
-        persona={"name": "Veterano"},
-        created_at_override=eighty_hours_ago,
-    )
-    young_scout = await incubator_service.provision_new_scout(
-        persona={"name": "Novato"},
-        created_at_override=ten_hours_ago,
-    )
-
-    scheduler = SandboxGardenScheduler(
-        ledger=temp_honeycomb_ledger,
-        settings=hive_settings,
-    )
-
-    # Execute 14 ticks of 6 turns per pair -> each scout accumulates >= 42 turns
-    for _ in range(14):
-        turns_done = await scheduler.run_scheduler_tick(
-            turns_per_pair=6, ignore_circadian=True
-        )
-        assert turns_done == 6
-
-    digest_count = await scheduler.run_daily_episodic_digest()
-    assert digest_count == 2
-
-    # Before 72h, young_scout must NOT graduate even with >= 40 turns; veteran_scout MUST graduate
-    graduated = await scheduler.evaluate_graduations(reference_now=now_utc)
-    assert veteran_scout.scout_id in graduated
-    assert young_scout.scout_id not in graduated
-
-    standby_list = await temp_honeycomb_ledger.list_scouts_by_state(
-        [ScoutState.STANDBY_READY]
-    )
-    assert len(standby_list) == 1
-    assert standby_list[0].scout_id == veteran_scout.scout_id
-    assert standby_list[0].room_id == RoomId.STANDBY_CHAMBER
-    assert standby_list[0].sandbox_turns >= 40
-    assert len(standby_list[0].relationship_summary) <= 300

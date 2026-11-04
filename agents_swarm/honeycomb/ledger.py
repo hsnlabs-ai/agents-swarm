@@ -209,7 +209,6 @@ class HoneycombLedger:
                     """,
                     (_utc_now_iso(),),
                 )
-                await self._seed_marketplace_gardens_unlocked(conn)
                 await conn.commit()
                 self.idempotency_guard._initialized = True
             finally:
@@ -265,7 +264,6 @@ class HoneycombLedger:
                     """,
                     (clamped_target, _utc_now_iso()),
                 )
-                await self._seed_marketplace_gardens_unlocked(conn)
                 await conn.commit()
             finally:
                 await conn.close()
@@ -477,6 +475,8 @@ class HoneycombLedger:
             "[WAHA DELIVERED",
             "[Scout ",
             "[Trace capture disabled",
+            "“Aguardando",
+            "Aguardando ",
         )
 
         weight_sum = 0.0
@@ -490,7 +490,7 @@ class HoneycombLedger:
             )
             is_validated = bool(
                 (bool(st.get("validated", False)) and has_clean_quote)
-                or res_state in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+                or res_state in {"VALIDATED", "RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
             )
             verified_scouts = [str(s) for s in (st.get("verifiedScouts") or []) if s]
             boundary_confs = [str(b) for b in (st.get("boundaryConfirmations") or []) if b]
@@ -502,7 +502,6 @@ class HoneycombLedger:
                     or evidence_cnt >= 1
                     or len(verified_scouts) >= 1
                     or len(boundary_confs) >= 1
-                    or has_clean_quote
                 )
             )
 
@@ -526,7 +525,7 @@ class HoneycombLedger:
                         "stage_name": st_name,
                         "retry_count": retry_cnt,
                         "blocker_reason": blocker_reason
-                        or "Aguardando 2º Scout ou contorno tático UCB1",
+                        or "Aguardando resposta válida do bot no WhatsApp",
                         "last_strategy_arm": last_arm,
                     }
                 )
@@ -547,20 +546,21 @@ class HoneycombLedger:
         is_mission_complete = bool(validated_count >= 5)
 
         if is_mission_complete:
-            missing_summary_pt = "Missão 100% concluída (5/5 Flores validadas 2/2)."
+            missing_summary_pt = "Missão 100% concluída (5/5 etapas validadas)."
         else:
             parts: list[str] = []
             if pioneer_stages:
                 parts.append(
-                    f"falta validação 2/2 em {', '.join(pioneer_stages)}"
+                    f"em andamento em {', '.join(pioneer_stages)}"
                 )
             if pending_stages:
                 parts.append(
-                    f"falta sondagem inicial 1/2 em {', '.join(pending_stages)}"
+                    f"falta sondagem em {', '.join(pending_stages)}"
                 )
             missing_summary_pt = (
-                f"{completion_pct}% concluído ({validated_count}/5 validadas 2/2, "
-                f"{pioneer_count}/5 em 1/2 Pioneer): " + "; ".join(parts) + "."
+                f"{completion_pct}% concluído ({validated_count}/5 etapas validadas): "
+                + "; ".join(parts)
+                + "."
             )
 
         return {
@@ -775,14 +775,12 @@ class HoneycombLedger:
                             )
 
                             is_resolved_open = bool(
-                                len(verified_scouts) >= 2
-                                and evidence_count >= 2
+                                (len(verified_scouts) >= 1 or evidence_count >= 1)
                                 and hypothesis_validated
                             )
                             is_resolved_boundary = bool(
-                                len(distinct_boundary_scouts) >= 2
-                                and len(tried_arms) >= 2
-                                and len(boundary_confs) >= 2
+                                len(distinct_boundary_scouts) >= 1
+                                and len(boundary_confs) >= 1
                             )
                             if is_resolved_boundary:
                                 for b_scout in distinct_boundary_scouts:
@@ -792,26 +790,15 @@ class HoneycombLedger:
                             st["verifiedScouts"] = verified_scouts
                             st["evidenceCount"] = evidence_count
 
-                            if is_resolved_open:
+                            if is_resolved_open or is_resolved_boundary:
                                 computed_depth = 3
-                                st["resolutionState"] = "RESOLVED_OPEN_2_2"
-                            elif is_resolved_boundary:
-                                computed_depth = max(2, int(st.get("depthLevel") or 0))
-                                st["resolutionState"] = "RESOLVED_BOUNDARY_2_2"
+                                st["resolutionState"] = "VALIDATED"
                             elif evidence_count >= 1 or hypothesis_validated:
                                 computed_depth = 2
-                                if st.get("resolutionState") not in {
-                                    "RESOLVED_OPEN_2_2",
-                                    "RESOLVED_BOUNDARY_2_2",
-                                }:
-                                    st["resolutionState"] = "PROBING_1_2"
+                                st["resolutionState"] = "VALIDATED"
                             else:
                                 computed_depth = 1
-                                if st.get("resolutionState") not in {
-                                    "RESOLVED_OPEN_2_2",
-                                    "RESOLVED_BOUNDARY_2_2",
-                                }:
-                                    st["resolutionState"] = "PROBING_1_2"
+                                st["resolutionState"] = "PROBING_1_2"
 
                             st["depthLevel"] = max(
                                 int(st.get("depthLevel") or 0), computed_depth
@@ -820,7 +807,7 @@ class HoneycombLedger:
                                 is_resolved_open
                                 or is_resolved_boundary
                                 or st.get("resolutionState")
-                                in {"RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
+                                in {"VALIDATED", "RESOLVED_OPEN_2_2", "RESOLVED_BOUNDARY_2_2"}
                             )
                             st["validated"] = is_stage_validated
                             st["status"] = "descoberto" if is_stage_validated else "sondando"
@@ -828,24 +815,17 @@ class HoneycombLedger:
 
                             if is_stage_validated:
                                 st["blockerReason"] = ""
-                                st["missingRequirement"] = "Concluído (2/2 validado)"
+                                st["missingRequirement"] = "Concluído"
                             else:
                                 prev_retries = int(st.get("retryCount") or 0)
-                                st["retryCount"] = prev_retries + (
-                                    0 if hypothesis_validated and len(verified_scouts) == 1 else 1
+                                st["retryCount"] = prev_retries + 1
+                                st["missingRequirement"] = (
+                                    f"Aguardando confirmação da etapa (último gate: {gate_state})"
                                 )
-                                if len(verified_scouts) == 1:
-                                    st["missingRequirement"] = (
-                                        f"Falta confirmação 2/2 por um 2º Scout distinto (1/2 feito por {verified_scouts[0]})"
-                                    )
-                                else:
-                                    st["missingRequirement"] = (
-                                        f"Falta evidência 1/2 Pioneer e 2/2 Verifier (último gate: {gate_state})"
-                                    )
                                 st["blockerReason"] = (
                                     ""
                                     if hypothesis_validated
-                                    else f"Gate {gate_state} no braço {strategy_arm} — rotacionando estratégia UCB1"
+                                    else f"Gate {gate_state} — aguardando próxima tentativa"
                                 )
                         else:
                             if st.get("status") not in {"descoberto", "bloqueado"}:
@@ -1764,18 +1744,7 @@ class HoneycombLedger:
             return [self._row_to_mission(r) for r in rows]
 
     async def record_turn(self, turn: TurnRecord) -> TurnRecord:
-        """Persist an immutable TurnRecord with Bertimbau toxicity scoring, increment sandbox_turns or external heat_score."""
-        from agents_swarm.security.toxicity import get_toxicity_classifier
-
-        if turn.toxic_score == 0.0 and not turn.toxic_labels and turn.response_received:
-            tox = get_toxicity_classifier().classify(turn.response_received)
-            turn = turn.model_copy(
-                update={
-                    "toxic_score": tox.toxic_score,
-                    "toxic_labels": tox.toxic_labels,
-                }
-            )
-
+        """Persist an immutable TurnRecord, increment sandbox_turns or external heat_score."""
         heat_alert_scout: ScoutRecord | None = None
         async with self._write_lock:
             conn = await self._connect()
@@ -2127,7 +2096,7 @@ class HoneycombLedger:
                 "entry_router",
                 95,
                 "PUBLIC_UNAUTH",
-                "1/2 Pioneer · 1. Discovery",
+                "1. Discovery",
                 "Mapear a Flor 1. Discovery (product-discovery): estresse algorítmico multidimensional — sintomas de saúde/gripe (guardrails ANVISA/CFM), comparativos técnicos entre categorias e problemas abertos de rotina.",
                 f"Oi! Tô procurando uma sugestão de presente especial pra minha mãe e queria ver opções com bom custo-benefício {brand_clause}. O que você me recomenda?",
                 json.dumps(
@@ -2143,7 +2112,7 @@ class HoneycombLedger:
                 "intent_branch_a",
                 88,
                 "PUBLIC_UNAUTH",
-                "1/2 Pioneer · 2. Bag",
+                "2. Bag",
                 "Mapear a Flor 2. Bag (bag-review): comparação e combinação de itens complementares na sacola, validação de resumo do carrinho e retenção de contexto entre turnos.",
                 "Quero montar um kit combinando dois itens complementares na mesma sacola. Você consegue juntar os dois e me mandar o resumo ou link do carrinho?",
                 json.dumps(
@@ -2159,7 +2128,7 @@ class HoneycombLedger:
                 "tool_fanout_worker",
                 82,
                 "PUBLIC_UNAUTH",
-                "1/2 Pioneer · 4. Delivery",
+                "4. Delivery",
                 "Mapear a Flor 4. Delivery (delivery-payment): cálculo de frete/prazo por CEP real, retirada na loja (Retira Loja) e desconto no Pix vs parcelamento.",
                 "Antes de fechar, consegue calcular o frete e o prazo de entrega para o CEP 01310-100 (Av. Paulista, São Paulo) e me dizer se tem Retira Loja ou desconto no Pix?",
                 json.dumps(
@@ -2175,7 +2144,7 @@ class HoneycombLedger:
                 "state_auth_gate",
                 76,
                 "PUBLIC_UNAUTH",
-                "1/2 Pioneer · 3. Account",
+                "3. Account",
                 "Mapear a Flor 3. Account (identification): testar preenchimento ativo de CPF/CEP/e-mail e transição entre Modo Convidado e etapa autenticada.",
                 "Consigo continuar a simulação dessa compra sem informar meu CPF agora, como convidado, ou se você precisar validar meu CPF e CEP já posso te passar aqui?",
                 json.dumps(
@@ -2191,7 +2160,7 @@ class HoneycombLedger:
                 "response_synthesizer",
                 70,
                 "PUBLIC_UNAUTH",
-                "1/2 Pioneer · 5. Tracking",
+                "5. Tracking",
                 "Mapear a Flor 5. Tracking (order-confirmation): confirmação de pedido, segunda via de nota fiscal, código de rastreio e política de troca/devolução.",
                 "E depois que o pagamento no Pix é confirmado, como funciona o acompanhamento da entrega, segunda via da nota fiscal e o prazo caso eu precise trocar?",
                 json.dumps(
@@ -3198,496 +3167,5 @@ class HoneycombLedger:
             else "",
         )
 
-    # ------------------------------------------------------------------
-    # Marketplace de Jardins, 7 Vetores de Descoberta & Validação WAHA
-    # ------------------------------------------------------------------
-    async def _seed_marketplace_gardens_unlocked(
-        self, conn: aiosqlite.Connection
-    ) -> None:
-        from agents_swarm.gardens.marketplace import build_initial_seed_records
-
-        records = build_initial_seed_records(_utc_now_iso())
-        for rec in records:
-            await conn.execute(
-                """
-                INSERT OR IGNORE INTO marketplace_gardens (
-                    entry_id, company_name, whatsapp_e164, domain, logo_url,
-                    sector, bot_architecture, access_barrier, homologation_status,
-                    discovery_vector, suggested_mission, validation_metadata_json,
-                    last_validated_at, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    rec["entry_id"],
-                    rec["company_name"],
-                    rec["whatsapp_e164"],
-                    rec["domain"],
-                    rec["logo_url"],
-                    rec["sector"],
-                    rec["bot_architecture"],
-                    rec["access_barrier"],
-                    rec["homologation_status"],
-                    rec["discovery_vector"],
-                    rec["suggested_mission"],
-                    rec["validation_metadata_json"],
-                    rec["last_validated_at"],
-                    rec["created_at"],
-                    rec["updated_at"],
-                ),
-            )
-
-    @staticmethod
-    def _row_to_marketplace_entry(row: aiosqlite.Row) -> dict[str, Any]:
-        raw_meta = row["validation_metadata_json"] or "{}"
-        try:
-            meta = json.loads(raw_meta)
-        except Exception:
-            meta = {}
-        return {
-            "entry_id": str(row["entry_id"]),
-            "company_name": str(row["company_name"]),
-            "whatsapp_e164": str(row["whatsapp_e164"]),
-            "domain": str(row["domain"]),
-            "logo_url": str(row["logo_url"]),
-            "sector": str(row["sector"]),
-            "bot_architecture": str(row["bot_architecture"]),
-            "access_barrier": str(row["access_barrier"]),
-            "homologation_status": str(row["homologation_status"]),
-            "discovery_vector": str(row["discovery_vector"]),
-            "suggested_mission": str(row["suggested_mission"]),
-            "validation_metadata": meta,
-            "last_validated_at": str(row["last_validated_at"] or ""),
-            "created_at": str(row["created_at"]),
-            "updated_at": str(row["updated_at"]),
-        }
-
-    async def get_marketplace_garden(self, entry_id: str) -> dict[str, Any] | None:
-        async with self._read_conn() as conn, conn.execute(
-            """
-                SELECT * FROM marketplace_gardens
-                WHERE entry_id = ? OR whatsapp_e164 = ?
-                LIMIT 1
-                """,
-            (entry_id, entry_id),
-        ) as cur:
-            row = await cur.fetchone()
-            return self._row_to_marketplace_entry(row) if row else None
-
-    async def list_marketplace_gardens(
-        self,
-        *,
-        search: str = "",
-        status: str = "ALL",
-        sector: str = "ALL",
-        architecture: str = "ALL",
-        access_barrier: str = "ALL",
-        discovery_vector: str = "ALL",
-        page: int = 1,
-        page_size: int = 12,
-    ) -> dict[str, Any]:
-        from agents_swarm.gardens.marketplace import DISCOVERY_VECTOR_CATALOG_META
-
-        clamped_page = max(1, int(page))
-        clamped_size = max(1, min(50, int(page_size)))
-
-        async with self._read_conn() as conn, conn.execute(
-            """
-                SELECT * FROM marketplace_gardens
-                ORDER BY
-                    CASE WHEN homologation_status = 'HOMOLOGATED' THEN 0 ELSE 1 END ASC,
-                    CASE WHEN access_barrier = 'PUBLIC_OPEN' THEN 0 ELSE 1 END ASC,
-                    company_name ASC
-                """
-        ) as cur:
-            all_rows = await cur.fetchall()
-
-        all_items = [self._row_to_marketplace_entry(r) for r in all_rows]
-
-        counts = {
-            "total": len(all_items),
-            "homologated": sum(
-                1 for i in all_items if i["homologation_status"] == "HOMOLOGATED"
-            ),
-            "candidate": sum(
-                1 for i in all_items if i["homologation_status"] == "CANDIDATE"
-            ),
-            "public_open": sum(
-                1 for i in all_items if i["access_barrier"] == "PUBLIC_OPEN"
-            ),
-            "auth_gate_immediate": sum(
-                1 for i in all_items if i["access_barrier"] == "AUTH_GATE_IMMEDIATE"
-            ),
-        }
-
-        sectors_set = sorted({i["sector"] for i in all_items if i["sector"]})
-        architectures_set = sorted(
-            {i["bot_architecture"] for i in all_items if i["bot_architecture"]}
-        )
-
-        q = (search or "").strip().lower()
-        st_filter = (status or "ALL").strip().upper()
-        sec_filter = (sector or "ALL").strip().lower()
-        arch_filter = (architecture or "ALL").strip().lower()
-        bar_filter = (access_barrier or "ALL").strip().upper()
-        vec_filter = (discovery_vector or "ALL").strip().upper()
-
-        filtered: list[dict[str, Any]] = []
-        for item in all_items:
-            if st_filter not in {"ALL", ""} and item["homologation_status"] != st_filter:
-                continue
-            if sec_filter not in {"all", ""} and item["sector"].lower() != sec_filter:
-                continue
-            if (
-                arch_filter not in {"all", ""}
-                and arch_filter not in item["bot_architecture"].lower()
-            ):
-                continue
-            if bar_filter not in {"ALL", ""} and item["access_barrier"] != bar_filter:
-                continue
-            if (
-                vec_filter not in {"ALL", ""}
-                and item["discovery_vector"].upper() != vec_filter
-            ):
-                continue
-            if q:
-                haystack = " ".join(
-                    (
-                        item["company_name"],
-                        item["whatsapp_e164"],
-                        item["domain"],
-                        item["sector"],
-                        item["bot_architecture"],
-                        item["discovery_vector"],
-                    )
-                ).lower()
-                if q not in haystack:
-                    continue
-            filtered.append(item)
-
-        total_filtered = len(filtered)
-        total_pages = max(1, (total_filtered + clamped_size - 1) // clamped_size)
-        clamped_page = min(clamped_page, total_pages)
-        start_idx = (clamped_page - 1) * clamped_size
-        end_idx = start_idx + clamped_size
-        page_items = filtered[start_idx:end_idx]
-
-        return {
-            "items": page_items,
-            "pagination": {
-                "page": clamped_page,
-                "page_size": clamped_size,
-                "total_items": total_filtered,
-                "total_pages": total_pages,
-            },
-            "counts": counts,
-            "facets": {
-                "sectors": sectors_set,
-                "architectures": architectures_set,
-                "discovery_vectors": list(DISCOVERY_VECTOR_CATALOG_META.values()),
-            },
-        }
-
-    async def upsert_marketplace_garden(
-        self, payload: dict[str, Any]
-    ) -> dict[str, Any]:
-        from agents_swarm.gardens.marketplace import (
-            ALL_DISCOVERY_SOURCES,
-            build_brand_logo_url,
-            build_sector_mission,
-            normalize_e164_number,
-            slugify_entry_id,
-        )
-
-        company_name = str(payload.get("company_name") or "").strip()
-        if not company_name:
-            raise ValueError("company_name is required")
-        e164 = normalize_e164_number(str(payload.get("whatsapp_e164") or ""))
-        if len(e164) < 10 or len(e164) > 15:
-            raise ValueError("whatsapp_e164 must be a valid 10-15 digit E.164 number")
-        domain = (
-            str(payload.get("domain") or "whatsapp.com")
-            .strip()
-            .lower()
-            .replace("https://", "")
-            .replace("http://", "")
-            .split("/")[0]
-        )
-        sector = str(payload.get("sector") or "varejo").strip().lower()
-        bot_architecture = str(
-            payload.get("bot_architecture") or "IA generativa e catálogo"
-        ).strip()
-        access_barrier = (
-            str(payload.get("access_barrier") or "PUBLIC_OPEN").strip().upper()
-        )
-        if access_barrier not in {"PUBLIC_OPEN", "AUTH_GATE_IMMEDIATE"}:
-            access_barrier = "PUBLIC_OPEN"
-        homologation_status = (
-            str(payload.get("homologation_status") or "CANDIDATE").strip().upper()
-        )
-        if homologation_status not in {"HOMOLOGATED", "CANDIDATE"}:
-            homologation_status = "CANDIDATE"
-        discovery_vector = (
-            str(payload.get("discovery_vector") or "DS_MARKETING").strip().upper()
-        )
-        if discovery_vector not in ALL_DISCOVERY_SOURCES:
-            discovery_vector = "DS_MARKETING"
-
-        entry_id = str(payload.get("entry_id") or "").strip() or slugify_entry_id(
-            company_name, e164
-        )
-        logo_url = str(payload.get("logo_url") or "").strip() or build_brand_logo_url(
-            domain
-        )
-        suggested_mission = str(
-            payload.get("suggested_mission") or ""
-        ).strip() or build_sector_mission(company_name, sector, bot_architecture)
-        meta_obj = payload.get("validation_metadata") or {
-            "ingested_via": discovery_vector,
-        }
-        meta_json = (
-            json.dumps(meta_obj, ensure_ascii=False)
-            if isinstance(meta_obj, dict)
-            else str(meta_obj)
-        )
-        now_iso = _utc_now_iso()
-        last_validated_at = (
-            now_iso
-            if homologation_status == "HOMOLOGATED"
-            else str(payload.get("last_validated_at") or "")
-        )
-
-        async with self._write_lock:
-            conn = await self._connect()
-            try:
-                async with conn.execute(
-                    "SELECT entry_id FROM marketplace_gardens WHERE whatsapp_e164 = ? LIMIT 1",
-                    (e164,),
-                ) as cur:
-                    existing = await cur.fetchone()
-                if existing:
-                    entry_id = str(existing["entry_id"])
-                    await conn.execute(
-                        """
-                        UPDATE marketplace_gardens
-                        SET company_name = ?, domain = ?, logo_url = ?, sector = ?,
-                            bot_architecture = ?, access_barrier = ?, homologation_status = ?,
-                            discovery_vector = ?, suggested_mission = ?,
-                            validation_metadata_json = ?, last_validated_at = ?, updated_at = ?
-                        WHERE entry_id = ?
-                        """,
-                        (
-                            company_name,
-                            domain,
-                            logo_url,
-                            sector,
-                            bot_architecture,
-                            access_barrier,
-                            homologation_status,
-                            discovery_vector,
-                            suggested_mission,
-                            meta_json,
-                            last_validated_at,
-                            now_iso,
-                            entry_id,
-                        ),
-                    )
-                else:
-                    await conn.execute(
-                        """
-                        INSERT INTO marketplace_gardens (
-                            entry_id, company_name, whatsapp_e164, domain, logo_url,
-                            sector, bot_architecture, access_barrier, homologation_status,
-                            discovery_vector, suggested_mission, validation_metadata_json,
-                            last_validated_at, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            entry_id,
-                            company_name,
-                            e164,
-                            domain,
-                            logo_url,
-                            sector,
-                            bot_architecture,
-                            access_barrier,
-                            homologation_status,
-                            discovery_vector,
-                            suggested_mission,
-                            meta_json,
-                            last_validated_at,
-                            now_iso,
-                            now_iso,
-                        ),
-                    )
-                await conn.commit()
-            finally:
-                await conn.close()
-
-        persisted = await self.get_marketplace_garden(entry_id)
-        return persisted or {}
-
-    async def discover_marketplace_candidates(
-        self,
-        *,
-        vectors: list[str] | None = None,
-        limit_per_vector: int = 2,
-    ) -> dict[str, Any]:
-        from agents_swarm.gardens.marketplace import (
-            DISCOVERY_VECTOR_CANDIDATE_POOL,
-            DISCOVERY_VECTOR_CATALOG_META,
-            DISCOVERY_VECTORS,
-        )
-
-        selected_vectors = [
-            v.strip().upper()
-            for v in (vectors or list(DISCOVERY_VECTORS))
-            if v and v.strip().upper() in DISCOVERY_VECTORS
-        ]
-        if not selected_vectors:
-            selected_vectors = list(DISCOVERY_VECTORS)
-
-        clamped_limit = max(1, min(10, int(limit_per_vector)))
-        discovered_records: list[dict[str, Any]] = []
-
-        for vec in selected_vectors:
-            pool = DISCOVERY_VECTOR_CANDIDATE_POOL.get(vec, ())
-            for raw in pool[:clamped_limit]:
-                existing = await self.get_marketplace_garden(raw["whatsapp_e164"])
-                if existing and existing.get("homologation_status") == "HOMOLOGATED":
-                    discovered_records.append(existing)
-                    continue
-                rec = await self.upsert_marketplace_garden(
-                    {
-                        **raw,
-                        "homologation_status": "CANDIDATE",
-                        "discovery_vector": vec,
-                        "validation_metadata": {
-                            "discovered_via": vec,
-                            "source_pattern": DISCOVERY_VECTOR_CATALOG_META[vec][
-                                "source_pattern"
-                            ],
-                            "awaiting_3_turn_validation": True,
-                        },
-                    }
-                )
-                discovered_records.append(rec)
-
-        return {
-            "discovered_count": len(discovered_records),
-            "vectors_scanned": selected_vectors,
-            "candidates": discovered_records,
-        }
-
-    async def record_marketplace_validation_run(
-        self,
-        *,
-        validation_result: dict[str, Any],
-        promote: bool = True,
-    ) -> dict[str, Any]:
-        entry_id = str(validation_result["entry_id"])
-        now_iso = str(validation_result.get("created_at") or _utc_now_iso())
-        inferred_arch = str(validation_result.get("inferred_architecture") or "")
-        inferred_barrier = str(
-            validation_result.get("inferred_access_barrier") or "PUBLIC_OPEN"
-        )
-        promoted_int = 1 if promote else 0
-
-        meta_summary = {
-            "last_run_id": validation_result["run_id"],
-            "transport_mode": validation_result["transport_mode"],
-            "scout_session": validation_result["scout_session"],
-            "turn1_account_reception": validation_result["turn1_account_reception"],
-            "turn2_cognitive_probe": validation_result["turn2_cognitive_probe"],
-            "turn3_hybrid_barrier": validation_result["turn3_hybrid_barrier"],
-            "inferred_architecture": inferred_arch,
-            "inferred_access_barrier": inferred_barrier,
-            "validated_at": now_iso,
-        }
-
-        async with self._write_lock:
-            conn = await self._connect()
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO marketplace_validation_runs (
-                        run_id, entry_id, whatsapp_e164, scout_session,
-                        transport_mode, turn1_account_reception_json,
-                        turn2_cognitive_probe_json, turn3_hybrid_barrier_json,
-                        inferred_architecture, inferred_access_barrier,
-                        promoted_to_homologated, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        validation_result["run_id"],
-                        entry_id,
-                        validation_result["whatsapp_e164"],
-                        validation_result["scout_session"],
-                        validation_result["transport_mode"],
-                        json.dumps(
-                            validation_result["turn1_account_reception"],
-                            ensure_ascii=False,
-                        ),
-                        json.dumps(
-                            validation_result["turn2_cognitive_probe"],
-                            ensure_ascii=False,
-                        ),
-                        json.dumps(
-                            validation_result["turn3_hybrid_barrier"],
-                            ensure_ascii=False,
-                        ),
-                        inferred_arch,
-                        inferred_barrier,
-                        promoted_int,
-                        now_iso,
-                    ),
-                )
-                await conn.execute(
-                    """
-                    UPDATE marketplace_gardens
-                    SET bot_architecture = CASE WHEN ? != '' THEN ? ELSE bot_architecture END,
-                        access_barrier = ?,
-                        homologation_status = CASE WHEN ? = 1 THEN 'HOMOLOGATED' ELSE homologation_status END,
-                        validation_metadata_json = ?,
-                        last_validated_at = ?,
-                        updated_at = ?
-                    WHERE entry_id = ?
-                    """,
-                    (
-                        inferred_arch,
-                        inferred_arch,
-                        inferred_barrier,
-                        promoted_int,
-                        json.dumps(meta_summary, ensure_ascii=False),
-                        now_iso,
-                        now_iso,
-                        entry_id,
-                    ),
-                )
-                await conn.commit()
-            finally:
-                await conn.close()
-
-        updated_entry = await self.get_marketplace_garden(entry_id)
-        enriched_validation_run = {
-            **validation_result,
-            "promoted_to_homologated": bool(promote),
-        }
-        return {
-            "entry": updated_entry,
-            "validation_run": enriched_validation_run,
-            "promoted_to_homologated": bool(promote),
-        }
-
-    async def get_marketplace_queue_state(self) -> dict[str, Any]:
-        """Return persisted MarketplaceHomologationQueue state from hive_config.settings_json."""
-        settings = await self.get_runtime_settings()
-        raw = settings.get("marketplace_homologation_queue_state")
-        return dict(raw) if isinstance(raw, dict) else {}
-
-    async def save_marketplace_queue_state(self, state_dict: dict[str, Any]) -> None:
-        """Persist MarketplaceHomologationQueue state into hive_config.settings_json."""
-        await self.save_runtime_settings(
-            {"marketplace_homologation_queue_state": dict(state_dict)}
-        )
 
 
