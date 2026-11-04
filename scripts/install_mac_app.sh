@@ -1,42 +1,42 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Agents Swarm — Instalador do Aplicativo Nativo macOS + Ícone no Dock
+# Agents Swarm — Instalador Dual de Aplicativos Nativos macOS (Alpha & Playground)
 #
-# Cria "/Applications/Agents Swarm.app" com:
-# 1. Ícone oficial Origami Bee no formato squircle do macOS (AppIcon.icns)
-# 2. Janela nativa macOS (WKWebView) + Barra de Topo com atalhos para:
-#    - 🐝 Produção 24/7 (http://127.0.0.1:5173)
-#    - 🧪 Ambiente Dev (http://127.0.0.1:5174)
-#    - 📱 Painel QR WhatsApp (http://127.0.0.1:3001/qr)
-#    - 🌐 Abrir diretamente no Google Chrome
-# 3. Auto-start inteligente dos serviços locais caso estejam parados
-# 4. Fixação automática na barra de aplicativos (Dock) do macOS
+# Cria dois aplicativos independentes em /Applications e no Dock do macOS:
+#   1. "/Applications/Agents Swarm Alpha.app"
+#      - Bundle ID : ai.hsnlabs.agents-swarm.alpha
+#      - Ícone     : Squircle Azul Royal + Esmeralda com selo "ALPHA"
+#      - Porta     : http://127.0.0.1:5173 (Backend :8090)
+#   2. "/Applications/Agents Swarm Playground.app"
+#      - Bundle ID : ai.hsnlabs.agents-swarm.playground
+#      - Ícone     : Squircle Roxo Lab + Âmbar com selo "PLAY"
+#      - Porta     : http://127.0.0.1:5174 (Backend :8091)
 # ==============================================================================
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="Agents Swarm"
-APP_BUNDLE="${1:-/Applications/${APP_NAME}.app}"
+TARGET_EDITION="${1:-both}"
 ICON_SRC="$ROOT_DIR/frontend/public/brand/symbol-bee-square.png"
-ICNS_PATH="$ROOT_DIR/assets/AppIcon.icns"
-
-echo "🐝 [Agents Swarm] Construindo aplicativo nativo para o macOS..."
+mkdir -p "$ROOT_DIR/assets"
 
 WORK_TMP="$(mktemp -d /tmp/agents_swarm_app_build.XXXXXX)"
 trap 'rm -rf "$WORK_TMP"' EXIT
 
-# 1. Gerar AppIcon.icns no formato Squircle oficial do macOS se necessário
-if [[ ! -f "$ICNS_PATH" && -f "$ICON_SRC" ]]; then
-  cat > "$WORK_TMP/make_squircle.m" << 'EOF'
+# 1. Compilar gerador de ícone Squircle com Badge customizado (ALPHA vs PLAY)
+cat > "$WORK_TMP/make_badged_squircle.m" << 'EOF'
 #import <AppKit/AppKit.h>
 
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        if (argc < 3) return 1;
-        NSString *inPath = [NSString stringWithUTF8String:argv[1]];
+        if (argc < 4) return 1;
+        NSString *inPath  = [NSString stringWithUTF8String:argv[1]];
         NSString *outPath = [NSString stringWithUTF8String:argv[2]];
+        NSString *edition = [NSString stringWithUTF8String:argv[3]]; // "alpha" or "playground"
+
         NSImage *src = [[NSImage alloc] initWithContentsOfFile:inPath];
         if (!src) return 2;
+
+        BOOL isPlayground = [edition isEqualToString:@"playground"];
 
         CGFloat canvasSize = 1024.0;
         CGFloat iconSize = 824.0;
@@ -63,24 +63,88 @@ int main(int argc, const char * argv[]) {
         NSRect iconRect = NSMakeRect(inset, inset, iconSize, iconSize);
         NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:iconRect xRadius:radius yRadius:radius];
 
+        // Drop shadow + Base Squircle fill
         [NSGraphicsContext saveGraphicsState];
         NSShadow *shadow = [[NSShadow alloc] init];
         [shadow setShadowOffset:NSMakeSize(0, -12)];
         [shadow setShadowBlurRadius:28.0];
-        [shadow setShadowColor:[[NSColor blackColor] colorWithAlphaComponent:0.28]];
+        [shadow setShadowColor:[[NSColor blackColor] colorWithAlphaComponent:0.32]];
         [shadow set];
-        [[NSColor colorWithCalibratedRed:0.23 green:0.65 blue:1.0 alpha:1.0] setFill];
+        if (isPlayground) {
+            [[NSColor colorWithCalibratedRed:0.36 green:0.13 blue:0.71 alpha:1.0] setFill];
+        } else {
+            [[NSColor colorWithCalibratedRed:0.11 green:0.39 blue:0.95 alpha:1.0] setFill];
+        }
         [path fill];
         [NSGraphicsContext restoreGraphicsState];
 
+        // Draw artwork inside squircle clip + subtle color tint for Playground
         [NSGraphicsContext saveGraphicsState];
         [path addClip];
         [src drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+
+        if (isPlayground) {
+            // Purple/Amber laboratory tint overlay at the bottom & border glow
+            NSGradient *grad = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:0.49 green:0.23 blue:0.93 alpha:0.38]
+                                                             endingColor:[NSColor colorWithCalibratedRed:0.96 green:0.62 blue:0.04 alpha:0.24]];
+            [grad drawInRect:iconRect angle:315.0];
+        } else {
+            // Crisp Royal Blue / Emerald subtle vignette for Alpha
+            NSGradient *grad = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:0.02 green:0.52 blue:0.78 alpha:0.18]
+                                                             endingColor:[NSColor colorWithCalibratedRed:0.06 green:0.73 blue:0.51 alpha:0.22]];
+            [grad drawInRect:iconRect angle:315.0];
+        }
         [NSGraphicsContext restoreGraphicsState];
 
-        [[[NSColor whiteColor] colorWithAlphaComponent:0.22] setStroke];
-        [path setLineWidth:3.0];
+        // Outer squircle border
+        if (isPlayground) {
+            [[NSColor colorWithCalibratedRed:0.98 green:0.75 blue:0.14 alpha:0.85] setStroke];
+            [path setLineWidth:10.0];
+        } else {
+            [[NSColor colorWithCalibratedRed:0.20 green:0.83 blue:0.60 alpha:0.85] setStroke];
+            [path setLineWidth:10.0];
+        }
         [path stroke];
+
+        // Bottom-Right Pill Badge ("ALPHA" vs "PLAY")
+        NSString *badgeText = isPlayground ? @"PLAY" : @"ALPHA";
+        NSRect badgeRect = NSMakeRect(inset + iconSize - 390.0, inset + 36.0, 354.0, 118.0);
+        NSBezierPath *badgePath = [NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:59.0 yRadius:59.0];
+
+        [NSGraphicsContext saveGraphicsState];
+        NSShadow *badgeShadow = [[NSShadow alloc] init];
+        [badgeShadow setShadowOffset:NSMakeSize(0, -6)];
+        [badgeShadow setShadowBlurRadius:14.0];
+        [badgeShadow setShadowColor:[[NSColor blackColor] colorWithAlphaComponent:0.45]];
+        [badgeShadow set];
+        if (isPlayground) {
+            [[NSColor colorWithCalibratedRed:0.96 green:0.62 blue:0.04 alpha:1.0] setFill]; // Amber
+        } else {
+            [[NSColor colorWithCalibratedRed:0.05 green:0.58 blue:0.41 alpha:1.0] setFill]; // Emerald
+        }
+        [badgePath fill];
+        [NSGraphicsContext restoreGraphicsState];
+
+        [[NSColor whiteColor] setStroke];
+        [badgePath setLineWidth:5.0];
+        [badgePath stroke];
+
+        NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
+        [pStyle setAlignment:NSTextAlignmentCenter];
+        NSColor *textColor = isPlayground ? [NSColor colorWithCalibratedRed:0.09 green:0.06 blue:0.16 alpha:1.0] : [NSColor whiteColor];
+        NSDictionary *attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:68.0 weight:NSFontWeightHeavy],
+            NSForegroundColorAttributeName: textColor,
+            NSParagraphStyleAttributeName: pStyle
+        };
+        NSSize textSize = [badgeText sizeWithAttributes:attrs];
+        NSRect textRect = NSMakeRect(
+            badgeRect.origin.x,
+            badgeRect.origin.y + (badgeRect.size.height - textSize.height) / 2.0 - 2.0,
+            badgeRect.size.width,
+            textSize.height
+        );
+        [badgeText drawInRect:textRect withAttributes:attrs];
 
         [NSGraphicsContext restoreGraphicsState];
 
@@ -90,31 +154,61 @@ int main(int argc, const char * argv[]) {
     return 0;
 }
 EOF
-  /usr/bin/clang -framework AppKit "$WORK_TMP/make_squircle.m" -o "$WORK_TMP/make_squircle"
-  "$WORK_TMP/make_squircle" "$ICON_SRC" "$WORK_TMP/squircle_1024.png"
-  ICONSET_DIR="$WORK_TMP/AgentsSwarm.iconset"
-  mkdir -p "$ICONSET_DIR"
-  sips -z 16 16     "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_16x16.png" >/dev/null
-  sips -z 32 32     "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_16x16@2x.png" >/dev/null
-  sips -z 32 32     "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_32x32.png" >/dev/null
-  sips -z 64 64     "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_32x32@2x.png" >/dev/null
-  sips -z 128 128   "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_128x128.png" >/dev/null
-  sips -z 256 256   "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_128x128@2x.png" >/dev/null
-  sips -z 256 256   "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_256x256.png" >/dev/null
-  sips -z 512 512   "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_256x256@2x.png" >/dev/null
-  sips -z 512 512   "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_512x512.png" >/dev/null
-  sips -z 1024 1024 "$WORK_TMP/squircle_1024.png" --out "$ICONSET_DIR/icon_512x512@2x.png" >/dev/null
-  iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
-fi
 
-# 2. Compilar binário nativo macOS (Cocoa + WebKit)
-cat > "$WORK_TMP/AgentsSwarmApp.m" << 'EOF'
+/usr/bin/clang -framework AppKit "$WORK_TMP/make_badged_squircle.m" -o "$WORK_TMP/make_badged_squircle"
+
+build_icns() {
+  local edition="$1"
+  local out_icns="$2"
+  if [[ ! -f "$ICON_SRC" ]]; then
+    return 0
+  fi
+  local png_1024="$WORK_TMP/squircle_${edition}_1024.png"
+  local iconset_dir="$WORK_TMP/AgentsSwarm_${edition}.iconset"
+  "$WORK_TMP/make_badged_squircle" "$ICON_SRC" "$png_1024" "$edition"
+  mkdir -p "$iconset_dir"
+  sips -z 16 16     "$png_1024" --out "$iconset_dir/icon_16x16.png" >/dev/null
+  sips -z 32 32     "$png_1024" --out "$iconset_dir/icon_16x16@2x.png" >/dev/null
+  sips -z 32 32     "$png_1024" --out "$iconset_dir/icon_32x32.png" >/dev/null
+  sips -z 64 64     "$png_1024" --out "$iconset_dir/icon_32x32@2x.png" >/dev/null
+  sips -z 128 128   "$png_1024" --out "$iconset_dir/icon_128x128.png" >/dev/null
+  sips -z 256 256   "$png_1024" --out "$iconset_dir/icon_128x128@2x.png" >/dev/null
+  sips -z 256 256   "$png_1024" --out "$iconset_dir/icon_256x256.png" >/dev/null
+  sips -z 512 512   "$png_1024" --out "$iconset_dir/icon_256x256@2x.png" >/dev/null
+  sips -z 512 512   "$png_1024" --out "$iconset_dir/icon_512x512.png" >/dev/null
+  sips -z 1024 1024 "$png_1024" --out "$iconset_dir/icon_512x512@2x.png" >/dev/null
+  iconutil -c icns "$iconset_dir" -o "$out_icns"
+}
+
+build_edition_app() {
+  local edition="$1"           # "alpha" or "playground"
+  local app_display_name="$2"  # "Agents Swarm Alpha" or "Agents Swarm Playground"
+  local exec_name="$3"         # "AgentsSwarmAlpha" or "AgentsSwarmPlayground"
+  local bundle_id="$4"         # "ai.hsnlabs.agents-swarm.alpha" or "ai.hsnlabs.agents-swarm.playground"
+  local primary_url="$5"       # "http://127.0.0.1:5173" or "http://127.0.0.1:5174"
+  local badge_label="$6"       # "🐝 ALPHA (:5173)" or "🧪 PLAYGROUND (:5174)"
+  local app_version="$7"
+  local custom_bundle_path="${8:-}"
+  local skip_dock="${9:-0}"
+  local icns_file="$ROOT_DIR/assets/AppIcon-${edition}.icns"
+  local app_bundle="${custom_bundle_path:-/Applications/${app_display_name}.app}"
+
+  echo "🔨 Construindo ${app_display_name}.app (${bundle_id} -> ${primary_url})..."
+  build_icns "$edition" "$icns_file"
+  # Also keep assets/AppIcon.icns synced with Alpha for backward compatibility
+  if [[ "$edition" == "alpha" && -f "$icns_file" ]]; then
+    cp "$icns_file" "$ROOT_DIR/assets/AppIcon.icns"
+  fi
+
+  cat > "$WORK_TMP/${exec_name}.m" << EOF
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 
-static NSString * const kUrlStable = @"http://127.0.0.1:5173";
-static NSString * const kUrlDev    = @"http://127.0.0.1:5174";
-static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
+static NSString * const kAppDisplayName = @"${app_display_name}";
+static NSString * const kBundleId       = @"${bundle_id}";
+static NSString * const kEdition        = @"${edition}";
+static NSString * const kUrlPrimary     = @"${primary_url}";
+static NSString * const kUrlQR          = @"http://127.0.0.1:3001/qr";
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate>
 @property (strong, nonatomic) NSWindow *window;
@@ -126,7 +220,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 @implementation AppDelegate
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.currentTargetUrl = kUrlStable;
+    self.currentTargetUrl = kUrlPrimary;
     [self setupMainMenu];
     [self setupWindow];
     [self ensureLocalServicesRunning];
@@ -136,7 +230,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 - (void)restoreAndFocusWindow {
     if (!self.window) {
         [self setupWindow];
-        [self loadTargetUrl:self.currentTargetUrl ?: kUrlStable];
+        [self loadTargetUrl:self.currentTargetUrl ?: kUrlPrimary];
     }
     if ([NSApp isHidden]) {
         [NSApp unhide:self];
@@ -185,7 +279,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
     }
     self.checkingServices = YES;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSURL *url = [NSURL URLWithString:kUrlStable];
+        NSURL *url = [NSURL URLWithString:kUrlPrimary];
         NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:1.5];
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         __block BOOL online = NO;
@@ -199,11 +293,20 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
         if (!online) {
             uid_t uid = getuid();
-            NSArray *labels = @[
-                @"ai.hsnlabs.agents-swarm.bridge",
-                @"ai.hsnlabs.agents-swarm.backend",
-                @"ai.hsnlabs.agents-swarm.frontend"
-            ];
+            NSArray *labels = nil;
+            if ([kEdition isEqualToString:@"playground"]) {
+                labels = @[
+                    @"ai.hsnlabs.agents-swarm.bridge",
+                    @"ai.hsnlabs.agents-swarm.playground.backend",
+                    @"ai.hsnlabs.agents-swarm.playground.frontend"
+                ];
+            } else {
+                labels = @[
+                    @"ai.hsnlabs.agents-swarm.bridge",
+                    @"ai.hsnlabs.agents-swarm.backend",
+                    @"ai.hsnlabs.agents-swarm.frontend"
+                ];
+            }
             for (NSString *label in labels) {
                 NSTask *task = [[NSTask alloc] init];
                 task.launchPath = @"/bin/launchctl";
@@ -221,32 +324,28 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
     NSMenu *menubar = [[NSMenu alloc] init];
     [NSApp setMainMenu:menubar];
 
-    // App Menu
     NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
     [menubar addItem:appMenuItem];
-    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Agents Swarm"];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:kAppDisplayName];
     [appMenuItem setSubmenu:appMenu];
 
     [appMenu addItemWithTitle:@"Abrir no Google Chrome" action:@selector(openInChrome:) keyEquivalent:@"g"];
-    [appMenu addItemWithTitle:@"Reiniciar Serviços Locais (24/7)" action:@selector(restartServices:) keyEquivalent:@"R"];
+    [appMenu addItemWithTitle:@"Reiniciar Serviços desta Versão" action:@selector(restartServices:) keyEquivalent:@"R"];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:@"Ocultar Agents Swarm" action:@selector(hide:) keyEquivalent:@"h"];
+    [appMenu addItemWithTitle:[NSString stringWithFormat:@"Ocultar %@", kAppDisplayName] action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:@"Sair do Agents Swarm" action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:[NSString stringWithFormat:@"Sair do %@", kAppDisplayName] action:@selector(terminate:) keyEquivalent:@"q"];
 
-    // Ambiente Menu
     NSMenuItem *envMenuItem = [[NSMenuItem alloc] init];
     [menubar addItem:envMenuItem];
-    NSMenu *envMenu = [[NSMenu alloc] initWithTitle:@"Ambiente"];
+    NSMenu *envMenu = [[NSMenu alloc] initWithTitle:@"Navegação"];
     [envMenuItem setSubmenu:envMenu];
 
-    [envMenu addItemWithTitle:@"🐝 Painel Principal 24/7 (:5173)" action:@selector(switchStable:) keyEquivalent:@"1"];
-    [envMenu addItemWithTitle:@"🧪 Ambiente de Testes / Dev (:5174)" action:@selector(switchDev:) keyEquivalent:@"2"];
-    [envMenu addItemWithTitle:@"📱 Painel WhatsApp QR Direto (:3001/qr)" action:@selector(switchQR:) keyEquivalent:@"3"];
+    [envMenu addItemWithTitle:@"${badge_label}" action:@selector(switchPrimary:) keyEquivalent:@"1"];
+    [envMenu addItemWithTitle:@"📱 Painel WhatsApp QR (:3001/qr)" action:@selector(switchQR:) keyEquivalent:@"2"];
     [envMenu addItem:[NSMenuItem separatorItem]];
     [envMenu addItemWithTitle:@"🔄 Recarregar Página" action:@selector(reloadPage:) keyEquivalent:@"r"];
 
-    // Edit Menu (essential for Cmd+C / Cmd+V / Cmd+A inside WKWebView)
     NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
     [menubar addItem:editMenuItem];
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Editar"];
@@ -260,7 +359,6 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
     [editMenu addItemWithTitle:@"Colar" action:@selector(paste:) keyEquivalent:@"v"];
     [editMenu addItemWithTitle:@"Selecionar Tudo" action:@selector(selectAll:) keyEquivalent:@"a"];
 
-    // Window Menu
     NSMenuItem *winMenuItem = [[NSMenuItem alloc] init];
     [menubar addItem:winMenuItem];
     NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Janela"];
@@ -285,22 +383,19 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
     [self.window setReleasedWhenClosed:NO];
     [self.window setDelegate:self];
     [self.window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
-    [self.window setTitle:@"Agents Swarm — Colmeia 24/7 (127.0.0.1:5173)"];
+    [self.window setTitle:[NSString stringWithFormat:@"%@ — (%@)", kAppDisplayName, kUrlPrimary]];
     [self.window setMinSize:NSMakeSize(1024, 680)];
     [self.window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
     [self.window setBackgroundColor:[NSColor colorWithCalibratedRed:0.04 green:0.06 blue:0.09 alpha:1.0]];
     [self.window center];
 
-    // Titlebar Accessory with Quick Buttons
-    NSView *barView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 520, 28)];
-    NSButton *btnStable = [self makeBarButton:@"🐝 Principal (:5173)" frame:NSMakeRect(4, 2, 132, 24) action:@selector(switchStable:)];
-    NSButton *btnDev    = [self makeBarButton:@"🧪 Dev (:5174)" frame:NSMakeRect(140, 2, 102, 24) action:@selector(switchDev:)];
-    NSButton *btnQR     = [self makeBarButton:@"📱 QR (:3001)" frame:NSMakeRect(246, 2, 100, 24) action:@selector(switchQR:)];
-    NSButton *btnReload = [self makeBarButton:@"🔄" frame:NSMakeRect(350, 2, 34, 24) action:@selector(reloadPage:)];
-    NSButton *btnChrome = [self makeBarButton:@"🌐 Abrir no Chrome" frame:NSMakeRect(388, 2, 128, 24) action:@selector(openInChrome:)];
+    NSView *barView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 28)];
+    NSButton *btnPrimary = [self makeBarButton:@"${badge_label}" frame:NSMakeRect(4, 2, 156, 24) action:@selector(switchPrimary:)];
+    NSButton *btnQR      = [self makeBarButton:@"📱 QR (:3001)" frame:NSMakeRect(164, 2, 102, 24) action:@selector(switchQR:)];
+    NSButton *btnReload  = [self makeBarButton:@"🔄" frame:NSMakeRect(270, 2, 34, 24) action:@selector(reloadPage:)];
+    NSButton *btnChrome  = [self makeBarButton:@"🌐 Abrir no Chrome" frame:NSMakeRect(308, 2, 128, 24) action:@selector(openInChrome:)];
 
-    [barView addSubview:btnStable];
-    [barView addSubview:btnDev];
+    [barView addSubview:btnPrimary];
     [barView addSubview:btnQR];
     [barView addSubview:btnReload];
     [barView addSubview:btnChrome];
@@ -342,15 +437,14 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
 - (void)loadTargetUrl:(NSString *)urlStr {
     self.currentTargetUrl = urlStr;
-    [self.window setTitle:[NSString stringWithFormat:@"Agents Swarm — %@", urlStr]];
+    [self.window setTitle:[NSString stringWithFormat:@"%@ — %@", kAppDisplayName, urlStr]];
     NSURL *url = [NSURL URLWithString:urlStr];
     NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
     [self.webView loadRequest:req];
 }
 
-- (void)switchStable:(id)sender { [self loadTargetUrl:kUrlStable]; }
-- (void)switchDev:(id)sender    { [self loadTargetUrl:kUrlDev]; }
-- (void)switchQR:(id)sender     { [self loadTargetUrl:kUrlQR]; }
+- (void)switchPrimary:(id)sender { [self loadTargetUrl:kUrlPrimary]; }
+- (void)switchQR:(id)sender      { [self loadTargetUrl:kUrlQR]; }
 
 - (void)reloadPage:(id)sender {
     [self loadTargetUrl:self.currentTargetUrl];
@@ -364,7 +458,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 }
 
 - (void)openInChrome:(id)sender {
-    NSString *target = self.currentTargetUrl ?: kUrlStable;
+    NSString *target = self.currentTargetUrl ?: kUrlPrimary;
     NSTask *task = [[NSTask alloc] init];
     if ([[NSFileManager defaultManager] fileExistsAtPath:@"/Applications/Google Chrome.app"]) {
         task.launchPath = @"/usr/bin/open";
@@ -378,7 +472,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
 - (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     [self ensureLocalServicesRunning];
-    NSString *target = self.currentTargetUrl ?: kUrlStable;
+    NSString *target = self.currentTargetUrl ?: kUrlPrimary;
     NSString *html = [NSString stringWithFormat:
         @"<!doctype html><html><head><meta charset='utf-8'>"
         @"<style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0B0F17;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center}"
@@ -388,15 +482,14 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
         @"button{background:#0284C7;color:#fff;border:none;padding:10px 20px;border-radius:10px;font-weight:600;cursor:pointer;font-size:14px}</style>"
         @"<script>setTimeout(function(){ window.location.href='%@'; }, 2000);</script>"
         @"</head><body><div class='card'>"
-        @"<h1>🐝 Conectando ao Agents Swarm...</h1>"
-        @"<p>Verificando ou iniciando o servidor em <code>%@</code>.<br/>A página atualizará automaticamente em instantes.</p>"
+        @"<h1>%@</h1>"
+        @"<p>Verificando ou iniciando o servidor isolado em <code>%@</code>.<br/>A página atualizará automaticamente em instantes.</p>"
         @"<button onclick=\"window.location.href='%@'\">Tentar Agora</button>"
         @"</div></body></html>",
-        target, target, target];
+        target, kAppDisplayName, target, target];
     [self.webView loadHTMLString:html baseURL:nil];
 }
 
-// WKUIDelegate for window.alert / window.confirm / target="_blank"
 - (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration forNavigationAction:(WKNavigationAction *)navigationAction windowFeatures:(WKWindowFeatures *)windowFeatures {
     if (!navigationAction.targetFrame.isMainFrame && navigationAction.request.URL) {
         [[NSWorkspace sharedWorkspace] openURL:navigationAction.request.URL];
@@ -406,7 +499,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
 - (void)webView:(WKWebView *)webView runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))completionHandler {
     NSAlert *alert = [[NSAlert alloc] init];
-    [alert setMessageText:@"Agents Swarm"];
+    [alert setMessageText:kAppDisplayName];
     [alert setInformativeText:message ?: @""];
     [alert addButtonWithTitle:@"OK"];
     [alert runModal];
@@ -415,7 +508,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
 - (void)webView:(WKWebView *)webView runJavaScriptConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))completionHandler {
     NSAlert *alert = [[NSAlert alloc] init];
-    [alert setMessageText:@"Agents Swarm"];
+    [alert setMessageText:kAppDisplayName];
     [alert setInformativeText:message ?: @""];
     [alert addButtonWithTitle:@"Confirmar"];
     [alert addButtonWithTitle:@"Cancelar"];
@@ -427,7 +520,7 @@ static NSString * const kUrlQR     = @"http://127.0.0.1:3001/qr";
 
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"ai.hsnlabs.agents-swarm.desktop"];
+        NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:kBundleId];
         pid_t currentPid = [[NSProcessInfo processInfo] processIdentifier];
         for (NSRunningApplication *inst in running) {
             if (inst.processIdentifier != currentPid) {
@@ -446,29 +539,24 @@ int main(int argc, const char * argv[]) {
 }
 EOF
 
-# 3. Montar estrutura do Bundle .app
-WAS_RUNNING=0
-if pgrep -x "AgentsSwarm" >/dev/null 2>&1; then
-  WAS_RUNNING=1
-  killall "AgentsSwarm" 2>/dev/null || true
-  sleep 0.3
-fi
+  if pgrep -x "$exec_name" >/dev/null 2>&1; then
+    killall "$exec_name" 2>/dev/null || true
+    sleep 0.2
+  fi
 
-rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS"
-mkdir -p "$APP_BUNDLE/Contents/Resources"
+  rm -rf "$app_bundle"
+  mkdir -p "$app_bundle/Contents/MacOS"
+  mkdir -p "$app_bundle/Contents/Resources"
 
-/usr/bin/clang -O2 -fobjc-arc -framework Cocoa -framework WebKit \
-  "$WORK_TMP/AgentsSwarmApp.m" \
-  -o "$APP_BUNDLE/Contents/MacOS/AgentsSwarm"
+  /usr/bin/clang -O2 -fobjc-arc -framework Cocoa -framework WebKit \
+    "$WORK_TMP/${exec_name}.m" \
+    -o "$app_bundle/Contents/MacOS/${exec_name}"
 
-if [[ -f "$ICNS_PATH" ]]; then
-  cp "$ICNS_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-fi
+  if [[ -f "$icns_file" ]]; then
+    cp "$icns_file" "$app_bundle/Contents/Resources/AppIcon.icns"
+  fi
 
-APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "1.1.0")"
-
-cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
+  cat > "$app_bundle/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -476,23 +564,23 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>pt-BR</string>
   <key>CFBundleDisplayName</key>
-  <string>Agents Swarm</string>
+  <string>${app_display_name}</string>
   <key>CFBundleExecutable</key>
-  <string>AgentsSwarm</string>
+  <string>${exec_name}</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>ai.hsnlabs.agents-swarm.desktop</string>
+  <string>${bundle_id}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Agents Swarm</string>
+  <string>${app_display_name}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>${APP_VERSION}</string>
+  <string>${app_version}</string>
   <key>CFBundleVersion</key>
-  <string>${APP_VERSION}</string>
+  <string>${app_version}</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key>
@@ -514,37 +602,71 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
 </plist>
 EOF
 
-echo -n "APPL????" > "$APP_BUNDLE/Contents/PkgInfo"
+  echo -n "APPL????" > "$app_bundle/Contents/PkgInfo"
+  /usr/bin/plutil -lint "$app_bundle/Contents/Info.plist" >/dev/null
+  /usr/bin/xattr -cr "$app_bundle" 2>/dev/null || true
+  /usr/bin/codesign --force --deep --sign - "$app_bundle" 2>/dev/null || true
+  touch "$app_bundle"
 
-# Validar Info.plist antes de assinar
-/usr/bin/plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
+  if [[ "$skip_dock" != "1" ]]; then
+    LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    if [[ -x "$LSREGISTER" ]]; then
+      "$LSREGISTER" -f "$app_bundle" 2>/dev/null || true
+    fi
 
-# Remover atributos estendidos/quarentena e aplicar assinatura ad-hoc para o macOS aceitar sem bloqueio
-/usr/bin/xattr -cr "$APP_BUNDLE" 2>/dev/null || true
-/usr/bin/codesign --force --deep --sign - "$APP_BUNDLE" 2>/dev/null || true
-touch "$APP_BUNDLE"
-
-# Atualizar registro no LaunchServices para limpar cache de ícone/estado no Finder e Dock
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [[ -x "$LSREGISTER" ]]; then
-  "$LSREGISTER" -f "$APP_BUNDLE" 2>/dev/null || true
-fi
-
-echo "✅ Aplicativo criado em: $APP_BUNDLE"
-
-if [[ "$WAS_RUNNING" -eq 1 && "$APP_BUNDLE" == "/Applications/Agents Swarm.app" ]]; then
-  open -a "$APP_BUNDLE" 2>/dev/null || true
-  echo "🔄 Instância aberta do Agents Swarm atualizada e reiniciada com sucesso."
-fi
-
-# 4. Se instalado em /Applications, adicionar ao Dock do macOS caso ainda não esteja lá e atualizar o cache visual do Dock
-if [[ "$APP_BUNDLE" == "/Applications/Agents Swarm.app" ]]; then
-  if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Agents%20Swarm.app"; then
-    defaults write com.apple.dock persistent-apps -array-add \
-      "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file:///Applications/Agents%20Swarm.app/</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"
-    echo "✅ Ícone do Agents Swarm adicionado automaticamente à sua barra de aplicativos (Dock)!"
-  else
-    echo "ℹ️  O ícone do Agents Swarm já está presente na sua barra de aplicativos (Dock)."
+    local encoded_name="${app_display_name// /%20}.app"
+    if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "$encoded_name"; then
+      defaults write com.apple.dock persistent-apps -array-add \
+        "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file:///Applications/${encoded_name}/</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"
+      echo "✅ Ícone do ${app_display_name} adicionado ao Dock!"
+    fi
   fi
-  killall Dock 2>/dev/null || true
+
+  echo "✅ ${app_display_name}.app instalado em: $app_bundle"
+}
+
+CUR_VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "2.0.0-alpha.1")"
+
+if [[ "$TARGET_EDITION" == *.app ]]; then
+  build_edition_app \
+    "alpha" \
+    "Agents Swarm Alpha" \
+    "AgentsSwarm" \
+    "ai.hsnlabs.agents-swarm.alpha" \
+    "http://127.0.0.1:5173" \
+    "🐝 ALPHA (:5173)" \
+    "$CUR_VER" \
+    "$TARGET_EDITION" \
+    "1"
+  exit 0
 fi
+
+# Remove legacy single "/Applications/Agents Swarm.app" if present so only Alpha and Playground remain
+if [[ -d "/Applications/Agents Swarm.app" ]]; then
+  killall "AgentsSwarm" 2>/dev/null || true
+  rm -rf "/Applications/Agents Swarm.app" 2>/dev/null || true
+fi
+
+if [[ "$TARGET_EDITION" == "alpha" || "$TARGET_EDITION" == "both" ]]; then
+  build_edition_app \
+    "alpha" \
+    "Agents Swarm Alpha" \
+    "AgentsSwarmAlpha" \
+    "ai.hsnlabs.agents-swarm.alpha" \
+    "http://127.0.0.1:5173" \
+    "🐝 ALPHA (:5173)" \
+    "$CUR_VER"
+fi
+
+if [[ "$TARGET_EDITION" == "playground" || "$TARGET_EDITION" == "both" ]]; then
+  build_edition_app \
+    "playground" \
+    "Agents Swarm Playground" \
+    "AgentsSwarmPlayground" \
+    "ai.hsnlabs.agents-swarm.playground" \
+    "http://127.0.0.1:5174" \
+    "🧪 PLAYGROUND (:5174)" \
+    "1.19.0-playground.1"
+fi
+
+killall Dock 2>/dev/null || true

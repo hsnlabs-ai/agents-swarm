@@ -1996,6 +1996,11 @@ export const HiveWorkspace: React.FC = () => {
       null
     : null;
 
+  const isPlaygroundEdition = appVersion.toLowerCase().includes("playground");
+  const editionDisplayName = isPlaygroundEdition
+    ? "Agents Swarm Playground"
+    : "Agents Swarm Alpha";
+
   return (
     <div className="hf-app-window" data-chrome="paper">
       {/* ====================================================================
@@ -2008,7 +2013,7 @@ export const HiveWorkspace: React.FC = () => {
             <span className="hf-dot min" />
             <span className="hf-dot max" />
           </div>
-          <span className="hf-window-context">Agents Swarm</span>
+          <span className="hf-window-context">{editionDisplayName}</span>
         </div>
       </header>
 
@@ -2032,7 +2037,9 @@ export const HiveWorkspace: React.FC = () => {
                   minWidth: 0,
                 }}
               >
-                <span className="hf-sidebar-brand-title">Agents Swarm</span>
+                <span className="hf-sidebar-brand-title">
+                  {isPlaygroundEdition ? "Swarm Playground" : "Swarm Alpha"}
+                </span>
                 <span
                   title={
                     gitSha
@@ -2048,9 +2055,13 @@ export const HiveWorkspace: React.FC = () => {
                     letterSpacing: "0.02em",
                     padding: "3px 6px",
                     borderRadius: 999,
-                    background: "rgba(82, 180, 253, 0.14)",
-                    color: "#52B4FD",
-                    border: "1px solid rgba(82, 180, 253, 0.28)",
+                    background: isPlaygroundEdition
+                      ? "rgba(245, 158, 11, 0.14)"
+                      : "rgba(16, 185, 129, 0.14)",
+                    color: isPlaygroundEdition ? "#F59E0B" : "#10B981",
+                    border: isPlaygroundEdition
+                      ? "1px solid rgba(245, 158, 11, 0.32)"
+                      : "1px solid rgba(16, 185, 129, 0.32)",
                     whiteSpace: "nowrap",
                     flexShrink: 0,
                   }}
@@ -2233,61 +2244,63 @@ export const HiveWorkspace: React.FC = () => {
                     marginTop: 2,
                   }}
                 >
-                  <button
-                    type="button"
-                    data-testid="sidebar-gardens-marketplace-btn"
-                    className={`hf-sidebar-link ${marketplaceModalOpen ? "is-active" : ""}`}
-                    onClick={() => setMarketplaceModalOpen(true)}
-                  >
-                    <span className="hf-sidebar-icon" aria-hidden="true">
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 18 18"
-                        fill="none"
-                      >
-                        <rect
-                          x="2.5"
-                          y="2.5"
-                          width="5.2"
-                          height="5.2"
-                          rx="1.2"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                        <rect
-                          x="10.3"
-                          y="2.5"
-                          width="5.2"
-                          height="5.2"
-                          rx="1.2"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                        <rect
-                          x="2.5"
-                          y="10.3"
-                          width="5.2"
-                          height="5.2"
-                          rx="1.2"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                        <rect
-                          x="10.3"
-                          y="10.3"
-                          width="5.2"
-                          height="5.2"
-                          rx="1.2"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                      </svg>
-                    </span>
-                    <span className="hf-sidebar-link-label">
-                      Gardens Marketplace
-                    </span>
-                  </button>
+                  {isPlaygroundEdition && (
+                    <button
+                      type="button"
+                      data-testid="sidebar-gardens-marketplace-btn"
+                      className={`hf-sidebar-link ${marketplaceModalOpen ? "is-active" : ""}`}
+                      onClick={() => setMarketplaceModalOpen(true)}
+                    >
+                      <span className="hf-sidebar-icon" aria-hidden="true">
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 18 18"
+                          fill="none"
+                        >
+                          <rect
+                            x="2.5"
+                            y="2.5"
+                            width="5.2"
+                            height="5.2"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                          <rect
+                            x="10.3"
+                            y="2.5"
+                            width="5.2"
+                            height="5.2"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                          <rect
+                            x="2.5"
+                            y="10.3"
+                            width="5.2"
+                            height="5.2"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                          <rect
+                            x="10.3"
+                            y="10.3"
+                            width="5.2"
+                            height="5.2"
+                            rx="1.2"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                          />
+                        </svg>
+                      </span>
+                      <span className="hf-sidebar-link-label">
+                        Gardens Marketplace
+                      </span>
+                    </button>
+                  )}
 
                   {gardens.map((g) => {
                     const isSelected =

@@ -40,6 +40,10 @@ class HiveSettings(BaseSettings):
     )
 
     # Core Security & Persistence
+    hive_edition: str = "alpha"  # "alpha" | "playground"
+    auto_start_campaign_on_boot: bool = False
+    enable_marketplace_homologation: bool = False
+    enable_sandbox_p2p_warmup: bool = False
     hive_env_file: str = ".env"
     hive_master_key: str = "dev-default-32-byte-secret-passphrase-for-hive"
     hive_api_key: str = ""
@@ -47,6 +51,8 @@ class HiveSettings(BaseSettings):
     hive_cors_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:8090,http://127.0.0.1:8090,"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "http://localhost:8091,http://127.0.0.1:8091,"
         "http://localhost:8000,http://127.0.0.1:8000"
     )
     honeycomb_db_path: str = "./data/honeycomb.sqlite3"
