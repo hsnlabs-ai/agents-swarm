@@ -1604,6 +1604,8 @@ def create_app(
                     interval_seconds=48.0,
                     max_waves=60,
                 )
+            with contextlib.suppress(Exception):
+                await marketplace_homologation_queue.restore_and_resume()
         else:
             existing_gardens = await hive_ledger.list_gardens()
             if not existing_gardens:
@@ -1624,7 +1626,7 @@ def create_app(
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await homeostasis_task
             with contextlib.suppress(Exception):
-                await marketplace_homologation_queue.stop()
+                await marketplace_homologation_queue.shutdown()
             with contextlib.suppress(Exception):
                 await hive_queen.stop_autonomous_campaign()
             with contextlib.suppress(Exception):
@@ -1993,7 +1995,7 @@ def create_app(
     ) -> dict[str, Any]:
         body = payload or {}
         return await marketplace_homologation_queue.start(
-            cadence_mode=str(body.get("cadence_mode") or "STEALTH_DRIP"),
+            cadence_mode=str(body.get("cadence_mode") or "PASSIVE_WA_SWEEP"),
             interval_seconds=(
                 float(body["interval_seconds"])
                 if body.get("interval_seconds") is not None
@@ -2034,6 +2036,18 @@ def create_app(
             access_barrier=str(body.get("access_barrier") or "ALL"),
             discovery_vector=str(body.get("discovery_vector") or "ALL"),
             respect_caps=bool(body.get("respect_caps", False)),
+        )
+
+    @app.post("/api/marketplace/homologation-queue/verify-batch")
+    async def post_marketplace_homologation_queue_verify_batch(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = payload or {}
+        return await marketplace_homologation_queue.verify_batch(
+            limit=int(body.get("limit") or 50),
+            sector=str(body.get("sector") or "ALL"),
+            access_barrier=str(body.get("access_barrier") or "ALL"),
+            discovery_vector=str(body.get("discovery_vector") or "ALL"),
         )
 
     @app.post("/api/scouts/incubate", response_model=ScoutRecord)

@@ -3678,3 +3678,16 @@ class HoneycombLedger:
             "promoted_to_homologated": bool(promote),
         }
 
+    async def get_marketplace_queue_state(self) -> dict[str, Any]:
+        """Return persisted MarketplaceHomologationQueue state from hive_config.settings_json."""
+        settings = await self.get_runtime_settings()
+        raw = settings.get("marketplace_homologation_queue_state")
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    async def save_marketplace_queue_state(self, state_dict: dict[str, Any]) -> None:
+        """Persist MarketplaceHomologationQueue state into hive_config.settings_json."""
+        await self.save_runtime_settings(
+            {"marketplace_homologation_queue_state": dict(state_dict)}
+        )
+
+

@@ -1436,16 +1436,36 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && pathname === "/api/contacts/check-exists") {
       const phone = normalizeDigits(url.searchParams.get("phone") || "");
       const sessionName = url.searchParams.get("session") || "maya";
+      const strictMode =
+        url.searchParams.get("strict") === "1" ||
+        url.searchParams.get("strict") === "true";
       const entry = getOrCreateSessionEntry(sessionName);
-      if (phone) {
+      if (phone && !strictMode) {
         recordContactedTarget(entry, phone);
       }
       if (entry.sock && entry.state === "CONNECTED" && phone) {
         try {
+          if (strictMode && typeof entry.sock.onWhatsApp === "function") {
+            const results = await entry.sock.onWhatsApp(phone);
+            const hit = Array.isArray(results) ? results[0] : null;
+            const verifiedExists = Boolean(hit && hit.exists);
+            const chatId = (hit && hit.jid) || `${phone}@s.whatsapp.net`;
+            if (verifiedExists) {
+              recordContactedTarget(entry, phone);
+            }
+            return sendJson(res, 200, {
+              numberExists: verifiedExists,
+              verifiedExists,
+              bridgeConnected: true,
+              chatId,
+            });
+          }
           const resolved = await resolveTargetJid(entry.sock, phone);
           recordContactedTarget(entry, resolved.digits);
           return sendJson(res, 200, {
             numberExists: true,
+            verifiedExists: true,
+            bridgeConnected: true,
             chatId: resolved.jid,
           });
         } catch {
@@ -1453,8 +1473,98 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return sendJson(res, 200, {
-        numberExists: true,
+        numberExists: !strictMode,
+        verifiedExists: false,
+        bridgeConnected: Boolean(entry.sock && entry.state === "CONNECTED"),
         chatId: `${phone}@s.whatsapp.net`,
+      });
+    }
+
+    // 7b. WAHA POST /api/contacts/check-batch (Passive USync batch existence check)
+    if (req.method === "POST" && pathname === "/api/contacts/check-batch") {
+      const body = await readJsonBody(req);
+      const sessionName = String(body.session || "bia");
+      const rawPhones = Array.isArray(body.phones) ? body.phones : [];
+      const phones = Array.from(
+        new Set(
+          rawPhones
+            .map((p) => normalizeDigits(String(p || "")))
+            .filter((p) => p.length >= 8)
+        )
+      );
+      const entry = getOrCreateSessionEntry(sessionName);
+      const bridgeConnected = Boolean(
+        entry.sock &&
+          entry.state === "CONNECTED" &&
+          typeof entry.sock.onWhatsApp === "function"
+      );
+      const resultsMap = {};
+      if (bridgeConnected && phones.length > 0) {
+        const chunkSize = 25;
+        for (let i = 0; i < phones.length; i += chunkSize) {
+          const chunk = phones.slice(i, i + chunkSize);
+          try {
+            const hits = await entry.sock.onWhatsApp(...chunk);
+            const hitByInput = new Map();
+            if (Array.isArray(hits)) {
+              for (const h of hits) {
+                if (!h) continue;
+                const jidDigits = normalizeDigits(
+                  String(h.jid || "").split("@")[0].split(":")[0]
+                );
+                if (jidDigits) {
+                  hitByInput.set(jidDigits, h);
+                }
+              }
+            }
+            for (const ph of chunk) {
+              // Match exact digits or Brazilian 8/9 digit mobile variants (prefix + last 8 digits)
+              let matchedHit = hitByInput.get(ph) || null;
+              if (!matchedHit && ph.length >= 10) {
+                const dddPrefix = ph.slice(0, 4);
+                const last8 = ph.slice(-8);
+                for (const [kDigits, hObj] of hitByInput.entries()) {
+                  if (
+                    kDigits.startsWith(dddPrefix) &&
+                    kDigits.slice(-8) === last8
+                  ) {
+                    matchedHit = hObj;
+                    break;
+                  }
+                }
+              }
+              const exists = Boolean(matchedHit && matchedHit.exists);
+              resultsMap[ph] = {
+                numberExists: exists,
+                verifiedExists: exists,
+                chatId:
+                  (matchedHit && matchedHit.jid) || `${ph}@s.whatsapp.net`,
+              };
+            }
+          } catch {
+            for (const ph of chunk) {
+              resultsMap[ph] = {
+                numberExists: false,
+                verifiedExists: false,
+                chatId: `${ph}@s.whatsapp.net`,
+              };
+            }
+          }
+        }
+      } else {
+        for (const ph of phones) {
+          resultsMap[ph] = {
+            numberExists: false,
+            verifiedExists: false,
+            chatId: `${ph}@s.whatsapp.net`,
+          };
+        }
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        bridgeConnected,
+        session: entry.scoutId,
+        results: resultsMap,
       });
     }
 

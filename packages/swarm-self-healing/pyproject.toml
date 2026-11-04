@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "swarm-self-healing"
-version = "1.21.0"
+version = "1.22.0"
 description = "Deterministic homeostasis, sub-5s hot failover, preventive heat cooldown, and resource circuit breakers for autonomous agent swarms."
 readme = "README.md"
 license = { text = "MIT" }
