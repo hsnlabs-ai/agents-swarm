@@ -5,43 +5,98 @@ from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, Field
-from swarm_self_healing.exceptions import (
-    CircuitBreakerTrippedError as CircuitBreakerTrippedError,
-)
-from swarm_self_healing.exceptions import (
-    GenAIQuotaExceededError as GenAIQuotaExceededError,
-)
-from swarm_self_healing.exceptions import (
-    ProxyAffinityMismatchError as ProxyAffinityMismatchError,
-)
-from swarm_self_healing.exceptions import (
-    ProxyBandwidthExceededError as ProxyBandwidthExceededError,
-)
-from swarm_self_healing.exceptions import (
-    SmsBalanceExhaustedError as SmsBalanceExhaustedError,
-)
-from swarm_self_healing.exceptions import (
-    StandbyPoolExhaustedError as StandbyPoolExhaustedError,
-)
-from swarm_self_healing.exceptions import (
-    SwarmSelfHealingError as SwarmSelfHealingError,
-)
-from swarm_self_healing.models import (
-    AffinityVerificationResult as AffinityVerificationResult,
-)
-from swarm_self_healing.models import (
-    AgentSurvivalProfile as AgentSurvivalProfile,
-)
-from swarm_self_healing.models import (
-    CircuitBreakerState,
-    ScoutState,
-)
-from swarm_self_healing.models import (
-    HomeostasisTickSummary as HomeostasisTickSummary,
-)
-from swarm_self_healing.models import (
-    NetworkFingerprint as NetworkFingerprint,
-)
+
+
+class SwarmSelfHealingError(Exception):
+    """Base exception for all Swarm Self-Healing operational failures."""
+
+
+class StandbyPoolExhaustedError(SwarmSelfHealingError):
+    """Raised when an active Agent fails and no STANDBY_READY replacement exists."""
+
+
+class CircuitBreakerTrippedError(SwarmSelfHealingError):
+    """Raised when an external resource threshold trips the Hive Circuit Breaker."""
+
+
+class ProxyAffinityMismatchError(SwarmSelfHealingError):
+    """Raised when an Agent's egress IP/ASN deviates from its immutable IdentityTriad."""
+
+
+class SmsBalanceExhaustedError(CircuitBreakerTrippedError):
+    """Raised when SMS activation balance falls below the required threshold."""
+
+
+class ProxyBandwidthExceededError(CircuitBreakerTrippedError):
+    """Raised when residential proxy bandwidth is exhausted or returns HTTP 402/407."""
+
+
+class GenAIQuotaExceededError(CircuitBreakerTrippedError):
+    """Raised when Google GenAI returns persistent 429 RESOURCE_EXHAUSTED."""
+
+
+class ScoutState(str, Enum):
+    """Lifecycle states for a Swarm Agent."""
+
+    INCUBATING = "INCUBATING"
+    WAX_COCOON = "INCUBATING"
+    SANDBOX_MATURING = "SANDBOX_MATURING"
+    STANDBY_READY = "STANDBY_READY"
+    ACTIVE_EXTERNAL = "ACTIVE_EXTERNAL"
+    QUARANTINED = "QUARANTINED"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "ScoutState | None":
+        if str(value).upper() == "WAX_COCOON":
+            return cls.INCUBATING
+        return None
+
+
+class CircuitBreakerState(str, Enum):
+    """States for the Resource Circuit Breaker."""
+
+    CLOSED = "CLOSED"
+    OPEN_PAUSED = "OPEN_PAUSED"
+
+
+class AffinityVerificationResult(str, Enum):
+    """Outcome of a pre-connection egress IP/ASN affinity verification."""
+
+    EXACT_MATCH = "EXACT_MATCH"
+    SUBNET_RENEWED = "SUBNET_RENEWED"
+
+
+class NetworkFingerprint(BaseModel):
+    """Observed egress network identity for an Agent."""
+
+    agent_id: str
+    bound_ip: str
+    bound_asn: str
+    current_ip: str | None = None
+    current_asn: str | None = None
+
+
+class AgentSurvivalProfile(BaseModel):
+    """Generic runtime health & survival telemetry for an autonomous agent."""
+
+    agent_id: str
+    state: ScoutState = ScoutState.WAX_COCOON
+    maturity_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    warmup_turns: int = Field(default=0, ge=0)
+    heat_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    checkpoint_alerts: int = Field(default=0, ge=0)
+
+
+class HomeostasisTickSummary(BaseModel):
+    """Summary of a single homeostasis maintenance cycle."""
+
+    active_count: int
+    standby_count: int
+    maturing_count: int
+    spawned_count: int
+    graduated_count: int
+    reclaimed_tasks_count: int = 0
+    circuit_breaker_state: CircuitBreakerState
 
 CANONICAL_SCOUT_SESSION_MAP: dict[str, str] = {
     "scout-001": "maya",

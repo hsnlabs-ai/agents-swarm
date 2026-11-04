@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agents-swarm"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 description = "Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -57,20 +57,7 @@ Issues = "https://github.com/hsnlabs-ai/agents-swarm/issues"
 [project.scripts]
 agents-swarm = "agents_swarm.server.app:run_cli"
 
-[tool.uv.sources]
-swarm-self-healing = { path = "packages/swarm-self-healing", editable = true }
-honeycomb-protocol = { path = "packages/honeycomb-protocol", editable = true }
-stigmergy-mesh = { path = "packages/stigmergy-mesh", editable = true }
-
 [project.optional-dependencies]
-ml = [
-    "sentence-transformers>=3.0.0",
-    "transformers>=4.40.0",
-    "torch>=2.2.0",
-]
-security = [
-    "garak>=0.9.0",
-]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
@@ -84,8 +71,9 @@ packages = ["agents_swarm"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-pythonpath = [".", "packages/swarm-self-healing", "packages/honeycomb-protocol", "packages/stigmergy-mesh/src"]
-testpaths = ["tests", "packages/swarm-self-healing/tests", "packages/stigmergy-mesh/tests"]
+pythonpath = ["."]
+testpaths = ["tests"]
+
 
 [tool.ruff]
 line-length = 100

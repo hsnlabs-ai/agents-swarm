@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.0.0-alpha.2] - 2026-11-04
+
+### Changed (`feat!`)
+- `feat(alpha)`: Complete Zero-Bloat Garden-Centric Architecture for **Agents Swarm Alpha (`2.0.0-alpha.2`)** while keeping **Agents Swarm Playground (`1.19.0-playground.1`)** untouched:
+  - **100% Garden-Centric UI**: Removed the `HIVE` macro section (`Queen's Chamber`, `Swarm`, and `Incubator`) from the sidebar; the app opens directly in `/gardens/sandbox` (or `/gardens/:id`) where Scout WhatsApp pairing, target bot configuration, 1-turn stage probes, 5-stage progressive campaigns, live conversation transcripts, and Inspector diagnostics operate in one unified view.
+  - **Physical Removal of Incubator & Credential Pool**: Deleted `IncubatorPanel.tsx`, `agents_swarm/incubator/`, `agents_swarm/identity/`, CPF Mod-11 generator, IMAP OTP scraper, synthetic Signal Double Ratchet steps, RPG XP bars, and `Wax Cocoon / Sandbox Warmup / Adult Recovery` boards.
+  - **Physical Removal of Gardens Marketplace**: Deleted `GardenMarketplaceModal.tsx`, `agents_swarm/catalog/`, the 342 corporate bots catalog, OSINT crawler, and background USync homologation loops; replaced with a clean inline modal (`New Garden`: Name, Target WhatsApp Number, Mission Description).
+  - **Physical Removal of LangGraph Studio Blueprint & Dual-Bee Verification**: Deleted `GardenLangGraphBlueprint.tsx` and `infer_langgraph_topology` in `inspector/analyzer.py`; replaced dual-bee (`1/2 Pioneer` + `2/2 Verify`) stage checks with direct 1-Scout empirical validation (`20%` per validated stage across the 5 stages).
+  - **Physical Removal of Auto-Modulation, Bandits & Heavy ML Dependencies**: Deleted `packages/stigmergy-mesh`, `packages/swarm-self-healing`, `packages/honeycomb-protocol`, `agents_swarm/embeddings.py`, `agents_swarm/garak_harness.py`, `agents_swarm/toxicity.py`, `agents_swarm/scheduler/`, `agents_swarm/sandbox/`, `agents_swarm/autofix.py`, thermal homeostasis loops, and UCB1 6-arm contextual bandits; stripped `sentence-transformers`, `transformers`, `torch`, and `garak` from `pyproject.toml`.
+
 ## [2.0.0-alpha.1] - 2026-11-04
 
 ### Added (`feat!`)

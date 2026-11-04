@@ -1,4 +1,4 @@
-"""Shared offline fixtures for the Agents Swarm pytest suite."""
+"""Shared offline fixtures for the Agents Swarm Alpha pytest suite."""
 
 from pathlib import Path
 
@@ -9,7 +9,6 @@ from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
 from agents_swarm.config import HiveSettings
 from agents_swarm.crypto import IdentityVault
 from agents_swarm.honeycomb.ledger import HoneycombLedger
-from agents_swarm.incubator.provisioner import IncubatorService
 
 
 @pytest.fixture(autouse=True)
@@ -28,14 +27,6 @@ def isolate_test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
     monkeypatch.setenv("LANGCHAIN_API_KEY", "")
-    monkeypatch.setenv(
-        "GENAI_MODEL_EMBEDDING",
-        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
-    )
-    monkeypatch.setenv(
-        "LOCAL_EMBEDDING_MODEL",
-        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
-    )
 
 
 @pytest.fixture
@@ -54,11 +45,9 @@ def hive_settings(tmp_path: Path) -> HiveSettings:
         lu_magalu_whatsapp_number="",
         gcp_project_id="",
         gemini_api_key="",
-        target_active_scouts=5,
-        min_active_scouts=3,
-        max_active_scouts=30,
-        sandbox_min_age_hours=72,
-        sandbox_min_turns=40,
+        target_active_scouts=3,
+        min_active_scouts=1,
+        max_active_scouts=8,
     )
 
 
@@ -80,33 +69,18 @@ async def temp_honeycomb_ledger(hive_settings: HiveSettings) -> HoneycombLedger:
 
 
 @pytest.fixture
-def incubator_service(
-    temp_honeycomb_ledger: HoneycombLedger,
-    identity_vault: IdentityVault,
-    hive_settings: HiveSettings,
-) -> IncubatorService:
-    """Return an IncubatorService bound to the temporary HoneycombLedger."""
-    return IncubatorService(
-        ledger=temp_honeycomb_ledger,
-        vault=identity_vault,
-        settings=hive_settings,
-    )
-
-
-@pytest.fixture
-def simulated_transport(incubator_service: IncubatorService) -> SimulatedGardenTransport:
-    """Return a deterministic offline SimulatedGardenTransport guarded by IncubatorService."""
-    return SimulatedGardenTransport(incubator=incubator_service)
+def simulated_transport() -> SimulatedGardenTransport:
+    """Return a deterministic offline SimulatedGardenTransport."""
+    return SimulatedGardenTransport()
 
 
 @pytest.fixture
 def queen_and_services(
     temp_honeycomb_ledger: HoneycombLedger,
-    incubator_service: IncubatorService,
     simulated_transport: SimulatedGardenTransport,
     hive_settings: HiveSettings,
 ):
-    """Return (QueenController, HoneycombLedger, IncubatorService, ScoutAgentRuntime) for protocol tests."""
+    """Return (QueenController, HoneycombLedger, None, ScoutAgentRuntime) for protocol tests."""
     from agents_swarm.queen.controller import QueenController
     from agents_swarm.scouts.graph import ScoutAgentRuntime
 
@@ -118,8 +92,7 @@ def queen_and_services(
     )
     queen = QueenController(
         ledger=temp_honeycomb_ledger,
-        incubator=incubator_service,
         settings=hive_settings,
         scout_runtime=scout_runtime,
     )
-    return queen, temp_honeycomb_ledger, incubator_service, scout_runtime
+    return queen, temp_honeycomb_ledger, None, scout_runtime

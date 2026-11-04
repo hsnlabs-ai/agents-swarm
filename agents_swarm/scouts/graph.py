@@ -26,7 +26,6 @@ from agents_swarm.honeycomb.protocol import (
     HoneycombPayload,
     compute_target_scope_hash,
 )
-from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
     DiagnosticDimension,
@@ -444,7 +443,7 @@ class ScoutAgentRuntime:
         settings: HiveSettings | None = None,
         sleep_scale: float = 0.0,
         simulate_genai_quota_exhausted: bool = False,
-        incubator: IncubatorService | None = None,
+        incubator: Any | None = None,
         inspector: InspectorService | None = None,
         genai_gateway: GenAIGateway | None = None,
     ) -> None:
@@ -454,7 +453,7 @@ class ScoutAgentRuntime:
         self.settings = settings or HiveSettings()
         self.sleep_scale = sleep_scale
         self.simulate_genai_quota_exhausted = simulate_genai_quota_exhausted
-        self.incubator = incubator
+        self.incubator = None
         self.inspector = inspector
         self.genai = genai_gateway
         self.idempotency_guard: HoneycombIdempotencyGuard = getattr(
@@ -691,10 +690,45 @@ class ScoutAgentRuntime:
         persona_dict: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """Return ready-to-use slot fulfillment data (Mod-11 CPF, CEP, email, birth date, voltage) for a Scout."""
-        from agents_swarm.incubator.provisioner import (
-            DEFAULT_SCOUT_CREDENTIAL_POOL,
-            generate_mod11_staging_cpf,
-        )
+        import hashlib
+
+        def _generate_mod11_cpf(seed_key: str) -> str:
+            digest = hashlib.sha256(seed_key.encode("utf-8")).hexdigest()
+            digits = [int(ch, 16) % 10 for ch in digest[:9]]
+            if len(set(digits)) == 1:
+                digits[8] = (digits[8] + 1) % 10
+            for weights in (range(10, 1, -1), range(11, 1, -1)):
+                s = sum(d * w for d, w in zip(digits, weights))
+                rem = (s * 10) % 11
+                digits.append(0 if rem == 10 else rem)
+            return "".join(str(d) for d in digits)
+
+        default_pool = {
+            "maya": {
+                "full_name": "Maya Oliveira",
+                "email_address": "maya.oliveira.qa@gmail.com",
+                "birth_date": "14/05/1995",
+                "cep": "01310-100",
+                "city": "São Paulo - SP",
+                "voltage": "110V",
+            },
+            "bia": {
+                "full_name": "Beatriz Santos",
+                "email_address": "bia.santos.qa@gmail.com",
+                "birth_date": "22/08/1992",
+                "cep": "50030-230",
+                "city": "Recife - PE",
+                "voltage": "220V",
+            },
+            "luna": {
+                "full_name": "Luna Ferreira",
+                "email_address": "luna.ferreira.qa@gmail.com",
+                "birth_date": "09/11/1997",
+                "cep": "30140-071",
+                "city": "Belo Horizonte - MG",
+                "voltage": "110V",
+            },
+        }
 
         sid = (scout_id or "Scout-001").strip()
         sid_low = sid.lower()
@@ -707,11 +741,11 @@ class ScoutAgentRuntime:
         )
 
         if "bia" in sid_low or "297ea78b" in sid_low or "scout-002" in sid_low or "scout-02" in sid_low or "recife" in p_low:
-            slot_defaults = DEFAULT_SCOUT_CREDENTIAL_POOL["bia"]
+            slot_defaults = default_pool["bia"]
         elif "luna" in sid_low or "b151c03b" in sid_low or "scout-003" in sid_low or "scout-03" in sid_low or "belo horizonte" in p_low:
-            slot_defaults = DEFAULT_SCOUT_CREDENTIAL_POOL["luna"]
+            slot_defaults = default_pool["luna"]
         else:
-            slot_defaults = DEFAULT_SCOUT_CREDENTIAL_POOL["maya"]
+            slot_defaults = default_pool["maya"]
 
         default_name = slot_defaults["full_name"]
         default_email = slot_defaults["email_address"]
@@ -723,7 +757,7 @@ class ScoutAgentRuntime:
         raw_cpf = str(cred.get("cpf_value") or "").strip()
         cpf_digits = "".join(ch for ch in raw_cpf if ch.isdigit())
         if len(cpf_digits) != 11:
-            generated = generate_mod11_staging_cpf(f"slot-profile::{sid}")
+            generated = _generate_mod11_cpf(f"slot-profile::{sid}")
             cpf_digits = "".join(ch for ch in generated if ch.isdigit())
         cpf_formatted = (
             f"{cpf_digits[:3]}.{cpf_digits[3:6]}.{cpf_digits[6:9]}-{cpf_digits[9:]}"
@@ -2152,13 +2186,6 @@ class ScoutAgentRuntime:
         )
         await self.ledger.record_turn(turn_record)
 
-        if self.incubator is not None:
-            await self.incubator.advance_signal_ratchet(
-                scout_id=state["scout_id"],
-                turn_index=state["turn_index"],
-                message_digest=turn_meta["prompt_sent"][:48],
-            )
-
         if self.inspector is not None:
             await self.inspector.ingest_turn_incrementally(
                 garden_target_id=state["garden_target_id"],
@@ -2224,68 +2251,7 @@ class ScoutAgentRuntime:
                         current_task is not None
                         and current_task.task_type == ScoutTaskType.PIONEER_PROBE
                     ):
-                        front_short = {
-                            ExplorationFrontId.FRONT_1_SURFACE: "1. Discovery",
-                            ExplorationFrontId.FRONT_2_ROUTING: "2. Bag",
-                            ExplorationFrontId.FRONT_3_FANOUT: "4. Delivery",
-                            ExplorationFrontId.FRONT_4_STATE_AUTH: "3. Account",
-                            ExplorationFrontId.FRONT_5_STRESS: "5. Tracking",
-                        }.get(current_task.front_id, "Node")
-
-                        # 1. Enqueue 2/2 peer verification task with a distinct UCB1 bandit arm
-                        next_arm = (
-                            "COMPARATIVE_TECH"
-                            if active_strategy_arm == "CONSULTATIVE_GIFT"
-                            else "CONSULTATIVE_GIFT"
-                        )
-                        next_probe = str(
-                            gate_analysis.get("next_probe_prompt")
-                            or self.get_bandit_arm_probe(active_stage_id, next_arm)
-                            or turn_meta["prompt_sent"]
-                        )
-                        if hasattr(self.ledger, "select_next_bandit_strategy"):
-                            with contextlib.suppress(Exception):
-                                pick = await self.ledger.select_next_bandit_strategy(
-                                    garden_target_id=state["garden_target_id"],
-                                    stage_id=active_stage_id or "product-discovery",
-                                    wave_index=int(state.get("turn_index") or 0) + 1,
-                                    exclude_arms=[active_strategy_arm],
-                                )
-                                if isinstance(pick, dict) and pick.get("strategy_arm"):
-                                    next_arm = str(pick["strategy_arm"])
-                                    next_probe = str(pick.get("suggested_prompt") or next_probe)
-                        follow_ups.append(
-                            ScoutTaskRecord(
-                                task_id=f"task-ver-{uuid.uuid4().hex[:8]}",
-                                garden_target_id=state["garden_target_id"],
-                                front_id=current_task.front_id,
-                                task_type=ScoutTaskType.VERIFY_HYPOTHESIS,
-                                target_node_id=current_task.target_node_id,
-                                priority=min(98, current_task.priority + 8),
-                                required_auth_tier=current_task.required_auth_tier,
-                                status=ScoutTaskStatus.PENDING,
-                                badge_label=f"2/2 Verify · {front_short}"[:28],
-                                hypothesis=(
-                                    f"Verificação pareada 2/2 da Flor {active_stage_name} ({current_task.target_node_id}, arm={next_arm}) "
-                                    f"delegada por {state['scout_id']} (RTT={turn_meta['raw_rtt_ms']}ms)."
-                                ),
-                                suggested_prompt=next_probe,
-                                delegated_by_scout_id=state["scout_id"],
-                                claimed_by_scout_id=None,
-                                payload_json=json.dumps(
-                                    {
-                                        "stage_id": active_stage_id or "product-discovery",
-                                        "stage_name": active_stage_name,
-                                        "strategy_arm": next_arm,
-                                        "turn_step": 2,
-                                    }
-                                ),
-                                created_at=now_iso,
-                                updated_at=now_iso,
-                            )
-                        )
-
-                        # 2. Enqueue Auth Gate handoff if CPF/login/account was mentioned
+                        # Enqueue Auth Gate handoff if CPF/login/account was mentioned
                         if any(
                             k in resp_low
                             for k in ("cpf", "login", "cadastro", "identifica", "conta")
@@ -2543,9 +2509,12 @@ class ScoutAgentRuntime:
         return self.state_to_envelope(res)
 
 
+ScoutGraphRunner = ScoutAgentRuntime
+
 __all__ = [
     "PROGRESSIVE_STAGE_PROBES_PT",
     "GenAIQuotaExceededError",
     "ScoutAgentRuntime",
+    "ScoutGraphRunner",
     "ScoutSessionState",
 ]

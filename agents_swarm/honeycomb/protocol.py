@@ -419,19 +419,3 @@ class HoneycombEnvelope(BaseModel):
             or item in self.payload.properties
         )
 
-
-try:
-    from honeycomb_protocol.protocol import (  # noqa: F401
-        DEFAULT_PROTOCOL_VERSION,
-        HONEYCOMB_PROTOCOL_VERSION,
-        HoneycombEdge,
-        HoneycombEnvelope,
-        HoneycombEnvelopeHeader,
-        HoneycombPayload,
-        compute_target_scope_hash,
-        generate_resume_token,
-        parse_resume_token,
-        utc_now_iso,
-    )
-except ImportError:
-    pass
