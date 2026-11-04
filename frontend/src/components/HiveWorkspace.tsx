@@ -1996,6 +1996,8 @@ export const HiveWorkspace: React.FC = () => {
       null
     : null;
 
+  const editionDisplayName = "Agents Swarm Playground";
+
   return (
     <div className="hf-app-window" data-chrome="paper">
       {/* ====================================================================
@@ -2008,7 +2010,7 @@ export const HiveWorkspace: React.FC = () => {
             <span className="hf-dot min" />
             <span className="hf-dot max" />
           </div>
-          <span className="hf-window-context">Agents Swarm</span>
+          <span className="hf-window-context">{editionDisplayName}</span>
         </div>
       </header>
 
@@ -2032,7 +2034,7 @@ export const HiveWorkspace: React.FC = () => {
                   minWidth: 0,
                 }}
               >
-                <span className="hf-sidebar-brand-title">Agents Swarm</span>
+                <span className="hf-sidebar-brand-title">Swarm Playground</span>
                 <span
                   title={
                     gitSha
@@ -2048,9 +2050,9 @@ export const HiveWorkspace: React.FC = () => {
                     letterSpacing: "0.02em",
                     padding: "3px 6px",
                     borderRadius: 999,
-                    background: "rgba(82, 180, 253, 0.14)",
-                    color: "#52B4FD",
-                    border: "1px solid rgba(82, 180, 253, 0.28)",
+                    background: "rgba(245, 158, 11, 0.14)",
+                    color: "#F59E0B",
+                    border: "1px solid rgba(245, 158, 11, 0.32)",
                     whiteSpace: "nowrap",
                     flexShrink: 0,
                   }}

@@ -47,6 +47,8 @@ class HiveSettings(BaseSettings):
     hive_cors_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:8090,http://127.0.0.1:8090,"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "http://localhost:8091,http://127.0.0.1:8091,"
         "http://localhost:8000,http://127.0.0.1:8000"
     )
     honeycomb_db_path: str = "./data/honeycomb.sqlite3"
