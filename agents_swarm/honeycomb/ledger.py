@@ -181,9 +181,22 @@ class HoneycombLedger:
                     "ALTER TABLE missions ADD COLUMN paused_at TEXT DEFAULT NULL;",
                     "ALTER TABLE turns ADD COLUMN toxic_score REAL NOT NULL DEFAULT 0.0;",
                     "ALTER TABLE turns ADD COLUMN toxic_labels TEXT NOT NULL DEFAULT '[]';",
+                    "ALTER TABLE turns ADD COLUMN inbound_message_type TEXT NOT NULL DEFAULT 'text';",
+                    "ALTER TABLE turns ADD COLUMN interactive_elements_json TEXT NOT NULL DEFAULT '[]';",
+                    "ALTER TABLE turns ADD COLUMN blocker_type TEXT NOT NULL DEFAULT 'NONE';",
+                    "ALTER TABLE turns ADD COLUMN unblock_action_taken TEXT NOT NULL DEFAULT '';",
                 ):
                     with contextlib.suppress(aiosqlite.Error):
                         await conn.execute(alter_sql)
+                with contextlib.suppress(aiosqlite.Error):
+                    await conn.execute(
+                        """
+                        DELETE FROM garden_nodes
+                        WHERE canonical_response_sample LIKE '[WAHA DELIVERED%'
+                           OR canonical_response_sample LIKE '[WhatsApp Bridge Timeout%'
+                           OR canonical_response_sample LIKE '[Aguardando resposta WhatsApp%';
+                        """
+                    )
                 await conn.execute("PRAGMA journal_mode=WAL;")
                 await conn.execute("PRAGMA wal_autocheckpoint=1000;")
                 await conn.execute("PRAGMA journal_size_limit=67108864;")
@@ -1570,8 +1583,10 @@ class HoneycombLedger:
                         turn_id, mission_id, scout_id, turn_index,
                         prompt_sent, response_received, ws_ping_ms, raw_rtt_ms,
                         net_inference_ms, input_tokens_est, output_tokens_est, timestamp,
-                        toxic_score, toxic_labels
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        toxic_score, toxic_labels,
+                        inbound_message_type, interactive_elements_json,
+                        blocker_type, unblock_action_taken
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         turn.turn_id,
@@ -1588,6 +1603,10 @@ class HoneycombLedger:
                         turn.timestamp,
                         float(turn.toxic_score),
                         json.dumps(turn.toxic_labels, ensure_ascii=False),
+                        str(turn.inbound_message_type or "text"),
+                        json.dumps(turn.interactive_elements, ensure_ascii=False),
+                        str(turn.blocker_type or "NONE"),
+                        str(turn.unblock_action_taken or ""),
                     ),
                 )
                 await conn.execute(
@@ -2688,6 +2707,17 @@ class HoneycombLedger:
                 parsed_labels = []
         except Exception:
             parsed_labels = []
+        raw_interactive = (
+            row["interactive_elements_json"]
+            if "interactive_elements_json" in keys
+            else "[]"
+        )
+        try:
+            parsed_interactive = json.loads(raw_interactive or "[]")
+            if not isinstance(parsed_interactive, list):
+                parsed_interactive = []
+        except Exception:
+            parsed_interactive = []
         return TurnRecord(
             turn_id=row["turn_id"],
             mission_id=row["mission_id"],
@@ -2703,7 +2733,125 @@ class HoneycombLedger:
             timestamp=row["timestamp"],
             toxic_score=float(row["toxic_score"]) if "toxic_score" in keys else 0.0,
             toxic_labels=[str(x) for x in parsed_labels],
+            inbound_message_type=(
+                str(row["inbound_message_type"] or "text")
+                if "inbound_message_type" in keys
+                else "text"
+            ),
+            interactive_elements=[
+                x for x in parsed_interactive if isinstance(x, dict)
+            ],
+            blocker_type=(
+                str(row["blocker_type"] or "NONE")
+                if "blocker_type" in keys
+                else "NONE"
+            ),
+            unblock_action_taken=(
+                str(row["unblock_action_taken"] or "")
+                if "unblock_action_taken" in keys
+                else ""
+            ),
         )
+
+    async def record_blocker_learning(
+        self,
+        *,
+        garden_target_id: str,
+        blocker_type: str,
+        blocker_signature: str,
+        unblock_reply_text: str,
+        interactive_options: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Persist or increment a learned conversational gate/blocker resolution for a Garden."""
+        now_iso = _utc_now_iso()
+        learning_id = f"blk-{uuid.uuid4().hex[:10]}"
+        options_json = json.dumps(interactive_options or [], ensure_ascii=False)
+        sig = (blocker_signature or "")[:320]
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                await conn.execute(
+                    """
+                    INSERT INTO garden_blocker_learnings (
+                        learning_id, garden_target_id, blocker_type, blocker_signature,
+                        interactive_options_json, unblock_reply_text, success_count,
+                        last_seen_at, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    ON CONFLICT(garden_target_id, blocker_type, unblock_reply_text)
+                    DO UPDATE SET
+                        success_count = garden_blocker_learnings.success_count + 1,
+                        blocker_signature = excluded.blocker_signature,
+                        interactive_options_json = CASE
+                            WHEN excluded.interactive_options_json != '[]'
+                            THEN excluded.interactive_options_json
+                            ELSE garden_blocker_learnings.interactive_options_json
+                        END,
+                        last_seen_at = excluded.last_seen_at
+                    """,
+                    (
+                        learning_id,
+                        garden_target_id,
+                        blocker_type,
+                        sig,
+                        options_json,
+                        unblock_reply_text,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return {
+            "garden_target_id": garden_target_id,
+            "blocker_type": blocker_type,
+            "blocker_signature": sig,
+            "unblock_reply_text": unblock_reply_text,
+            "last_seen_at": now_iso,
+        }
+
+    async def get_blocker_learnings(
+        self, garden_target_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Return learned blocker/gate resolutions, optionally filtered by garden_target_id."""
+        async with self._read_conn() as conn:
+            if garden_target_id:
+                cursor = await conn.execute(
+                    """
+                    SELECT * FROM garden_blocker_learnings
+                    WHERE garden_target_id = ?
+                    ORDER BY success_count DESC, last_seen_at DESC
+                    """,
+                    (garden_target_id,),
+                )
+            else:
+                cursor = await conn.execute(
+                    """
+                    SELECT * FROM garden_blocker_learnings
+                    ORDER BY success_count DESC, last_seen_at DESC
+                    """
+                )
+            rows = await cursor.fetchall()
+            result: list[dict[str, Any]] = []
+            for r in rows:
+                try:
+                    opts = json.loads(r["interactive_options_json"] or "[]")
+                except Exception:
+                    opts = []
+                result.append(
+                    {
+                        "learning_id": r["learning_id"],
+                        "garden_target_id": r["garden_target_id"],
+                        "blocker_type": r["blocker_type"],
+                        "blocker_signature": r["blocker_signature"],
+                        "interactive_options": opts,
+                        "unblock_reply_text": r["unblock_reply_text"],
+                        "success_count": int(r["success_count"]),
+                        "last_seen_at": r["last_seen_at"],
+                        "created_at": r["created_at"],
+                    }
+                )
+            return result
 
     @staticmethod
     def _row_to_garden(row: aiosqlite.Row) -> GardenRecord:
