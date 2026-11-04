@@ -108,9 +108,9 @@ fi
 echo "🔨 [5/6] Compilando Frontend Stable (vite build)..."
 (cd "$STABLE_DIR/frontend" && "$NPM_BIN" run build --silent)
 
-if [[ "$MAC_APP_CHANGED" -eq 1 && -d "/Applications/Agents Swarm.app" ]]; then
-  echo "🍎 Atualizando binário do aplicativo nativo (/Applications/Agents Swarm.app)..."
-  "$DEV_DIR/scripts/install_mac_app.sh" || true
+if [[ "$MAC_APP_CHANGED" -eq 1 && ( -d "/Applications/Agents Swarm Alpha.app" || -d "/Applications/Agents Swarm Playground.app" || -d "/Applications/Agents Swarm.app" ) ]]; then
+  echo "🍎 Atualizando binários dos aplicativos nativos (Agents Swarm Alpha.app & Agents Swarm Playground.app)..."
+  "$DEV_DIR/scripts/install_mac_app.sh" both || true
 fi
 
 # 5. Restart Backend (:8090) and Frontend (:5173) — keep Bridge (:3001) untouched unless needed

@@ -1085,7 +1085,11 @@ def create_app(
                 pass
 
         primary_production_aliases = {"maya", "bia", "luna"}
-        cpf_authenticated_aliases = {"maya", "bia", "luna"}
+        cpf_authenticated_aliases = (
+            {"maya", "bia", "luna", "nina", "flora", "iris", "aurora", "clara"}
+            if str(cfg.hive_edition).lower() == "alpha"
+            else {"maya", "bia", "luna"}
+        )
         try:
             default_wa_by_alias: dict[str, str] = json.loads(
                 os.environ.get("SCOUT_WA_NUMBERS_JSON", "{}") or "{}"
@@ -1593,7 +1597,10 @@ def create_app(
             else:
                 await _sync_live_whatsapp_hive(reset_stages=False)
                 await hive_ledger.run_wal_checkpoint("RESTART")
-            if str(cfg.transport_mode).upper() == "LIVE_WHATSAPP":
+            if (
+                cfg.auto_start_campaign_on_boot
+                and str(cfg.transport_mode).upper() == "LIVE_WHATSAPP"
+            ):
                 target_num = (
                     cfg.target_whatsapp_number
                     or cfg.lu_magalu_whatsapp_number
@@ -1604,8 +1611,9 @@ def create_app(
                     interval_seconds=48.0,
                     max_waves=60,
                 )
-            with contextlib.suppress(Exception):
-                await marketplace_homologation_queue.restore_and_resume()
+            if cfg.enable_marketplace_homologation:
+                with contextlib.suppress(Exception):
+                    await marketplace_homologation_queue.restore_and_resume()
         else:
             existing_gardens = await hive_ledger.list_gardens()
             if not existing_gardens:
@@ -1693,6 +1701,7 @@ def create_app(
         build_id = f"{boot_epoch_ms}-{dist_mtime_ns}"
         return {
             "version": __version__,
+            "edition": cfg.hive_edition,
             "git_sha": boot_git_sha,
             "build_id": build_id,
             "boot_time": boot_time_iso,

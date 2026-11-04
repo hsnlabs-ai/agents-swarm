@@ -1066,7 +1066,23 @@ class QueenController:
     ) -> None:
         """Continuously run the deterministic homeostasis tick at settings.homeostasis_interval_s."""
         while stop_event is None or not stop_event.is_set():
-            await self.run_homeostasis_tick()
+            if (
+                str(self.settings.hive_edition).lower() == "alpha"
+                and not self.settings.enable_sandbox_p2p_warmup
+            ):
+                self._tick_counter += 1
+                await self.ledger.reclaim_expired_scout_tasks(
+                    stale_fallback_s=self.settings.task_lease_ttl_s
+                )
+                if (
+                    self._tick_counter == 1
+                    or self._tick_counter
+                    % max(1, self.settings.wal_checkpoint_interval_ticks)
+                    == 0
+                ):
+                    await self.ledger.run_wal_checkpoint("RESTART")
+            else:
+                await self.run_homeostasis_tick()
             await asyncio.sleep(self.settings.homeostasis_interval_s)
 
     def _build_queen_deep_graph(self) -> Any:
