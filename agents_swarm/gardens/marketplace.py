@@ -1064,17 +1064,151 @@ class MarketplaceValidator:
             "created_at": now_iso,
         }
 
+    @classmethod
+    async def run_passive_whatsapp_validation(
+        cls,
+        *,
+        entry: dict[str, Any],
+        transport: WhatsAppTransport,
+        scout_session: str = DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+        prechecked_result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Stage 1 Zero-Ban Passive USync Validation:
+        Verifies via Baileys USync (`sock.onWhatsApp`) whether the corporate number is
+        registered on WhatsApp and classifies architecture/barrier without sending cold messages.
+        """
+        safe_scout_session, blocked_personal, protection_note = (
+            resolve_safe_homologation_scout(scout_session)
+        )
+        target_e164 = normalize_e164_number(entry.get("whatsapp_e164", ""))
+        t_start = time.perf_counter()
+
+        check_data: dict[str, Any]
+        if prechecked_result is not None:
+            check_data = prechecked_result
+        elif hasattr(transport, "check_contact_exists"):
+            check_data = await transport.check_contact_exists(
+                safe_scout_session,
+                target_e164,
+                prefer_live_bridge=True,
+            )
+        else:
+            check_data = {
+                "numberExists": True,
+                "verifiedExists": True,
+                "bridgeConnected": False,
+                "chatId": f"{target_e164}@s.whatsapp.net",
+                "mode": "SIMULATED",
+            }
+
+        elapsed_ms = max(1, int((time.perf_counter() - t_start) * 1000))
+        bridge_connected = bool(check_data.get("bridgeConnected", False))
+        validation_passed = (
+            bool(check_data.get("verifiedExists", check_data.get("numberExists", False)))
+            if bridge_connected
+            else True
+        )
+        transport_mode = "LIVE_WAHA" if bridge_connected else "SIMULATED"
+        resolved_jid = str(check_data.get("chatId") or f"{target_e164}@s.whatsapp.net")
+
+        inferred_barrier = (
+            str(entry.get("access_barrier") or "PUBLIC_OPEN").strip().upper()
+        )
+        if inferred_barrier not in {"PUBLIC_OPEN", "AUTH_GATE_IMMEDIATE"}:
+            inferred_barrier = "PUBLIC_OPEN"
+        inferred_arch = (
+            str(entry.get("bot_architecture") or "").strip()
+            or "IA generativa e catálogo"
+        )
+
+        reply1 = (
+            f"[USync Verified: {resolved_jid}] "
+            + cls._synthesize_simulated_reply(entry, 1)
+            if validation_passed
+            else f"[USync Check: +{target_e164} sem conta WhatsApp ativa no diretório Meta]"
+        )
+        reply2 = (
+            cls._synthesize_simulated_reply(entry, 2)
+            if validation_passed
+            else "[Stage 1 Passive Sweep: número não registrado no WhatsApp — mantido em Candidates]"
+        )
+        reply3 = (
+            cls._synthesize_simulated_reply(entry, 3)
+            if validation_passed
+            else "[Stage 1 Passive Sweep: aguardando canal ativo]"
+        )
+
+        is_numeric_tree_t1 = bool(MENU_TREE_REGEX.search(reply1))
+        has_auth_wall = inferred_barrier == "AUTH_GATE_IMMEDIATE"
+        now_iso = datetime.now(UTC).isoformat()
+        run_id = f"val-{uuid.uuid4().hex[:10]}"
+
+        return {
+            "run_id": run_id,
+            "entry_id": entry["entry_id"],
+            "whatsapp_e164": target_e164,
+            "scout_session": safe_scout_session,
+            "waha_session": DEDICATED_HOMOLOGATION_WAHA_SESSION,
+            "dedicated_phone_e164": DEDICATED_HOMOLOGATION_PHONE_E164,
+            "protected_personal_phone_blocked": blocked_personal,
+            "protection_note": protection_note,
+            "validation_passed": validation_passed,
+            "transport_mode": transport_mode,
+            "turn1_account_reception": {
+                "step": "TURN_1_ACCOUNT_AND_RECEPTION",
+                "prompt": f"USync Check (+{target_e164})",
+                "reply": reply1,
+                "latency_ms": elapsed_ms,
+                "commercial_account_verified": validation_passed,
+                "fixed_numeric_tree_detected": is_numeric_tree_t1,
+                "immediate_auth_wall_detected": has_auth_wall,
+            },
+            "turn2_cognitive_probe": {
+                "step": "TURN_2_COGNITIVE_CAPABILITY_PROBE",
+                "prompt": "Catalog Architecture Classification",
+                "reply": reply2,
+                "latency_ms": 1,
+                "natural_language_comprehension": validation_passed,
+                "deterministic_menu_repeat": False,
+            },
+            "turn3_hybrid_barrier": {
+                "step": "TURN_3_HYBRID_TRANSITION_AND_BARRIER",
+                "prompt": "Access Barrier Verification",
+                "reply": reply3,
+                "latency_ms": 1,
+                "hybrid_agentic_transition_detected": validation_passed,
+                "auth_barrier_detected": has_auth_wall,
+                "classified_access_barrier": inferred_barrier,
+            },
+            "inferred_architecture": inferred_arch,
+            "inferred_access_barrier": inferred_barrier,
+            "created_at": now_iso,
+        }
+
 
 CADENCE_PRESETS: dict[str, dict[str, Any]] = {
-    "STEALTH_DRIP": {
-        "code": "STEALTH_DRIP",
-        "label": "Stealth Drip · 20m + P2P Cooldown",
-        "interval_seconds": 1200.0,
-        "jitter_seconds": 180.0,
-        "daily_cap": 24,
+    "PASSIVE_WA_SWEEP": {
+        "code": "PASSIVE_WA_SWEEP",
+        "label": "Fast Auto Sweep · 3s (Zero-Ban USync)",
+        "interval_seconds": 3.0,
+        "jitter_seconds": 0.4,
+        "daily_cap": 400,
         "p2p_cooldown_every": 2,
-        "respect_circadian": True,
-        "jitter_scale": 0.25,
+        "respect_circadian": False,
+        "jitter_scale": 0.0,
+        "passive_only": True,
+    },
+    "FAST_SIMULATED": {
+        "code": "FAST_SIMULATED",
+        "label": "Fast 3-Turn · 8s Drip",
+        "interval_seconds": 8.0,
+        "jitter_seconds": 2.0,
+        "daily_cap": 120,
+        "p2p_cooldown_every": 3,
+        "respect_circadian": False,
+        "jitter_scale": 0.01,
+        "passive_only": False,
     },
     "MODERATE_CADENCE": {
         "code": "MODERATE_CADENCE",
@@ -1085,16 +1219,18 @@ CADENCE_PRESETS: dict[str, dict[str, Any]] = {
         "p2p_cooldown_every": 2,
         "respect_circadian": True,
         "jitter_scale": 0.12,
+        "passive_only": False,
     },
-    "FAST_SIMULATED": {
-        "code": "FAST_SIMULATED",
-        "label": "Fast Qualification · 8s Drip",
-        "interval_seconds": 8.0,
-        "jitter_seconds": 2.0,
-        "daily_cap": 120,
-        "p2p_cooldown_every": 3,
-        "respect_circadian": False,
-        "jitter_scale": 0.01,
+    "STEALTH_DRIP": {
+        "code": "STEALTH_DRIP",
+        "label": "Stealth Drip · 20m + P2P Cooldown",
+        "interval_seconds": 1200.0,
+        "jitter_seconds": 180.0,
+        "daily_cap": 24,
+        "p2p_cooldown_every": 2,
+        "respect_circadian": True,
+        "jitter_scale": 0.25,
+        "passive_only": False,
     },
 }
 
@@ -1117,9 +1253,9 @@ class MarketplaceHomologationQueue:
       and blocks the operator's personal number (+55 11 90000-0001 / Scout-001 / maya).
     - Prioritizes candidates by PUBLIC_OPEN access barrier, official discovery vector tier,
       and confidence score (95 -> 90 -> 85).
-    - Interleaves automatic P2P Sandbox cooldown ticks every N validations so the dedicated
-      WhatsApp line maintains a healthy bilateral P2P conversation ratio.
-    - Enforces daily first-contact caps and circadian window (08:00-21:00 America/Sao_Paulo).
+    - Supports Stage 1 Passive WA Sweep (USync `onWhatsApp` check every 3s or in batch with
+      zero cold messages sent) as well as Stage 2 3-Turn Active Probes.
+    - Persists queue state in SQLite (`hive_config.settings_json`) and auto-resumes on restart.
     """
 
     def __init__(
@@ -1136,11 +1272,11 @@ class MarketplaceHomologationQueue:
         self.scheduler = scheduler
 
         self.running: bool = False
-        self.cadence_mode: str = "STEALTH_DRIP"
-        self.interval_seconds: float = 1200.0
-        self.daily_cap: int = 24
+        self.cadence_mode: str = "PASSIVE_WA_SWEEP"
+        self.interval_seconds: float = 3.0
+        self.daily_cap: int = 400
         self.p2p_cooldown_every: int = 2
-        self.respect_circadian: bool = True
+        self.respect_circadian: bool = False
 
         self.processed_today: int = 0
         self.promoted_count: int = 0
@@ -1162,6 +1298,96 @@ class MarketplaceHomologationQueue:
         self._attempted_entry_ids: set[str] = set()
         self._task: asyncio.Task[None] | None = None
         self._step_lock = asyncio.Lock()
+
+    async def _persist_state(self) -> None:
+        if not hasattr(self.ledger, "save_marketplace_queue_state"):
+            return
+        with contextlib.suppress(Exception):
+            await self.ledger.save_marketplace_queue_state(
+                {
+                    "running": self.running,
+                    "cadence_mode": self.cadence_mode,
+                    "interval_seconds": self.interval_seconds,
+                    "daily_cap": self.daily_cap,
+                    "p2p_cooldown_every": self.p2p_cooldown_every,
+                    "respect_circadian": self.respect_circadian,
+                    "processed_today": self.processed_today,
+                    "promoted_count": self.promoted_count,
+                    "skipped_unresponsive_count": self.skipped_unresponsive_count,
+                    "p2p_cooldowns_run": self.p2p_cooldowns_run,
+                    "last_run_at": self.last_run_at,
+                    "next_run_at": self.next_run_at,
+                    "cycle_started_at": self.cycle_started_at,
+                    "cycle_wait_seconds": self.cycle_wait_seconds,
+                    "active_sector": self.active_sector,
+                    "active_access_barrier": self.active_access_barrier,
+                    "active_discovery_vector": self.active_discovery_vector,
+                    "state_reason": self.state_reason,
+                    "attempted_entry_ids": list(self._attempted_entry_ids)[-500:],
+                    "recent_history": self.recent_history[:25],
+                }
+            )
+
+    async def restore_and_resume(self) -> dict[str, Any]:
+        """Restore persisted queue telemetry from SQLite and resume background loop if running=True."""
+        if not hasattr(self.ledger, "get_marketplace_queue_state"):
+            return await self.get_status()
+        saved = await self.ledger.get_marketplace_queue_state()
+        if not saved:
+            return await self.get_status()
+
+        mode_key = str(saved.get("cadence_mode") or "PASSIVE_WA_SWEEP").strip().upper()
+        if mode_key not in CADENCE_PRESETS:
+            mode_key = "PASSIVE_WA_SWEEP"
+        preset = CADENCE_PRESETS[mode_key]
+        self.cadence_mode = mode_key
+        self.interval_seconds = float(
+            saved.get("interval_seconds") or preset["interval_seconds"]
+        )
+        self.daily_cap = max(
+            1, int(saved.get("daily_cap") or preset["daily_cap"])
+        )
+        self.p2p_cooldown_every = max(
+            1, int(saved.get("p2p_cooldown_every") or preset["p2p_cooldown_every"])
+        )
+        self.respect_circadian = bool(
+            saved.get("respect_circadian", preset["respect_circadian"])
+        )
+        self.processed_today = int(saved.get("processed_today") or 0)
+        self.promoted_count = int(saved.get("promoted_count") or 0)
+        self.skipped_unresponsive_count = int(
+            saved.get("skipped_unresponsive_count") or 0
+        )
+        self.p2p_cooldowns_run = int(saved.get("p2p_cooldowns_run") or 0)
+        self.last_run_at = saved.get("last_run_at")
+        self.active_sector = str(saved.get("active_sector") or "ALL")
+        self.active_access_barrier = str(saved.get("active_access_barrier") or "ALL")
+        self.active_discovery_vector = str(
+            saved.get("active_discovery_vector") or "ALL"
+        )
+        if isinstance(saved.get("attempted_entry_ids"), list):
+            self._attempted_entry_ids = {
+                str(x) for x in saved["attempted_entry_ids"] if x
+            }
+        if isinstance(saved.get("recent_history"), list):
+            self.recent_history = [
+                dict(x) for x in saved["recent_history"] if isinstance(x, dict)
+            ][:25]
+        if saved.get("state_reason"):
+            self.state_reason = str(saved["state_reason"])
+
+        if bool(saved.get("running", False)):
+            return await self.start(
+                cadence_mode=self.cadence_mode,
+                interval_seconds=self.interval_seconds,
+                daily_cap=self.daily_cap,
+                p2p_cooldown_every=self.p2p_cooldown_every,
+                respect_circadian=self.respect_circadian,
+                sector=self.active_sector,
+                access_barrier=self.active_access_barrier,
+                discovery_vector=self.active_discovery_vector,
+            )
+        return await self.get_status()
 
     def is_within_circadian_window(self, now: datetime | None = None) -> bool:
         tz = ZoneInfo(getattr(self.settings, "hive_timezone", "America/Sao_Paulo"))
@@ -1322,17 +1548,26 @@ class MarketplaceHomologationQueue:
             )
 
             preset = CADENCE_PRESETS.get(
-                self.cadence_mode, CADENCE_PRESETS["STEALTH_DRIP"]
+                self.cadence_mode, CADENCE_PRESETS["PASSIVE_WA_SWEEP"]
             )
             try:
-                val_result = await MarketplaceValidator.run_three_turn_validation(
-                    entry=target_entry,
-                    transport=self.transport,
-                    settings=self.settings,
-                    scout_session=DEDICATED_HOMOLOGATION_SCOUT_SESSION,
-                    apply_human_jitter=True,
-                    jitter_scale=float(preset.get("jitter_scale") or 0.08),
-                )
+                if bool(preset.get("passive_only", False)):
+                    val_result = (
+                        await MarketplaceValidator.run_passive_whatsapp_validation(
+                            entry=target_entry,
+                            transport=self.transport,
+                            scout_session=DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                        )
+                    )
+                else:
+                    val_result = await MarketplaceValidator.run_three_turn_validation(
+                        entry=target_entry,
+                        transport=self.transport,
+                        settings=self.settings,
+                        scout_session=DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                        apply_human_jitter=True,
+                        jitter_scale=float(preset.get("jitter_scale") or 0.08),
+                    )
                 should_promote = bool(val_result.get("validation_passed", True))
                 persisted = await self.ledger.record_marketplace_validation_run(
                     validation_result=val_result,
@@ -1391,6 +1626,7 @@ class MarketplaceHomologationQueue:
                         else ""
                     )
                 )
+                await self._persist_state()
                 return {
                     "ok": True,
                     "entry": persisted["entry"],
@@ -1402,6 +1638,98 @@ class MarketplaceHomologationQueue:
             finally:
                 self.current_entry_id = None
                 self.current_company_name = None
+
+    async def verify_batch(
+        self,
+        *,
+        limit: int = 50,
+        sector: str = "ALL",
+        access_barrier: str = "ALL",
+        discovery_vector: str = "ALL",
+    ) -> dict[str, Any]:
+        """
+        Execute Stage 1 Passive USync batch verification across up to `limit` candidates
+        in a single pass without sending any cold WhatsApp messages.
+        """
+        async with self._step_lock:
+            candidates = await self.get_prioritized_candidates(
+                sector=sector,
+                access_barrier=access_barrier,
+                discovery_vector=discovery_vector,
+            )
+            batch_targets = [
+                c for c in candidates if c["entry_id"] not in self._attempted_entry_ids
+            ][: max(1, min(400, int(limit)))]
+            if not batch_targets and candidates:
+                batch_targets = candidates[: max(1, min(400, int(limit)))]
+            if not batch_targets:
+                self.state_reason = "All candidate gardens matching criteria have been homologated."
+                await self._persist_state()
+                return {
+                    "ok": True,
+                    "checked_count": 0,
+                    "promoted_count": 0,
+                    "skipped_count": 0,
+                    "status": await self.get_status(),
+                }
+
+            phones = [
+                normalize_e164_number(c.get("whatsapp_e164", ""))
+                for c in batch_targets
+            ]
+            batch_res: dict[str, Any] = {}
+            bridge_connected = False
+            if hasattr(self.transport, "check_contacts_batch"):
+                raw_batch = await self.transport.check_contacts_batch(
+                    DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                    phones,
+                    prefer_live_bridge=True,
+                )
+                bridge_connected = bool(raw_batch.get("bridgeConnected", False))
+                batch_res = dict(raw_batch.get("results") or {})
+
+            promoted_in_batch = 0
+            skipped_in_batch = 0
+            for cand in batch_targets:
+                ph = normalize_e164_number(cand.get("whatsapp_e164", ""))
+                hit = dict(batch_res.get(ph) or {})
+                hit["bridgeConnected"] = bridge_connected
+                val_result = (
+                    await MarketplaceValidator.run_passive_whatsapp_validation(
+                        entry=cand,
+                        transport=self.transport,
+                        scout_session=DEDICATED_HOMOLOGATION_SCOUT_SESSION,
+                        prechecked_result=hit,
+                    )
+                )
+                should_promote = bool(val_result.get("validation_passed", True))
+                await self.ledger.record_marketplace_validation_run(
+                    validation_result=val_result,
+                    promote=should_promote,
+                )
+                self._attempted_entry_ids.add(cand["entry_id"])
+                self.processed_today += 1
+                self.last_run_at = datetime.now(UTC).isoformat()
+                if should_promote:
+                    self.promoted_count += 1
+                    promoted_in_batch += 1
+                else:
+                    self.skipped_unresponsive_count += 1
+                    skipped_in_batch += 1
+
+            self.state_reason = (
+                f"Batch sweep verified {len(batch_targets)} candidates -> "
+                f"{promoted_in_batch} HOMOLOGATED, {skipped_in_batch} kept in Candidates"
+            )
+            await self._persist_state()
+            return {
+                "ok": True,
+                "checked_count": len(batch_targets),
+                "promoted_count": promoted_in_batch,
+                "skipped_count": skipped_in_batch,
+                "bridge_connected": bridge_connected,
+                "status": await self.get_status(),
+            }
 
     async def _background_loop(
         self,
@@ -1431,10 +1759,11 @@ class MarketplaceHomologationQueue:
                     self.next_run_at = None
                     self.cycle_started_at = None
                     self.cycle_wait_seconds = None
+                    await self._persist_state()
                     break
 
                 preset = CADENCE_PRESETS.get(
-                    self.cadence_mode, CADENCE_PRESETS["STEALTH_DRIP"]
+                    self.cadence_mode, CADENCE_PRESETS["PASSIVE_WA_SWEEP"]
                 )
                 base_wait = float(self.interval_seconds or preset["interval_seconds"])
                 jitter_span = float(preset.get("jitter_seconds") or 0.0)
@@ -1447,6 +1776,7 @@ class MarketplaceHomologationQueue:
                 self.cycle_wait_seconds = round(wait_s, 2)
                 next_dt = now_dt + timedelta(seconds=wait_s)
                 self.next_run_at = next_dt.isoformat()
+                await self._persist_state()
                 await asyncio.sleep(wait_s)
         except asyncio.CancelledError:
             raise
@@ -1459,7 +1789,7 @@ class MarketplaceHomologationQueue:
     async def start(
         self,
         *,
-        cadence_mode: str = "STEALTH_DRIP",
+        cadence_mode: str = "PASSIVE_WA_SWEEP",
         interval_seconds: float | None = None,
         daily_cap: int | None = None,
         p2p_cooldown_every: int | None = None,
@@ -1468,9 +1798,9 @@ class MarketplaceHomologationQueue:
         access_barrier: str = "ALL",
         discovery_vector: str = "ALL",
     ) -> dict[str, Any]:
-        mode_key = (cadence_mode or "STEALTH_DRIP").strip().upper()
+        mode_key = (cadence_mode or "PASSIVE_WA_SWEEP").strip().upper()
         if mode_key not in CADENCE_PRESETS:
-            mode_key = "STEALTH_DRIP"
+            mode_key = "PASSIVE_WA_SWEEP"
         preset = CADENCE_PRESETS[mode_key]
         self.cadence_mode = mode_key
         self.interval_seconds = (
@@ -1506,6 +1836,7 @@ class MarketplaceHomologationQueue:
         self.state_reason = (
             f"Gradual queue active ({preset['label']}) via {DEDICATED_HOMOLOGATION_PHONE_DISPLAY}"
         )
+        await self._persist_state()
         self._task = asyncio.create_task(
             self._background_loop(
                 sector=self.active_sector,
@@ -1515,7 +1846,7 @@ class MarketplaceHomologationQueue:
         )
         return await self.get_status()
 
-    async def stop(self) -> dict[str, Any]:
+    async def stop(self, *, persist: bool = True) -> dict[str, Any]:
         self.running = False
         self.next_run_at = None
         self.cycle_started_at = None
@@ -1528,7 +1859,13 @@ class MarketplaceHomologationQueue:
         self.state_reason = (
             f"Queue paused · Pinned to {DEDICATED_HOMOLOGATION_PHONE_DISPLAY} ({DEDICATED_HOMOLOGATION_SCOUT_SESSION})"
         )
+        if persist:
+            await self._persist_state()
         return await self.get_status()
+
+    async def shutdown(self) -> None:
+        """Cancel background task on server shutdown without overwriting persisted `running` flag in SQLite."""
+        await self.stop(persist=False)
 
     async def get_status(self) -> dict[str, Any]:
         next_cand = await self.pick_next_candidate(

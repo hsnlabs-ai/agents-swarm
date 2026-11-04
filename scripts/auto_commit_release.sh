@@ -54,28 +54,52 @@ root = Path(sys.argv[1])
 msg = sys.argv[2].strip()
 
 cur = (root / "VERSION").read_text(encoding="utf-8").strip().lstrip("v") if (root / "VERSION").is_file() else "1.1.0"
-major, minor, patch = [int(x) for x in cur.split(".")[:3]]
+m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+)(?:\.(\d+))?)?", cur)
+if m:
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    channel = m.group(4) or ""
+    pre_num = int(m.group(5)) if m.group(5) is not None else None
+else:
+    major, minor, patch, channel, pre_num = 1, 1, 0, "", None
 
 if re.match(r"^[a-zA-Z]+(\([^)]+\))?!:", msg) or "BREAKING CHANGE" in msg:
     major += 1
     minor = 0
     patch = 0
+    if pre_num is not None:
+        pre_num = 1
     section_title = "### Changed (`BREAKING`)"
 elif re.match(r"^feat(\([^)]+\))?:", msg):
     minor += 1
     patch = 0
+    if pre_num is not None:
+        pre_num = 1
     section_title = "### Added (`feat`)"
 elif re.match(r"^(fix|perf)(\([^)]+\))?:", msg):
-    patch += 1
+    if pre_num is not None:
+        pre_num += 1
+    else:
+        patch += 1
     section_title = "### Fixed (`fix`)"
 elif re.match(r"^docs(\([^)]+\))?:", msg):
-    patch += 1
+    if pre_num is not None:
+        pre_num += 1
+    else:
+        patch += 1
     section_title = "### Documentation (`docs`)"
 else:
-    patch += 1
+    if pre_num is not None:
+        pre_num += 1
+    else:
+        patch += 1
     section_title = "### Maintenance (`chore` / `refactor`)"
 
-next_ver = f"{major}.{minor}.{patch}"
+if channel and pre_num is not None:
+    next_ver = f"{major}.{minor}.{patch}-{channel}.{pre_num}"
+elif channel:
+    next_ver = f"{major}.{minor}.{patch}-{channel}"
+else:
+    next_ver = f"{major}.{minor}.{patch}"
 today = datetime.now().strftime("%Y-%m-%d")
 
 entry = f"## [{next_ver}] - {today}\n\n{section_title}\n- {msg}\n"
