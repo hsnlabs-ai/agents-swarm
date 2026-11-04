@@ -1,6 +1,5 @@
 """FastAPI server exposing REST (/api/* and /api/v1/*) and WebSocket (/ws/hive) contracts."""
 
-import asyncio
 import contextlib
 import hmac
 import ipaddress
@@ -12,7 +11,7 @@ import urllib.parse
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 

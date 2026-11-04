@@ -463,7 +463,6 @@ class HoneycombLedger:
         except Exception:
             stages = []
 
-        total_stages = max(5, len(stages)) if stages else 5
         validated_stages: list[str] = []
         pioneer_stages: list[str] = []
         pending_stages: list[str] = []

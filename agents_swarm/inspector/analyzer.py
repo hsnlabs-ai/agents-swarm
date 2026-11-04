@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from agents_swarm.config import HiveSettings
 from agents_swarm.genai_client import GenAIGateway
@@ -206,7 +206,7 @@ class InspectorService:
             )
             dim = self._classify_dimension(t.prompt_sent, t.response_received)
             intent_hash = hashlib.sha1(
-                f"{dim.value}:{t.prompt_sent[:64].strip().lower()}".encode("utf-8")
+                f"{dim.value}:{t.prompt_sent[:64].strip().lower()}".encode()
             ).hexdigest()[:12]
             edges.append(
                 GardenEdge(

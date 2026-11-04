@@ -34,13 +34,10 @@ jobs:
       - name: Install Python packages & dev dependencies
         run: |
           uv pip install --system \
-            -e "./packages/honeycomb-protocol" \
-            -e "./packages/swarm-self-healing" \
-            -e "./packages/stigmergy-mesh" \
             -e ".[dev]"
 
       - name: Run Ruff linter
-        run: ruff check agents_swarm tests packages
+        run: ruff check agents_swarm tests
 
       - name: Run Pytest suite
         env:
