@@ -199,6 +199,46 @@ class SimulatedGardenTransport:
             media_type=media_type,
         )
 
+    async def check_contact_exists(
+        self,
+        scout_id: str,
+        phone_digits: str,
+        *,
+        prefer_live_bridge: bool = False,
+    ) -> dict[str, Any]:
+        clean = "".join(ch for ch in str(phone_digits or "") if ch.isdigit())
+        return {
+            "numberExists": len(clean) >= 8,
+            "verifiedExists": len(clean) >= 8,
+            "bridgeConnected": False,
+            "chatId": f"{clean}@s.whatsapp.net",
+            "mode": "SIMULATED",
+        }
+
+    async def check_contacts_batch(
+        self,
+        scout_id: str,
+        phones: list[str],
+        *,
+        prefer_live_bridge: bool = False,
+    ) -> dict[str, Any]:
+        results: dict[str, dict[str, Any]] = {}
+        for ph in phones:
+            clean = "".join(ch for ch in str(ph or "") if ch.isdigit())
+            if not clean:
+                continue
+            results[clean] = {
+                "numberExists": len(clean) >= 8,
+                "verifiedExists": len(clean) >= 8,
+                "chatId": f"{clean}@s.whatsapp.net",
+            }
+        return {
+            "ok": True,
+            "bridgeConnected": False,
+            "mode": "SIMULATED",
+            "results": results,
+        }
+
 
 class HybridHiveTransport:
     """Dynamic transport that switches between SimulatedGardenTransport and live WAHA (WhatsApp HTTP API)."""
@@ -870,4 +910,86 @@ class HybridHiveTransport:
                 inbound_message_type=primary_msg_type,
                 interactive_elements=collected_interactive,
             )
+
+    async def check_contact_exists(
+        self,
+        scout_id: str,
+        phone_digits: str,
+        *,
+        prefer_live_bridge: bool = False,
+    ) -> dict[str, Any]:
+        clean = "".join(ch for ch in str(phone_digits or "") if ch.isdigit())
+        if not self.is_live_mode and not prefer_live_bridge:
+            return await self.simulated.check_contact_exists(scout_id, clean)
+        binding = self.get_scout_binding(scout_id)
+        base_url = binding["waha_url"]
+        session_name = binding["waha_session"]
+        try:
+            async with httpx.AsyncClient(timeout=4.5) as client:
+                resp = await client.get(
+                    f"{base_url}/api/contacts/check-exists",
+                    params={
+                        "phone": clean,
+                        "session": session_name,
+                        "strict": "1",
+                    },
+                    headers=self._headers(),
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, dict) and data.get("bridgeConnected"):
+                        exists = bool(
+                            data.get("verifiedExists", data.get("numberExists", False))
+                        )
+                        return {
+                            "numberExists": exists,
+                            "verifiedExists": exists,
+                            "bridgeConnected": True,
+                            "chatId": str(data.get("chatId") or f"{clean}@s.whatsapp.net"),
+                            "mode": "LIVE_WAHA",
+                        }
+        except Exception:
+            pass
+        return await self.simulated.check_contact_exists(scout_id, clean)
+
+    async def check_contacts_batch(
+        self,
+        scout_id: str,
+        phones: list[str],
+        *,
+        prefer_live_bridge: bool = False,
+    ) -> dict[str, Any]:
+        if not self.is_live_mode and not prefer_live_bridge:
+            return await self.simulated.check_contacts_batch(scout_id, phones)
+        binding = self.get_scout_binding(scout_id)
+        base_url = binding["waha_url"]
+        session_name = binding["waha_session"]
+        clean_phones = [
+            "".join(ch for ch in str(p or "") if ch.isdigit())
+            for p in phones
+            if "".join(ch for ch in str(p or "") if ch.isdigit())
+        ]
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(
+                    f"{base_url}/api/contacts/check-batch",
+                    headers=self._headers(),
+                    json={
+                        "session": session_name,
+                        "phones": clean_phones,
+                    },
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, dict) and data.get("bridgeConnected"):
+                        return {
+                            "ok": True,
+                            "bridgeConnected": True,
+                            "mode": "LIVE_WAHA",
+                            "results": dict(data.get("results") or {}),
+                        }
+        except Exception:
+            pass
+        return await self.simulated.check_contacts_batch(scout_id, clean_phones)
+
 
