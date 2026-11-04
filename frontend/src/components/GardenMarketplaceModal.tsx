@@ -110,17 +110,6 @@ function buildPaginationRange(
   return pages;
 }
 
-const ARCHITECTURE_FILTER_OPTIONS = [
-  { value: "ALL", label: "All Architectures" },
-  { value: "IA generativa", label: "Generative AI" },
-  { value: "híbrido", label: "Hybrid NLU / GenAI" },
-  { value: "multiagente", label: "Multi-Agent" },
-  { value: "NLU", label: "NLU & Intent" },
-  { value: "URA", label: "Text URA & Menus" },
-  { value: "catálogo", label: "Catalog & Commerce" },
-  { value: "árvore", label: "Decision Tree" },
-];
-
 const FALLBACK_CATALOG: MarketplaceGardenEntry[] = [
   {
     entry_id: "mkt-lu-do-magalu",
@@ -583,7 +572,7 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   const [barrierFilter, setBarrierFilter] = useState("ALL");
   const [vectorFilter, setVectorFilter] = useState("ALL");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<16 | 20 | 40>(20);
+  const [pageSize] = useState<16 | 20 | 40>(20);
 
   const [items, setItems] = useState<MarketplaceGardenEntry[]>(FALLBACK_CATALOG);
   const [totalPages, setTotalPages] = useState(2);
@@ -626,8 +615,8 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
   // Coordinated Anti-Ban Homologation Queue state (pinned to Scout-002 / +55 81 90000-0002)
   const [queueRunning, setQueueRunning] = useState(false);
   const [queueCadence, setQueueCadence] = useState<
-    "STEALTH_DRIP" | "MODERATE_CADENCE" | "FAST_SIMULATED"
-  >("STEALTH_DRIP");
+    "PASSIVE_WA_SWEEP" | "STEALTH_DRIP" | "MODERATE_CADENCE" | "FAST_SIMULATED"
+  >("PASSIVE_WA_SWEEP");
   const [queueStepping, setQueueStepping] = useState(false);
   const [queueStats, setQueueStats] = useState<{
     processed_today: number;
@@ -654,8 +643,8 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     promoted_count: 0,
     skipped_unresponsive_count: 0,
     p2p_cooldowns_run: 0,
-    daily_cap: 24,
-    interval_seconds: 1200,
+    daily_cap: 400,
+    interval_seconds: 3,
     current_entry_id: null,
     current_company_name: null,
     last_run_at: null,
@@ -855,7 +844,7 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
     const timer = window.setInterval(() => {
       void fetchQueueStatus();
       void fetchCatalog();
-    }, 3500);
+    }, 2400);
     return () => window.clearInterval(timer);
   }, [open, queueRunning, fetchQueueStatus, fetchCatalog]);
 
@@ -1317,15 +1306,20 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
         mode: "COUNTDOWN" as const,
         pct,
         turnStep: 0,
-        badgeLabel: remainingSec <= 1 ? "DISPATCHING" : "ANTI-BAN DRIP",
+        badgeLabel:
+          remainingSec <= 1
+            ? "VERIFYING"
+            : queueCadence === "PASSIVE_WA_SWEEP"
+              ? "AUTO SWEEP"
+              : "ANTI-BAN DRIP",
         badgeColor: "#10b981",
         barColor: "linear-gradient(90deg, #f59e0b 0%, #10b981 100%)",
         phaseText:
           remainingSec <= 1
-            ? `Dispatching 3-Turn probe to ${nextName}${nextPhone}...`
-            : `Next: ${nextName}${nextPhone}`,
+            ? `Verifying ${nextName}${nextPhone}...`
+            : `${counts.homologated}/${counts.total} homologated · Next: ${nextName}`,
         countdownText: formatMmSs(remainingSec),
-        subText: `${queueStats.promoted_count} promoted · ${queueStats.p2p_cooldowns_run} P2P cooldowns · Daily ${queueStats.processed_today}/${queueStats.daily_cap}`,
+        subText: `${queueStats.promoted_count} promoted · Daily ${queueStats.processed_today}/${queueStats.daily_cap}`,
       };
     }
 
@@ -1338,8 +1332,8 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       )
     );
     const nextName = queueStats.next_candidate?.company_name
-      ? `Next in line: ${queueStats.next_candidate.company_name}`
-      : "Queue standby";
+      ? `Next: ${queueStats.next_candidate.company_name}`
+      : "Standby";
 
     return {
       mode: "STANDBY" as const,
@@ -1348,11 +1342,11 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       badgeLabel: "STANDBY",
       badgeColor: "#64748b",
       barColor: "linear-gradient(90deg, #fbbf24 0%, #d97706 100%)",
-      phaseText: `${counts.homologated}/${counts.total} gardens homologated · ${nextName}`,
+      phaseText: `${counts.homologated}/${counts.total} homologated · ${nextName}`,
       countdownText: "Paused",
-      subText: `${queueStats.promoted_count} promoted today · ${queueStats.p2p_cooldowns_run} P2P cooldowns · Cap ${queueStats.processed_today}/${queueStats.daily_cap}`,
+      subText: `${queueStats.promoted_count} promoted · Cap ${queueStats.processed_today}/${queueStats.daily_cap}`,
     };
-  }, [activeQual, queueRunning, queueStats, nowMs, counts]);
+  }, [activeQual, queueRunning, queueCadence, queueStats, nowMs, counts]);
 
   if (!open) return null;
 
@@ -1365,35 +1359,30 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
       onClick={onClose}
     >
       <div className="hf-mkt-modal" onClick={(e) => e.stopPropagation()}>
-        {/* Minimalist Header: Title + Subtitle on Left, Clean X Icon on Right */}
-        <header className="hf-mkt-header">
-          <div className="hf-mkt-header-titles">
-            <h2 className="hf-mkt-title">Gardens Marketplace</h2>
-            <p className="hf-mkt-subtitle">
-              Corporate WhatsApp targets cataloged for outside-in discovery and 3-turn WAHA qualification
-            </p>
-          </div>
-          <button
-            type="button"
-            className="hf-settings-close-btn"
-            aria-label="Close Gardens Marketplace"
-            title="Close (Esc)"
-            onClick={onClose}
+        {/* Compact Single-Line Header: Title + Segmented Mode Tabs + Grid/List Toggle + Close Button */}
+        <header
+          className="hf-mkt-header"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "11px 18px",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 14,
+              flexWrap: "wrap",
+              minWidth: 0,
+            }}
           >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-              <path
-                d="M3 3L11 11M11 3L3 11"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
-        </header>
+            <h2 className="hf-mkt-title" style={{ margin: 0, fontSize: 15 }}>
+              Gardens Marketplace
+            </h2>
 
-        {/* Unified Toolbar: Mode Switcher + View Mode Toggle + HyperFrames Paper Filter Row */}
-        <div className="hf-mkt-toolbar">
-          <div className="hf-mkt-toolbar-top">
             {/* Segmented Mode Tabs */}
             <div className="hf-segmented-switch" role="tablist" aria-label="Catalog view mode">
               <button
@@ -1446,34 +1435,53 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                 <span className="hf-mkt-tab-count">{vectorsMeta.length || 7}</span>
               </button>
             </div>
-
-            {/* Right Controls: Grid vs List Layout Toggle */}
-            {activeTab !== "DISCOVERY" && (
-              <div className="hf-mkt-toolbar-right">
-                <div className="hf-segmented-switch" aria-label="Layout density">
-                  <button
-                    type="button"
-                    className={`hf-segmented-opt ${viewMode === "grid" ? "is-active" : ""}`}
-                    onClick={() => setViewMode("grid")}
-                    title="4-Column Card Grid"
-                  >
-                    Grid
-                  </button>
-                  <button
-                    type="button"
-                    className={`hf-segmented-opt ${viewMode === "list" ? "is-active" : ""}`}
-                    onClick={() => setViewMode("list")}
-                    title="Compact Table List"
-                  >
-                    List
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* Filter Row (visible on catalog tabs) */}
-          {activeTab !== "DISCOVERY" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            {activeTab !== "DISCOVERY" && (
+              <div className="hf-segmented-switch" aria-label="Layout density">
+                <button
+                  type="button"
+                  className={`hf-segmented-opt ${viewMode === "grid" ? "is-active" : ""}`}
+                  onClick={() => setViewMode("grid")}
+                  title="4-Column Card Grid"
+                >
+                  Grid
+                </button>
+                <button
+                  type="button"
+                  className={`hf-segmented-opt ${viewMode === "list" ? "is-active" : ""}`}
+                  onClick={() => setViewMode("list")}
+                  title="Compact Table List"
+                >
+                  List
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="hf-settings-close-btn"
+              aria-label="Close Gardens Marketplace"
+              title="Close (Esc)"
+              onClick={onClose}
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path
+                  d="M3 3L11 11M11 3L3 11"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        {/* Clean Compact Toolbar: Essential Filters + Single-Line Homologation Strip */}
+        {activeTab !== "DISCOVERY" && (
+          <div className="hf-mkt-toolbar" style={{ padding: "8px 18px", gap: 7 }}>
+            {/* Filter Row: Search + Sector + Access Mode + Reset */}
             <div className="hf-mkt-filter-row">
               <div className="hf-mkt-search-wrap">
                 <span className="hf-mkt-search-icon" aria-hidden="true">
@@ -1546,25 +1554,6 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
 
               <div className="hf-mkt-select-wrap">
                 <select
-                  className={`hf-mkt-select ${archFilter !== "ALL" ? "is-filtered" : ""}`}
-                  value={archFilter}
-                  aria-label="Filter by bot architecture"
-                  onChange={(e) => {
-                    setArchFilter(e.target.value);
-                    setPage(1);
-                  }}
-                >
-                  {ARCHITECTURE_FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <SelectChevron />
-              </div>
-
-              <div className="hf-mkt-select-wrap">
-                <select
                   className={`hf-mkt-select ${barrierFilter !== "ALL" ? "is-filtered" : ""}`}
                   value={barrierFilter}
                   aria-label="Filter by access mode"
@@ -1580,172 +1569,42 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                 <SelectChevron />
               </div>
 
-              <div className="hf-mkt-select-wrap">
-                <select
-                  className={`hf-mkt-select ${vectorFilter !== "ALL" ? "is-filtered" : ""}`}
-                  value={vectorFilter}
-                  aria-label="Filter by discovery vector"
-                  onChange={(e) => {
-                    setVectorFilter(e.target.value);
-                    setPage(1);
-                  }}
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  className="hf-mkt-reset-btn"
+                  onClick={handleResetFilters}
                 >
-                  <option value="ALL">All Vectors</option>
-                  <option value="INITIAL_REPOSITORY">Initial Repository</option>
-                  {vectorsMeta.map((v) => (
-                    <option key={v.code} value={v.code}>
-                      {v.title}
-                    </option>
-                  ))}
-                </select>
-                <SelectChevron />
-              </div>
-
-              <button
-                type="button"
-                className="hf-mkt-reset-btn"
-                disabled={activeFilterCount === 0}
-                onClick={handleResetFilters}
-                style={{
-                  opacity: activeFilterCount > 0 ? 1 : 0.45,
-                  cursor: activeFilterCount > 0 ? "pointer" : "default",
-                }}
-              >
-                Reset{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-              </button>
+                  Reset ({activeFilterCount})
+                </button>
+              )}
             </div>
-          )}
 
-          {/* Coordinated Anti-Ban Homologation Bar (Pinned to +55 81 90000-0002 · Blocks +55 11 90000-0001) */}
-          {activeTab !== "DISCOVERY" && (
+            {/* Single-Line Homologation Bar (Pinned to +55 81 90000-0002 · Personal +55 11 90000-0001 Protected) */}
             <div
               className="hf-mkt-homologation-bar"
+              title="Dedicated Line: Scout-002 · +55 81 90000-0002 · Personal +55 11 90000-0001 Protected"
               style={{
                 display: "flex",
-                flexDirection: "column",
-                gap: 8,
-                padding: "9px 12px",
-                borderRadius: 10,
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 10,
+                padding: "6px 10px",
+                borderRadius: 9,
                 background: "var(--paper2)",
                 border: "1px solid var(--line)",
                 fontSize: 11.5,
               }}
             >
-              {/* Top Row: Dedicated Line + Personal Protection + Controls */}
+              {/* Left + Center: Status Pill + Phase Text + Progress Bar + Countdown */}
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 10,
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    gap: 8,
-                  }}
-                >
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
-                      fontWeight: 700,
-                      color: "var(--ink)",
-                      fontFamily: "var(--font-mono)",
-                      fontSize: 11,
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: "50%",
-                        background:
-                          hudProgress.mode === "QUALIFYING"
-                            ? "#f59e0b"
-                            : queueRunning
-                              ? "#10b981"
-                              : "var(--ink)",
-                      }}
-                    />
-                    Dedicated Line: Scout-002 · +55 81 90000-0002
-                  </span>
-                  <span
-                    className="hf-mkt-tag"
-                    title="Personal number +55 11 90000-0001 (Scout-001) is strictly blocked from Marketplace homologation"
-                  >
-                    Personal +55 11 90000-0001 Protected
-                  </span>
-                  <span style={{ color: "var(--ink3)", fontSize: 11 }}>
-                    {hudProgress.subText}
-                  </span>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <div className="hf-mkt-select-wrap">
-                    <select
-                      className="hf-mkt-select"
-                      value={queueCadence}
-                      aria-label="Homologation cadence mode"
-                      onChange={(e) =>
-                        setQueueCadence(
-                          e.target.value as
-                            | "STEALTH_DRIP"
-                            | "MODERATE_CADENCE"
-                            | "FAST_SIMULATED"
-                        )
-                      }
-                    >
-                      <option value="STEALTH_DRIP">
-                        Stealth Drip · 20m + P2P Cooldown
-                      </option>
-                      <option value="MODERATE_CADENCE">
-                        Moderate · 5m + P2P Cooldown
-                      </option>
-                      <option value="FAST_SIMULATED">
-                        Fast Qualification · 8s Drip
-                      </option>
-                    </select>
-                    <SelectChevron />
-                  </div>
-
-                  <button
-                    type="button"
-                    className="hf-btn hf-btn-secondary"
-                    style={{ padding: "5px 10px", fontSize: 11.5 }}
-                    disabled={queueStepping || counts.candidate === 0}
-                    onClick={() => void handleStepQueueOnce()}
-                  >
-                    {queueStepping
-                      ? `Qualifying (${hudProgress.pct}%)...`
-                      : "Homologate Next (+1)"}
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`hf-btn ${queueRunning ? "hf-btn-secondary" : "hf-btn-primary"}`}
-                    style={{ padding: "5px 11px", fontSize: 11.5 }}
-                    disabled={counts.candidate === 0 && !queueRunning}
-                    onClick={() => void handleToggleGradualQueue()}
-                  >
-                    {queueRunning ? "Pause Gradual Queue" : "Start Gradual Queue"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Bottom Row: Gradual 0% -> 100% Progress Track + Live Countdown (MMm SSs) */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  paddingTop: 6,
-                  borderTop: "1px dashed var(--line)",
+                  gap: 8,
+                  flex: 1,
+                  minWidth: 260,
                 }}
               >
                 <span
@@ -1775,6 +1634,19 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                     flexShrink: 0,
                   }}
                 >
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      background:
+                        hudProgress.mode === "QUALIFYING"
+                          ? "#f59e0b"
+                          : queueRunning
+                            ? "#10b981"
+                            : "var(--ink3)",
+                    }}
+                  />
                   {hudProgress.badgeLabel}
                 </span>
 
@@ -1786,15 +1658,14 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
-                    maxWidth: 320,
+                    maxWidth: 280,
                     flexShrink: 0,
                   }}
-                  title={hudProgress.phaseText}
+                  title={`${hudProgress.phaseText} · ${hudProgress.subText}`}
                 >
                   {hudProgress.phaseText}
                 </span>
 
-                {/* 0% -> 100% Segmented Progress Bar Track */}
                 <div
                   role="progressbar"
                   aria-valuemin={0}
@@ -1804,8 +1675,9 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                   style={{
                     position: "relative",
                     flex: 1,
-                    minWidth: 120,
-                    height: 8,
+                    minWidth: 80,
+                    maxWidth: 220,
+                    height: 7,
                     borderRadius: 999,
                     background: "rgba(15, 23, 42, 0.10)",
                     border: "1px solid rgba(15, 23, 42, 0.14)",
@@ -1821,78 +1693,73 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
                       transition: "width 220ms cubic-bezier(0.22, 1, 0.36, 1)",
                     }}
                   />
-                  {/* 3-Turn / Quartile Notch Ticks (33%, 66%) */}
-                  <span
-                    style={{
-                      position: "absolute",
-                      left: "33.3%",
-                      top: 0,
-                      bottom: 0,
-                      width: 1,
-                      background: "rgba(255, 255, 255, 0.55)",
-                      pointerEvents: "none",
-                    }}
-                  />
-                  <span
-                    style={{
-                      position: "absolute",
-                      left: "66.6%",
-                      top: 0,
-                      bottom: 0,
-                      width: 1,
-                      background: "rgba(255, 255, 255, 0.55)",
-                      pointerEvents: "none",
-                    }}
-                  />
                 </div>
 
-                {/* Live Tabular Percentage + Countdown Readout */}
-                <div
+                <span
                   style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
                     fontFamily: "var(--font-mono)",
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: 700,
                     fontVariantNumeric: "tabular-nums",
-                    color: "var(--ink)",
+                    color: "var(--ink2)",
                     flexShrink: 0,
                   }}
                 >
-                  <span
-                    style={{
-                      minWidth: 34,
-                      textAlign: "right",
-                      color:
-                        hudProgress.mode === "QUALIFYING"
-                          ? "#b45309"
-                          : hudProgress.mode === "COUNTDOWN"
-                            ? "#047857"
-                            : "var(--ink)",
-                    }}
+                  {hudProgress.pct}% · {hudProgress.countdownText}
+                </span>
+              </div>
+
+              {/* Right: Cadence Select + Step (+1) + Auto Queue Button */}
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                <div className="hf-mkt-select-wrap">
+                  <select
+                    className="hf-mkt-select"
+                    style={{ height: 28, fontSize: 11, paddingLeft: 8, paddingRight: 22 }}
+                    value={queueCadence}
+                    aria-label="Homologation cadence mode"
+                    onChange={(e) =>
+                      setQueueCadence(
+                        e.target.value as
+                          | "PASSIVE_WA_SWEEP"
+                          | "STEALTH_DRIP"
+                          | "MODERATE_CADENCE"
+                          | "FAST_SIMULATED"
+                      )
+                    }
                   >
-                    {hudProgress.pct}%
-                  </span>
-                  <span style={{ color: "var(--ink3)" }}>·</span>
-                  <span
-                    style={{
-                      padding: "2px 6px",
-                      borderRadius: 5,
-                      background: "var(--card)",
-                      border: "1px solid var(--line)",
-                      minWidth: 64,
-                      textAlign: "center",
-                    }}
-                    title="Countdown to next gradual validation step"
-                  >
-                    {hudProgress.countdownText}
-                  </span>
+                    <option value="PASSIVE_WA_SWEEP">Auto Sweep · 3s (Zero-Ban)</option>
+                    <option value="FAST_SIMULATED">Fast 3-Turn · 8s</option>
+                    <option value="MODERATE_CADENCE">Moderate · 5m</option>
+                    <option value="STEALTH_DRIP">Stealth Drip · 20m</option>
+                  </select>
+                  <SelectChevron />
                 </div>
+
+                <button
+                  type="button"
+                  className="hf-btn hf-btn-secondary"
+                  style={{ padding: "4px 9px", fontSize: 11 }}
+                  disabled={queueStepping || counts.candidate === 0}
+                  onClick={() => void handleStepQueueOnce()}
+                >
+                  {queueStepping
+                    ? `Qualifying (${hudProgress.pct}%)...`
+                    : "Homologate Next (+1)"}
+                </button>
+
+                <button
+                  type="button"
+                  className={`hf-btn ${queueRunning ? "hf-btn-secondary" : "hf-btn-primary"}`}
+                  style={{ padding: "4px 10px", fontSize: 11 }}
+                  disabled={counts.candidate === 0 && !queueRunning}
+                  onClick={() => void handleToggleGradualQueue()}
+                >
+                  {queueRunning ? "Pause Queue" : "Auto Homologate"}
+                </button>
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Status Toast Banner */}
         {statusToast && (
@@ -2267,51 +2134,18 @@ export const GardenMarketplaceModal: React.FC<GardenMarketplaceModalProps> = ({
               )}
             </div>
 
-            {/* Market-Standard Pagination Footer */}
-            <footer className="hf-mkt-footer">
+            {/* Minimalist Pagination Footer */}
+            <footer className="hf-mkt-footer" style={{ padding: "8px 18px" }}>
               <div className="hf-mkt-footer-left">
                 <span>
-                  Showing{" "}
                   <strong>
                     {rangeStart}–{rangeEnd}
                   </strong>{" "}
-                  of <strong>{totalItems}</strong> targets
-                </span>
-                <span style={{ color: "var(--ink3)" }}>·</span>
-                <span
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 11,
-                    color: "var(--ink3)",
-                  }}
-                >
-                  {counts.public_open} Open Flow · {counts.auth_gate_immediate} Auth Gate
+                  of <strong>{totalItems}</strong>
                 </span>
               </div>
 
               <div className="hf-mkt-footer-right">
-                {/* Page Size Selector */}
-                <div
-                  className="hf-mkt-select-wrap"
-                  style={{ width: 112 }}
-                >
-                  <select
-                    className="hf-mkt-select"
-                    style={{ height: 28, fontSize: 11.5, paddingLeft: 9 }}
-                    value={pageSize}
-                    aria-label="Targets per page"
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value) as 16 | 20 | 40);
-                      setPage(1);
-                    }}
-                  >
-                    <option value={16}>16 / page</option>
-                    <option value={20}>20 / page</option>
-                    <option value={40}>40 / page</option>
-                  </select>
-                  <SelectChevron />
-                </div>
-
                 {/* Numbered Pagination Controls */}
                 <nav className="hf-mkt-pages" aria-label="Marketplace pagination">
                   <button
