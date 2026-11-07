@@ -38,6 +38,7 @@ const CANONICAL_SCOUTS: Array<{
   defaultStageId: string;
   defaultStageLabel: string;
   defaultArm: string;
+  defaultThreadId: string;
 }> = [
   {
     id: "Scout-001",
@@ -45,6 +46,7 @@ const CANONICAL_SCOUTS: Array<{
     defaultStageId: "front-1-surface",
     defaultStageLabel: "1. Surface Scope",
     defaultArm: "CONSULTATIVE_GIFT",
+    defaultThreadId: "d0d737a0-db29-5dbb-ae88-e787fb89d3d0",
   },
   {
     id: "Scout-002",
@@ -52,6 +54,7 @@ const CANONICAL_SCOUTS: Array<{
     defaultStageId: "front-2-routing",
     defaultStageLabel: "2. Intent Branches",
     defaultArm: "COMPARATIVE_TECH",
+    defaultThreadId: "eb204981-7a48-5cfb-aa2d-93ca5f1f8309",
   },
   {
     id: "Scout-003",
@@ -59,6 +62,7 @@ const CANONICAL_SCOUTS: Array<{
     defaultStageId: "front-3-fanout",
     defaultStageLabel: "3. Tool Calls",
     defaultArm: "COMPOUND_FANOUT",
+    defaultThreadId: "bb89d74c-2f2d-5b28-82be-e5963bd7bee3",
   },
 ];
 
@@ -218,10 +222,10 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
   }, [syncThreadAndEnsureDaemon]);
 
   const embeddedIframeSrc = useMemo(() => {
-    const tid = studioStatus?.thread_id || "";
+    const tid = activeScoutMeta.defaultThreadId || studioStatus?.thread_id || "";
     const threadParam = tid ? `&threadId=${encodeURIComponent(tid)}` : "";
     return `${backendOrigin}/studio/thread?baseUrl=${encodeURIComponent("http://127.0.0.1:2024")}${threadParam}`;
-  }, [backendOrigin, studioStatus?.thread_id]);
+  }, [backendOrigin, activeScoutMeta.defaultThreadId, studioStatus?.thread_id]);
 
   return (
     <div

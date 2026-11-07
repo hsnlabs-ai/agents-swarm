@@ -2712,7 +2712,7 @@ export const HiveWorkspace: React.FC = () => {
                   bees={activeGardenBees}
                   colonyBees={colonyBees}
                   recentTurns={validRecentTurns}
-                  selectedBeeId={selectedBee?.id ?? selectedBeeId}
+                  selectedBeeId={selectedBeeId ?? selectedBee?.id ?? null}
                   onSelectBee={(beeId) => setSelectedBeeId(beeId)}
                   onSelectFlower={(flowerId) => setSelectedFlowerId(flowerId)}
                 />
