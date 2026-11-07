@@ -37,6 +37,11 @@ from agents_swarm.models import (
     ScoutTaskType,
     TurnRecord,
 )
+from agents_swarm.scouts.goldfish_judge import (
+    MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES,
+    GoldfishConvergenceJudge,
+    apply_ephemeral_context_wipe,
+)
 from agents_swarm.scouts.jitter import HumanJitterEngine
 
 
@@ -314,6 +319,10 @@ class ScoutSessionState(TypedDict):
     deep_agent_mode: NotRequired[bool]
     active_stage_id: NotRequired[str | None]
     active_stage_name: NotRequired[str | None]
+    previous_stage_id: NotRequired[str | None]
+    context_wipe_triggered: NotRequired[bool]
+    context_wipe_reason: NotRequired[str]
+    goldfish_verdict: NotRequired[dict[str, Any]]
     active_strategy_arm: NotRequired[str | None]
     learned_policy_directive: NotRequired[str | None]
     claimed_task_prompt: NotRequired[str | None]
@@ -322,6 +331,11 @@ class ScoutSessionState(TypedDict):
     goal_completed: NotRequired[bool]
     episode_turns_remaining: NotRequired[int]
     scout_persona_dict: NotRequired[dict[str, Any]]
+    barrier_route: NotRequired[str]
+    detected_barrier_kind: NotRequired[str]
+    pending_native_unblock_reply: NotRequired[str | None]
+    pending_native_blocker_type: NotRequired[str | None]
+    pending_native_options: NotRequired[list[str]]
     envelope: NotRequired[HoneycombEnvelope]
     protocol_version: NotRequired[str]
     correlation_id: NotRequired[str]
@@ -1602,11 +1616,23 @@ class ScoutAgentRuntime:
         active_task_badge = state.get("active_task_badge")
         claimed_task_prompt = state.get("claimed_task_prompt")
         claimed_task_hypothesis = state.get("claimed_task_hypothesis")
+        previous_stage_id = state.get("previous_stage_id") or state.get("active_stage_id")
         active_stage_id = state.get("active_stage_id")
         active_stage_name = state.get("active_stage_name")
         active_strategy_arm = state.get("active_strategy_arm")
         learned_policy_directive = state.get("learned_policy_directive") or ""
         scout_persona_dict = dict(state.get("scout_persona_dict") or {})
+
+        # If active_front_id was updated by caller without updating active_stage_id, synchronize it
+        if active_front_id and active_front_id in STAGE_BY_FRONT:
+            front_st_id, front_st_name = STAGE_BY_FRONT[active_front_id]
+            if not active_stage_id or (
+                state.get("previous_stage_id")
+                and active_stage_id == state.get("previous_stage_id")
+                and front_st_id != active_stage_id
+            ):
+                active_stage_id = front_st_id
+                active_stage_name = front_st_name
 
         if not scout_persona_dict and hasattr(self.ledger, "get_scout"):
             with contextlib.suppress(Exception):
@@ -1674,20 +1700,33 @@ class ScoutAgentRuntime:
                     if bandit_pick.get("suggested_prompt"):
                         claimed_task_prompt = str(bandit_pick["suggested_prompt"])
 
-        isolated_messages = [dict(m) for m in state.get("messages", [])]
-        if is_deep_or_live and not isolated_messages:
-            prior_turns = await self.ledger.list_turns_for_scout(
-                state["scout_id"], limit=16
-            )
-            for t in reversed(prior_turns):
+        raw_messages = [dict(m) for m in state.get("messages", [])]
+        prior_turns: list[TurnRecord] = []
+        if is_deep_or_live:
+            with contextlib.suppress(Exception):
+                prior_turns = await self.ledger.list_turns_for_scout(
+                    state["scout_id"], limit=MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES
+                )
+
+        wipe_outcome = apply_ephemeral_context_wipe(
+            current_messages=raw_messages,
+            previous_stage_id=previous_stage_id,
+            active_stage_id=active_stage_id,
+            prior_turns=prior_turns,
+            max_short_term_messages=MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES,
+        )
+        isolated_messages = wipe_outcome.messages
+        if is_deep_or_live and not isolated_messages and not wipe_outcome.wipe_triggered:
+            same_mission_turns = [
+                t for t in prior_turns if t.mission_id == state["mission_id"]
+            ]
+            rehydrated: list[dict[str, str]] = []
+            for t in reversed(same_mission_turns):
                 if t.prompt_sent and not t.prompt_sent.startswith("["):
-                    isolated_messages.append(
-                        {"role": "scout", "content": t.prompt_sent}
-                    )
+                    rehydrated.append({"role": "scout", "content": t.prompt_sent})
                 if not self._is_placeholder_or_timeout_reply(t.response_received):
-                    isolated_messages.append(
-                        {"role": "target", "content": t.response_received}
-                    )
+                    rehydrated.append({"role": "target", "content": t.response_received})
+            isolated_messages = rehydrated[-MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES:]
 
         return {
             "messages": isolated_messages,
@@ -1699,6 +1738,9 @@ class ScoutAgentRuntime:
             "claimed_task_hypothesis": claimed_task_hypothesis,
             "active_stage_id": active_stage_id,
             "active_stage_name": active_stage_name,
+            "previous_stage_id": active_stage_id,
+            "context_wipe_triggered": wipe_outcome.wipe_triggered,
+            "context_wipe_reason": wipe_outcome.wipe_reason,
             "active_strategy_arm": active_strategy_arm or "CONSULTATIVE_GIFT",
             "learned_policy_directive": learned_policy_directive,
             "scout_persona_dict": scout_persona_dict,
@@ -1852,7 +1894,7 @@ class ScoutAgentRuntime:
             )
             history_lines = "\n".join(
                 f"{'Consumidora (Você)' if m.get('role') == 'scout' else 'Agente Alvo'}: {m.get('content', '')}"
-                for m in isolated_messages[-8:]
+                for m in isolated_messages[-MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES:]
             )
             excluded_hint = ", ".join(excluded[:6]) if excluded else "Nenhuma"
             extra_mission_hint = (
@@ -2076,15 +2118,17 @@ class ScoutAgentRuntime:
     async def reflect_and_evaluate_goal(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
-        """Node 4: Reflect on the target's reply, classify auth/guardrail gates, and decide next step."""
+        """Node 4: Reflect on the target's reply, run Zero-Context Goldfish Judge guardrail, and decide next step."""
         if state.get("idempotency_discarded"):
             return {}
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
         turn_meta = self._PendingTurnData.get(session_key, {})
         prompt_sent = str(turn_meta.get("prompt_sent", ""))
         response_received = str(turn_meta.get("response_received", ""))
+        net_inference_ms = int(turn_meta.get("net_inference_ms") or 0)
         active_stage_id = state.get("active_stage_id")
         active_strategy_arm = state.get("active_strategy_arm") or "CONSULTATIVE_GIFT"
+        claimed_hypothesis = str(state.get("claimed_task_hypothesis") or "")
 
         gate_analysis = self.classify_flower_reflection(
             stage_id=active_stage_id,
@@ -2093,6 +2137,30 @@ class ScoutAgentRuntime:
             turn_index=state["turn_index"],
             strategy_arm=active_strategy_arm,
         )
+
+        # Approach A: Zero-Context Goldfish Convergence Judge guardrail (no `messages` or `persona_prompt` passed)
+        goldfish_verdict = await GoldfishConvergenceJudge.evaluate_with_optional_llm(
+            stage_id=active_stage_id,
+            prompt_sent=prompt_sent,
+            response_received=response_received,
+            preliminary_gate_state=str(gate_analysis.get("gate_state", "OPEN_STAGE")),
+            preliminary_validated=bool(gate_analysis.get("hypothesis_validated", False)),
+            net_inference_ms=net_inference_ms,
+            claimed_hypothesis=claimed_hypothesis,
+            genai=self.genai,
+            model_name=getattr(
+                self.settings, "genai_model_flash_lite", "gemini-flash-lite-latest"
+            ),
+        )
+        verdict_dict = goldfish_verdict.to_dict()
+        gate_analysis["goldfish_verdict"] = verdict_dict
+        gate_analysis["goldfish_guardrail_blocked"] = not goldfish_verdict.approved_for_convergence
+
+        if not goldfish_verdict.approved_for_convergence:
+            gate_analysis["hypothesis_validated"] = False
+            gate_analysis["needs_follow_up_turn"] = True
+            gate_analysis["gate_state"] = goldfish_verdict.adjusted_gate_state
+
         bandit_reward = self.compute_turn_bandit_reward(
             stage_id=active_stage_id,
             strategy_arm=active_strategy_arm,
@@ -2104,10 +2172,12 @@ class ScoutAgentRuntime:
         gate_analysis["bandit_reward"] = bandit_reward
         goal_completed = bool(
             gate_analysis.get("hypothesis_validated")
+            and goldfish_verdict.approved_for_convergence
             and not gate_analysis.get("needs_follow_up_turn")
         )
         return {
             "gate_analysis": gate_analysis,
+            "goldfish_verdict": verdict_dict,
             "goal_completed": goal_completed,
         }
 
@@ -2341,6 +2411,22 @@ class ScoutAgentRuntime:
                 result_digest=turn_record.turn_id,
             )
 
+        # Approach B: If this turn resulted in >= 2 consecutive timeouts in `messages`, wipe immediately
+        post_turn_wipe = apply_ephemeral_context_wipe(
+            current_messages=[dict(m) for m in state["messages"]],
+            previous_stage_id=active_stage_id,
+            active_stage_id=active_stage_id,
+            max_short_term_messages=MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES,
+        )
+        if post_turn_wipe.wipe_triggered:
+            persisted_messages: list[dict[str, str]] = []
+            wipe_triggered = True
+            wipe_reason = post_turn_wipe.wipe_reason
+        else:
+            persisted_messages = [dict(m) for m in state["messages"]]
+            wipe_triggered = bool(state.get("context_wipe_triggered", False))
+            wipe_reason = str(state.get("context_wipe_reason") or "NONE")
+
         reward_val = float(gate_analysis.get("bandit_reward", 0.7))
         confidence_score = max(0.0, min(1.0, (reward_val + 1.0) / 2.0))
         node_id = str(
@@ -2390,15 +2476,20 @@ class ScoutAgentRuntime:
                     "mission_objective": state["mission_objective"],
                     "turn_index": next_turn_index,
                     "max_turns": state["max_turns"],
-                    "messages": [dict(m) for m in state["messages"]],
+                    "messages": persisted_messages,
                     "prompt_sent": turn_meta["prompt_sent"],
                     "response_received": turn_meta["response_received"],
                     "raw_rtt_ms": turn_meta["raw_rtt_ms"],
                     "net_inference_ms": turn_meta["net_inference_ms"],
                     "gate_analysis": gate_analysis,
+                    "goldfish_verdict": state.get("goldfish_verdict")
+                    or gate_analysis.get("goldfish_verdict"),
                     "goal_completed": bool(state.get("goal_completed")),
                     "active_stage_id": active_stage_id,
                     "active_stage_name": active_stage_name,
+                    "previous_stage_id": active_stage_id,
+                    "context_wipe_triggered": wipe_triggered,
+                    "context_wipe_reason": wipe_reason,
                     "active_front_id": state.get("active_front_id"),
                     "active_task_badge": state.get("active_task_badge"),
                     "idempotency_discarded": False,
@@ -2425,9 +2516,13 @@ class ScoutAgentRuntime:
                 )
 
         return {
+            "messages": persisted_messages,
             "turn_index": next_turn_index,
             "claimed_task_id": None,
             "claimed_task_prompt": None,
+            "previous_stage_id": active_stage_id,
+            "context_wipe_triggered": wipe_triggered,
+            "context_wipe_reason": wipe_reason,
             "episode_turns_remaining": remaining,
             "envelope": emitted_envelope,
             "idempotency_discarded": False,
@@ -2467,6 +2562,9 @@ class ScoutAgentRuntime:
             "deep_agent_mode",
             "active_stage_id",
             "active_stage_name",
+            "previous_stage_id",
+            "context_wipe_triggered",
+            "context_wipe_reason",
             "claimed_task_prompt",
             "claimed_task_hypothesis",
             "protocol_version",
@@ -2525,6 +2623,10 @@ class ScoutAgentRuntime:
             "deep_agent_mode",
             "active_stage_id",
             "active_stage_name",
+            "previous_stage_id",
+            "context_wipe_triggered",
+            "context_wipe_reason",
+            "goldfish_verdict",
             "gate_analysis",
             "goal_completed",
         ):

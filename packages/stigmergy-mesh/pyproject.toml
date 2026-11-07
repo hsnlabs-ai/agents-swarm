@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stigmergy-mesh"
-version = "1.19.0-playground.2"
+version = "1.20.0-playground.1"
 description = "Biomimetic Indirect Coordination & Collective Immune Memory for Multi-Agent Systems (by hsnlabs)"
 readme = "README.md"
 requires-python = ">=3.11"
