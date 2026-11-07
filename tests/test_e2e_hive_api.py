@@ -162,5 +162,15 @@ async def test_e2e_garden_centric_alpha_api_and_websocket(
         studio_sync = studio_sync_resp.json()
         assert studio_sync["scout_id"] == "Scout-001"
         assert "threadId=" in studio_sync["studio_thread_url"]
+        assert "/studio/thread?" in studio_sync["embedded_studio_url"]
+
+        studio_embed_resp = client.get(studio_sync["embedded_studio_url"])
+        assert studio_embed_resp.status_code == 200
+        assert "x-frame-options" not in {k.lower() for k in studio_embed_resp.headers}
+        assert 'localStorage.setItem("ls:desktop:auth"' in studio_embed_resp.text
+
+        mock_info_resp = client.get("/api/studio-mock/info")
+        assert mock_info_resp.status_code == 200
+
 
 

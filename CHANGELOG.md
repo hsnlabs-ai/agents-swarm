@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.5.0-alpha.1] - 2026-11-07
+
+### Added (`feat`)
+- feat(studio): embed official LangGraph Studio iframe via local desktop-mode proxy and compact input schema
+
+---
+
 ## [2.4.0-alpha.1] - 2026-11-07
 
 ### Added (`feat`)
