@@ -2153,7 +2153,7 @@ def create_app(
             apiKey: "local-studio-dev",
             apiUrl: mockOrigin
           }}));
-          window.localStorage.setItem("langsmith-app-theme-mode", "dark");
+          window.localStorage.setItem("langsmith-app-theme-mode", "light");
           window.localStorage.setItem("ls:userPreferences", JSON.stringify({{
             langsmithView: "full",
             sideNavExpanded: false,
