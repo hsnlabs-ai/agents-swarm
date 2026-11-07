@@ -1,0 +1,6 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "scout_agent_runtime": "./agents_swarm/scouts/studio_entry.py:graph"
+  }
+}

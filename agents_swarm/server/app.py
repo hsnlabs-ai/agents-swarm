@@ -1,10 +1,12 @@
 """FastAPI server exposing REST (/api/* and /api/v1/*) and WebSocket (/ws/hive) contracts."""
 
+import asyncio
 import contextlib
 import hmac
 import ipaddress
 import json
 import os
+import shutil
 import subprocess
 import time
 import urllib.parse
@@ -15,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -1889,6 +1892,187 @@ def create_app(
         if isinstance(raw_graph, str):
             return json.loads(raw_graph)
         return dict(raw_graph)
+
+    STUDIO_LOCAL_PORT = 2024
+    STUDIO_BASE_URL = f"http://127.0.0.1:{STUDIO_LOCAL_PORT}"
+    STUDIO_WEB_URL = f"https://smith.langchain.com/studio/?baseUrl={STUDIO_BASE_URL}"
+
+    async def _probe_studio_daemon() -> tuple[bool, dict[str, Any]]:
+        try:
+            async with httpx.AsyncClient(timeout=1.2) as client:
+                ok_res = await client.get(f"{STUDIO_BASE_URL}/ok")
+                if ok_res.status_code == 200:
+                    info_data: dict[str, Any] = {}
+                    with contextlib.suppress(Exception):
+                        info_res = await client.get(f"{STUDIO_BASE_URL}/info")
+                        if info_res.status_code == 200:
+                            info_data = info_res.json()
+                    return True, info_data
+        except Exception:
+            pass
+        return False, {}
+
+    def _resolve_langgraph_cli_binary() -> tuple[str | None, Path]:
+        repo_root = Path(__file__).resolve().parents[2]
+        candidates = [
+            repo_root / ".venv" / "bin" / "langgraph",
+            Path("./.venv/bin/langgraph"),
+            Path("./.venv/bin/langgraph"),
+        ]
+        for cand in candidates:
+            if cand.exists() and os.access(cand, os.X_OK):
+                return str(cand), repo_root
+        which_bin = shutil.which("langgraph")
+        return which_bin, repo_root
+
+    @app.get("/api/hive/scouts/studio-status")
+    async def get_scout_studio_status(scout_id: str = "Scout-001") -> dict[str, Any]:
+        """Check whether the local `langgraph dev` server (:2024) is online and return official LangSmith Studio URLs."""
+        running, info_data = await _probe_studio_daemon()
+        clean_scout = (scout_id or "Scout-001").strip()
+        thread_id = str(
+            uuid.uuid5(uuid.NAMESPACE_DNS, f"agents-swarm-studio-{clean_scout.lower()}")
+        )
+        return {
+            "running": running,
+            "port": STUDIO_LOCAL_PORT,
+            "api_url": STUDIO_BASE_URL,
+            "docs_url": f"{STUDIO_BASE_URL}/docs",
+            "studio_url": STUDIO_WEB_URL,
+            "studio_thread_url": f"{STUDIO_WEB_URL}&threadId={thread_id}",
+            "thread_id": thread_id,
+            "graph_id": "scout_agent_runtime",
+            "assistant_id": "scout_agent_runtime",
+            "graph_path": "./agents_swarm/scouts/studio_entry.py:graph",
+            "info": info_data,
+        }
+
+    @app.post("/api/hive/scouts/studio-start")
+    async def post_scout_studio_start(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Start the official `langgraph dev --port 2024 --no-browser` daemon if not already running."""
+        body = payload or {}
+        scout_id = str(body.get("scout_id") or "Scout-001").strip()
+        running, info_data = await _probe_studio_daemon()
+        if not running:
+            langgraph_bin, repo_root = _resolve_langgraph_cli_binary()
+            config_file = repo_root / "langgraph.json"
+            if langgraph_bin and config_file.exists():
+                with contextlib.suppress(Exception):
+                    subprocess.Popen(
+                        [
+                            langgraph_bin,
+                            "dev",
+                            "--host",
+                            "127.0.0.1",
+                            "--port",
+                            str(STUDIO_LOCAL_PORT),
+                            "--no-browser",
+                            "--config",
+                            str(config_file),
+                        ],
+                        cwd=str(repo_root),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                for _ in range(16):
+                    await asyncio.sleep(0.35)
+                    running, info_data = await _probe_studio_daemon()
+                    if running:
+                        break
+        thread_id = str(
+            uuid.uuid5(uuid.NAMESPACE_DNS, f"agents-swarm-studio-{scout_id.lower()}")
+        )
+        return {
+            "running": running,
+            "port": STUDIO_LOCAL_PORT,
+            "api_url": STUDIO_BASE_URL,
+            "docs_url": f"{STUDIO_BASE_URL}/docs",
+            "studio_url": STUDIO_WEB_URL,
+            "studio_thread_url": f"{STUDIO_WEB_URL}&threadId={thread_id}",
+            "thread_id": thread_id,
+            "assistant_id": "scout_agent_runtime",
+            "info": info_data,
+        }
+
+    @app.post("/api/hive/scouts/studio-sync-thread")
+    async def post_scout_studio_sync_thread(
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Synchronize the selected Scout's state into a deterministic Thread on the local :2024 LangGraph server."""
+        body = payload or {}
+        scout_id = str(body.get("scout_id") or "Scout-001").strip()
+        garden_target_id = str(body.get("garden_target_id") or "sandbox").strip()
+        active_stage_id = str(body.get("active_stage_id") or "front-1-surface").strip()
+        active_strategy_arm = str(
+            body.get("active_strategy_arm") or "CONSULTATIVE_GIFT"
+        ).strip()
+        barrier_route = str(body.get("barrier_route") or "open_flow_probe").strip()
+        prompt_sent = str(body.get("prompt_sent") or "").strip()
+        response_received = str(body.get("response_received") or "").strip()
+
+        thread_id = str(
+            uuid.uuid5(uuid.NAMESPACE_DNS, f"agents-swarm-studio-{scout_id.lower()}")
+        )
+        slot_profile = scout_runtime.resolve_scout_slot_profile(scout_id=scout_id)
+        messages: list[dict[str, str]] = []
+        if prompt_sent:
+            messages.append({"role": "scout", "content": prompt_sent})
+        if response_received:
+            messages.append({"role": "target", "content": response_received})
+
+        state_values: dict[str, Any] = {
+            "scout_id": scout_id,
+            "mission_id": f"studio-{scout_id.lower()}",
+            "garden_target_id": garden_target_id,
+            "persona_prompt": f"{slot_profile['full_name']} ({slot_profile['city']})",
+            "mission_objective": active_stage_id,
+            "turn_index": 1 if messages else 0,
+            "max_turns": 5,
+            "active_stage_id": active_stage_id,
+            "active_strategy_arm": active_strategy_arm,
+            "barrier_route": barrier_route,
+            "scout_persona_dict": slot_profile,
+            "messages": messages,
+        }
+
+        running, _ = await _probe_studio_daemon()
+        synced_on_server = False
+        if running:
+            with contextlib.suppress(Exception):
+                async with httpx.AsyncClient(timeout=2.5) as client:
+                    await client.post(
+                        f"{STUDIO_BASE_URL}/threads",
+                        json={
+                            "thread_id": thread_id,
+                            "if_exists": "do_nothing",
+                            "metadata": {
+                                "scout_id": scout_id,
+                                "garden_target_id": garden_target_id,
+                                "graph_id": "scout_agent_runtime",
+                            },
+                        },
+                    )
+                    state_res = await client.post(
+                        f"{STUDIO_BASE_URL}/threads/{thread_id}/state",
+                        json={"values": state_values},
+                    )
+                    synced_on_server = state_res.status_code in {200, 201}
+
+        return {
+            "ok": True,
+            "running": running,
+            "synced_on_server": synced_on_server,
+            "scout_id": scout_id,
+            "thread_id": thread_id,
+            "studio_url": STUDIO_WEB_URL,
+            "studio_thread_url": f"{STUDIO_WEB_URL}&threadId={thread_id}",
+            "api_url": STUDIO_BASE_URL,
+            "docs_url": f"{STUDIO_BASE_URL}/docs",
+            "state_values": state_values,
+        }
 
     @app.get("/api/inspector/{garden_target_id}", response_model=DiagnosticReport)
     @app.get("/api/inspector/report/{garden_target_id}", response_model=DiagnosticReport)

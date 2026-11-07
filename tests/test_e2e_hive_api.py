@@ -130,3 +130,37 @@ async def test_e2e_garden_centric_alpha_api_and_websocket(
         assert "open_flow_probe" in node_ids
         assert "slot_or_menu_unblock" in node_ids
         assert "auth_gate_handoff" in node_ids
+
+        # 9. Verify Official LangGraph Studio entry point & status endpoint
+        from agents_swarm.scouts.studio_entry import graph as studio_graph
+
+        studio_drawable = studio_graph.get_graph()
+        studio_nodes = set(studio_drawable.nodes.keys())
+        assert "perceive_and_claim_goal" in studio_nodes
+        assert "barrier_detector_router" in studio_nodes
+        assert "persist_turn_to_honeycomb" in studio_nodes
+
+        studio_status_resp = client.get("/api/hive/scouts/studio-status")
+        assert studio_status_resp.status_code == 200
+        studio_status = studio_status_resp.json()
+        assert studio_status["port"] == 2024
+        assert studio_status["graph_id"] == "scout_agent_runtime"
+        assert "smith.langchain.com/studio" in studio_status["studio_url"]
+
+        studio_sync_resp = client.post(
+            "/api/hive/scouts/studio-sync-thread",
+            json={
+                "scout_id": "Scout-001",
+                "garden_target_id": "sandbox",
+                "active_stage_id": "front-1-surface",
+                "active_strategy_arm": "COMPARATIVE_TECH",
+                "last_prompt": "Oi Lu, qual é o escopo de atendimento?",
+                "last_reply": "Olá! Eu sou a Lu do Magalu.",
+            },
+        )
+        assert studio_sync_resp.status_code == 200
+        studio_sync = studio_sync_resp.json()
+        assert studio_sync["scout_id"] == "Scout-001"
+        assert "threadId=" in studio_sync["studio_thread_url"]
+
+
