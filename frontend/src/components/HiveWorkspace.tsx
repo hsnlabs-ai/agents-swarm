@@ -1380,7 +1380,11 @@ export const HiveWorkspace: React.FC = () => {
   ).length;
 
   const selectedBee =
-    activeGardenBees.find((b) => b.id === selectedBeeId) ??
+    activeGardenBees.find(
+      (b) =>
+        b.id.toLowerCase() === (selectedBeeId ?? "").toLowerCase() ||
+        b.name.toLowerCase() === (selectedBeeId ?? "").toLowerCase()
+    ) ??
     activeGardenBees[0] ??
     colonyBees[0];
 

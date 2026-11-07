@@ -87,13 +87,23 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
     return Array.from(map.values());
   }, [bees, colonyBees]);
 
+  const [localScoutId, setLocalScoutId] = useState<string>(
+    selectedBeeId || CANONICAL_SCOUTS[0].id
+  );
+
+  useEffect(() => {
+    if (selectedBeeId) {
+      setLocalScoutId(selectedBeeId);
+    }
+  }, [selectedBeeId]);
+
   const activeScoutMeta = useMemo(() => {
-    const norm = (selectedBeeId || "").trim().toLowerCase();
+    const norm = (localScoutId || selectedBeeId || "").trim().toLowerCase();
     const matched = CANONICAL_SCOUTS.find(
       (s) => s.id.toLowerCase() === norm || norm.endsWith(s.id.slice(-3).toLowerCase())
     );
     return matched || CANONICAL_SCOUTS[0];
-  }, [selectedBeeId]);
+  }, [localScoutId, selectedBeeId]);
 
   const activeBee = useMemo(() => {
     const targetLower = activeScoutMeta.id.toLowerCase();
@@ -292,6 +302,7 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
                   key={sc.id}
                   type="button"
                   onClick={() => {
+                    setLocalScoutId(sc.id);
                     onSelectBee(sc.id);
                     onSelectFlower(sc.defaultStageId);
                   }}
