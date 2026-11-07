@@ -379,7 +379,7 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
         style={{
           position: "relative",
           width: "100%",
-          height: 680,
+          height: "clamp(680px, 76vh, 820px)",
           background: "#ffffff",
         }}
       >
