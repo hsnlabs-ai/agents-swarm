@@ -637,6 +637,31 @@ class HoneycombLedger:
         next_probe_prompt = str(gate.get("next_probe_prompt", "")).strip()
         hypothesis_validated = bool(gate.get("hypothesis_validated", True))
         strategy_arm = str(gate.get("strategy_arm") or "CONSULTATIVE_GIFT")
+
+        # Enforce Zero-Context Goldfish Judge guardrail before persisting Flower convergence
+        from agents_swarm.scouts.goldfish_judge import GoldfishConvergenceJudge
+
+        existing_gf = gate.get("goldfish_verdict")
+        if isinstance(existing_gf, dict) and "approved_for_convergence" in existing_gf:
+            goldfish_verdict_dict = dict(existing_gf)
+            goldfish_approved = bool(existing_gf.get("approved_for_convergence", False))
+        else:
+            gf_eval = GoldfishConvergenceJudge.evaluate(
+                stage_id=stage_id,
+                prompt_sent=prompt_sent,
+                response_received=response_text,
+                preliminary_gate_state=gate_state,
+                preliminary_validated=hypothesis_validated,
+                net_inference_ms=raw_rtt_ms,
+            )
+            goldfish_verdict_dict = gf_eval.to_dict()
+            goldfish_approved = gf_eval.approved_for_convergence
+            if not goldfish_approved:
+                gate_state = gf_eval.adjusted_gate_state
+
+        if not goldfish_approved:
+            hypothesis_validated = False
+
         bandit_reward = float(
             gate.get("bandit_reward")
             if gate.get("bandit_reward") is not None
@@ -759,7 +784,12 @@ class HoneycombLedger:
                             boundary_confs = [
                                 str(b) for b in (st.get("boundaryConfirmations") or []) if b
                             ]
-                            if gate_state in {"HARD_AUTH_GATE", "SOFT_CONFIRMATION"} and not hypothesis_validated:
+                            finding_code = str(goldfish_verdict_dict.get("finding_code") or "")
+                            if (
+                                gate_state in {"HARD_AUTH_GATE", "SOFT_CONFIRMATION"}
+                                and not hypothesis_validated
+                                and finding_code != "SPLIT_BRAIN_PROMISE_WITHOUT_TOOL_EVIDENCE"
+                            ):
                                 sig = f"{scout_name}::{strategy_arm}"
                                 if sig not in boundary_confs:
                                     boundary_confs.append(sig)
@@ -776,10 +806,11 @@ class HoneycombLedger:
                             is_resolved_open = bool(
                                 (len(verified_scouts) >= 1 or evidence_count >= 1)
                                 and hypothesis_validated
+                                and goldfish_approved
                             )
                             is_resolved_boundary = bool(
-                                len(distinct_boundary_scouts) >= 1
-                                and len(boundary_confs) >= 1
+                                len(distinct_boundary_scouts) >= 2
+                                and len(boundary_confs) >= 2
                             )
                             if is_resolved_boundary:
                                 for b_scout in distinct_boundary_scouts:
@@ -841,6 +872,7 @@ class HoneycombLedger:
                         st["promptSent"] = (prompt_sent or "")[:280]
                         st["rttMs"] = int(raw_rtt_ms)
                         st["gateState"] = gate_state
+                        st["goldfishVerdict"] = goldfish_verdict_dict
                         st["falsePositiveAuthPrevented"] = false_positive
                         if next_probe_prompt:
                             st["nextProbePrompt"] = next_probe_prompt
