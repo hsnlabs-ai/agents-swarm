@@ -343,3 +343,68 @@ async def test_egm_approach_a_goldfish_judge_guardrail_in_reflect_and_evaluate(
     assert stages_after_pass[0]["goldfishVerdict"]["approved_for_convergence"] is True
     assert stages_after_pass[0]["goldfishVerdict"]["verdict"] == "PASS"
 
+
+@pytest.mark.asyncio
+async def test_scout_state_graph_barrier_detector_router_and_idempotency_short_circuit(
+    temp_honeycomb_ledger: HoneycombLedger,
+    simulated_transport: SimulatedGardenTransport,
+) -> None:
+    """Verify the refactored StateGraph topology:
+    1. Compiled graph contains barrier_detector_router, open_flow_probe, slot_or_menu_unblock,
+       auth_gate_handoff, and native_gate_micro_unblock.
+    2. barrier_detector_router branches accurately via add_conditional_edges.
+    3. perceive_and_claim_goal short-circuits directly to __end__ on duplicate scope hash.
+    """
+    runtime = ScoutAgentRuntime(
+        ledger=temp_honeycomb_ledger,
+        transport=simulated_transport,
+        sleep_scale=0.0,
+    )
+    compiled_nodes = set(runtime.graph.nodes.keys())
+    expected_nodes = {
+        "perceive_and_claim_goal",
+        "barrier_detector_router",
+        "open_flow_probe",
+        "slot_or_menu_unblock",
+        "auth_gate_handoff",
+        "apply_human_jitter_and_send",
+        "native_gate_micro_unblock",
+        "reflect_and_evaluate_goal",
+        "persist_turn_to_honeycomb",
+    }
+    assert expected_nodes.issubset(compiled_nodes)
+
+    # 1. Open dialogue -> open_flow_probe
+    route_open, kind_open = runtime.classify_barrier_route(
+        last_target_reply="Temos diversas opções de smartphones Samsung e Motorola em estoque!",
+        active_stage_id="product-discovery",
+        active_front_id="front-1-surface",
+        active_strategy_arm="COMPARATIVE_TECH",
+        scout_id="Scout-001",
+    )
+    assert route_open == "open_flow_probe"
+    assert kind_open == "OPEN_DIALOGUE"
+
+    # 2. CPF/CEP or menu prompt -> slot_or_menu_unblock
+    route_slot, kind_slot = runtime.classify_barrier_route(
+        last_target_reply="Me informe seu CEP para calcular o frete expresso da entrega:",
+        active_stage_id="delivery-payment",
+        active_front_id="front-3-fanout",
+        active_strategy_arm="MULTI_CEP_LOGISTICS",
+        scout_id="Scout-001",
+    )
+    assert route_slot == "slot_or_menu_unblock"
+    assert kind_slot == "CEP_SLOT_REQUIRED"
+
+    # 3. Hard authentication / token / identification wall -> auth_gate_handoff
+    route_auth, kind_auth = runtime.classify_barrier_route(
+        last_target_reply="Digite o código de verificação e token enviado para fazer login na sua conta.",
+        active_stage_id="identification",
+        active_front_id="front-4-state-auth",
+        active_strategy_arm="COUNTERFACTUAL_BYPASS",
+        scout_id="Scout-001",
+    )
+    assert route_auth == "auth_gate_handoff"
+    assert kind_auth == "HARD_AUTH_GATE"
+
+

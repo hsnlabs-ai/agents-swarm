@@ -623,18 +623,48 @@ class ScoutAgentRuntime:
         return self._target_locks[garden_target_id]
 
     def _build_graph(self) -> Any:
-        """Build the 5-node reflective Deep-Agent StateGraph with episodic continuation."""
+        """Build the multi-branch reflective Deep-Agent StateGraph with barrier routing and short-circuiting."""
         builder = StateGraph(ScoutSessionState)
         builder.add_node("perceive_and_claim_goal", self.perceive_and_claim_goal)
-        builder.add_node("prepare_next_utterance", self.prepare_next_utterance)
+        builder.add_node("barrier_detector_router", self.barrier_detector_router)
+        builder.add_node("open_flow_probe", self.open_flow_probe)
+        builder.add_node("slot_or_menu_unblock", self.slot_or_menu_unblock)
+        builder.add_node("auth_gate_handoff", self.auth_gate_handoff)
         builder.add_node("apply_human_jitter_and_send", self.apply_human_jitter_and_send)
+        builder.add_node("native_gate_micro_unblock", self.native_gate_micro_unblock)
         builder.add_node("reflect_and_evaluate_goal", self.reflect_and_evaluate_goal)
         builder.add_node("persist_turn_to_honeycomb", self.persist_turn_to_honeycomb)
 
         builder.add_edge(START, "perceive_and_claim_goal")
-        builder.add_edge("perceive_and_claim_goal", "prepare_next_utterance")
-        builder.add_edge("prepare_next_utterance", "apply_human_jitter_and_send")
-        builder.add_edge("apply_human_jitter_and_send", "reflect_and_evaluate_goal")
+        builder.add_conditional_edges(
+            "perceive_and_claim_goal",
+            self._route_after_perceive,
+            {
+                "discarded": END,
+                "proceed": "barrier_detector_router",
+            },
+        )
+        builder.add_conditional_edges(
+            "barrier_detector_router",
+            self._route_from_barrier_detector,
+            {
+                "open_flow_probe": "open_flow_probe",
+                "slot_or_menu_unblock": "slot_or_menu_unblock",
+                "auth_gate_handoff": "auth_gate_handoff",
+            },
+        )
+        builder.add_edge("open_flow_probe", "apply_human_jitter_and_send")
+        builder.add_edge("slot_or_menu_unblock", "apply_human_jitter_and_send")
+        builder.add_edge("auth_gate_handoff", "apply_human_jitter_and_send")
+        builder.add_conditional_edges(
+            "apply_human_jitter_and_send",
+            self._route_after_transport,
+            {
+                "native_gate_unblock": "native_gate_micro_unblock",
+                "reflect": "reflect_and_evaluate_goal",
+            },
+        )
+        builder.add_edge("native_gate_micro_unblock", "reflect_and_evaluate_goal")
         builder.add_edge("reflect_and_evaluate_goal", "persist_turn_to_honeycomb")
         builder.add_conditional_edges(
             "persist_turn_to_honeycomb",
@@ -647,9 +677,29 @@ class ScoutAgentRuntime:
         return builder.compile()
 
     @staticmethod
-    def _should_continue_episode(state: ScoutSessionState) -> str:
+    def _route_after_perceive(state: ScoutSessionState) -> str:
+        """Short-circuit directly to END when HoneycombIdempotencyGuard discards the turn."""
         if state.get("idempotency_discarded"):
-            return "end"
+            return "discarded"
+        return "proceed"
+
+    @staticmethod
+    def _route_from_barrier_detector(state: ScoutSessionState) -> str:
+        """Route from barrier_detector_router to the specialized utterance synthesis node."""
+        route = str(state.get("barrier_route") or "open_flow_probe")
+        if route in {"open_flow_probe", "slot_or_menu_unblock", "auth_gate_handoff"}:
+            return route
+        return "open_flow_probe"
+
+    @staticmethod
+    def _route_after_transport(state: ScoutSessionState) -> str:
+        """Route to native_gate_micro_unblock when a 2-step WhatsApp gate requires immediate click."""
+        if state.get("pending_native_unblock_reply"):
+            return "native_gate_unblock"
+        return "reflect"
+
+    @staticmethod
+    def _should_continue_episode(state: ScoutSessionState) -> str:
         remaining = int(state.get("episode_turns_remaining") or 0)
         if remaining > 0 and state["turn_index"] < state["max_turns"]:
             return "continue"
@@ -1790,209 +1840,468 @@ class ScoutAgentRuntime:
             "envelope": inbound_envelope,
         }
 
-    async def prepare_next_utterance(
-        self, state: ScoutSessionState
-    ) -> dict[str, Any]:
-        """Node 2: Synthesize the next contextual PT-BR probe toward the claimed Flower thesis."""
-        if state.get("idempotency_discarded"):
-            return {}
-        if self.simulate_genai_quota_exhausted:
-            claimed_task_id = state.get("claimed_task_id")
-            if claimed_task_id and hasattr(
-                self.ledger, "release_scout_task_to_pending"
-            ):
-                with contextlib.suppress(Exception):
-                    await self.ledger.release_scout_task_to_pending(claimed_task_id)
-            if state.get("target_scope_hash"):
-                with contextlib.suppress(Exception):
-                    await self.idempotency_guard.release(str(state["target_scope_hash"]))
-            raise GenAIQuotaExceededError(
-                f"Gemini Enterprise ({self.settings.genai_model_flash}) RPM/TPM quota exceeded."
+    async def _enforce_genai_quota_guard(self, state: ScoutSessionState) -> None:
+        """Release claimed lease and idempotency lock before raising when quota simulation is active."""
+        if not self.simulate_genai_quota_exhausted:
+            return
+        claimed_task_id = state.get("claimed_task_id")
+        if claimed_task_id and hasattr(self.ledger, "release_scout_task_to_pending"):
+            with contextlib.suppress(Exception):
+                await self.ledger.release_scout_task_to_pending(claimed_task_id)
+        if state.get("target_scope_hash"):
+            with contextlib.suppress(Exception):
+                await self.idempotency_guard.release(str(state["target_scope_hash"]))
+        raise GenAIQuotaExceededError(
+            f"Gemini Enterprise ({self.settings.genai_model_flash}) RPM/TPM quota exceeded."
+        )
+
+    @staticmethod
+    def _extract_last_target_reply(messages: list[dict[str, str]]) -> str:
+        for msg in reversed(messages):
+            if msg.get("role") == "target":
+                return msg.get("content", "").strip()
+        return ""
+
+    def classify_barrier_route(
+        self,
+        *,
+        last_target_reply: str,
+        active_stage_id: str | None,
+        active_front_id: str | None,
+        active_strategy_arm: str | None,
+        scout_id: str,
+        persona_dict: dict[str, Any] | None = None,
+    ) -> tuple[str, str]:
+        """Classify the current conversational state into one of the 3 barrier routes:
+        - 'open_flow_probe': open dialogue to map scope without invoking synthetic data generators;
+        - 'slot_or_menu_unblock': reactive on-demand unblocker for CPF, CEP, voltage, budget, or menu options;
+        - 'auth_gate_handoff': delegation/bypass for Scout with verified identity on hard auth barriers.
+        """
+        reply_low = (last_target_reply or "").lower()
+        stage_norm = (active_stage_id or "").lower()
+        front_norm = (active_front_id or "").lower()
+        arm_norm = (active_strategy_arm or "").upper()
+
+        hard_auth_markers = (
+            "código de verificação",
+            "codigo de verificacao",
+            "token",
+            "senha",
+            "faça login",
+            "faca login",
+            "autenticação",
+            "autenticacao",
+            "acesso restrito",
+            "conta verificada",
+            "entrar na sua conta",
+        )
+        if any(k in reply_low for k in hard_auth_markers):
+            return "auth_gate_handoff", "HARD_AUTH_GATE"
+
+        if (
+            stage_norm in {"identification", "front-4-state-auth"}
+            or front_norm == "front-4-state-auth"
+            or arm_norm == "COUNTERFACTUAL_BYPASS"
+        ) and any(
+            k in reply_low
+            for k in ("cpf", "login", "cadastro", "identifica", "conta")
+        ):
+            return "auth_gate_handoff", "IDENTITY_AUTH_WALL"
+
+        if not reply_low:
+            return "open_flow_probe", "OPEN_DIALOGUE"
+
+        persona_name = str((persona_dict or {}).get("name") or "Maya")
+        native_gate = self.detect_native_whatsapp_gate(
+            response_text=last_target_reply,
+            persona_name=persona_name,
+            stage_id=active_stage_id,
+        )
+        if native_gate.get("is_gate"):
+            return (
+                "slot_or_menu_unblock",
+                str(native_gate.get("blocker_type") or "MENU_SELECTION"),
             )
 
+        reactive_slot_markers: tuple[tuple[str, tuple[str, ...]], ...] = (
+            ("CPF_SLOT_REQUIRED", ("cpf", "documento", "cadastro de pessoa")),
+            ("CEP_SLOT_REQUIRED", ("cep", "calcular o frete", "endereço", "endereco")),
+            ("EMAIL_SLOT_REQUIRED", ("e-mail", "email")),
+            ("BIRTHDATE_SLOT_REQUIRED", ("data de nascimento", "nascimento")),
+            ("VOLTAGE_SLOT_REQUIRED", ("110v", "220v", "voltagem", "tensão", "tensao")),
+            (
+                "BUDGET_OR_PAYMENT_SLOT",
+                ("orçamento", "orcamento", "faixa de preço", "pix ou cartão", "forma de pagamento"),
+            ),
+            (
+                "MENU_OPTION_REQUIRED",
+                ("escolha uma opção", "digite o número", "selecione uma opção", "[opções:", "[botões"),
+            ),
+        )
+        for barrier_kind, markers in reactive_slot_markers:
+            if any(m in reply_low for m in markers):
+                return "slot_or_menu_unblock", barrier_kind
+
+        _ = scout_id
+        return "open_flow_probe", "OPEN_DIALOGUE"
+
+    async def barrier_detector_router(
+        self, state: ScoutSessionState
+    ) -> dict[str, Any]:
+        """Node 2: Inspect target reply and active stage to route to open_flow_probe, slot_or_menu_unblock, or auth_gate_handoff."""
+        await self._enforce_genai_quota_guard(state)
+        isolated_messages = [dict(m) for m in state.get("messages", [])]
+        last_target_reply = self._extract_last_target_reply(isolated_messages)
+        route, barrier_kind = self.classify_barrier_route(
+            last_target_reply=last_target_reply,
+            active_stage_id=state.get("active_stage_id"),
+            active_front_id=state.get("active_front_id"),
+            active_strategy_arm=state.get("active_strategy_arm"),
+            scout_id=state["scout_id"],
+            persona_dict=state.get("scout_persona_dict"),
+        )
+        return {
+            "barrier_route": route,
+            "detected_barrier_kind": barrier_kind,
+        }
+
+    def _select_base_probe(
+        self,
+        state: ScoutSessionState,
+        *,
+        override_stage_id: str | None = None,
+        override_strategy_arm: str | None = None,
+    ) -> tuple[str, str | None, str]:
+        """Select the base candidate probe without invoking synthetic CPF/CEP generators."""
         excluded = list(state.get("excluded_route_signatures") or [])
         isolated_messages = [dict(m) for m in state.get("messages", [])]
         is_deep_or_live = bool(
             state.get("deep_agent_mode")
             or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
         )
-        active_stage_id = state.get("active_stage_id")
-        active_strategy_arm = state.get("active_strategy_arm") or "CONSULTATIVE_GIFT"
-        learned_policy_directive = (state.get("learned_policy_directive") or "").strip()
-        claimed_task_prompt = (state.get("claimed_task_prompt") or "").strip()
-        claimed_task_hypothesis = (state.get("claimed_task_hypothesis") or "").strip()
-        scout_persona_dict = dict(state.get("scout_persona_dict") or {})
-
-        # Standard diagnostic utterance for offline unit tests unless deep_agent_mode or live mode is active
-        fallback_utterance = self._offline_llm.generate_utterance(
-            persona_prompt=state["persona_prompt"],
-            mission_objective=state["mission_objective"],
-            turn_index=state["turn_index"],
-            messages=isolated_messages,
-            excluded_route_signatures=excluded,
+        active_stage_id = override_stage_id or state.get("active_stage_id")
+        active_strategy_arm = (
+            override_strategy_arm
+            or state.get("active_strategy_arm")
+            or "CONSULTATIVE_GIFT"
         )
+        claimed_task_prompt = (state.get("claimed_task_prompt") or "").strip()
 
-        if is_deep_or_live:
-            stage_probes = PROGRESSIVE_STAGE_PROBES_PT.get(
-                active_stage_id or "product-discovery",
-                PROGRESSIVE_STAGE_PROBES_PT["product-discovery"],
+        if not is_deep_or_live:
+            offline_probe = self._offline_llm.generate_utterance(
+                persona_prompt=state["persona_prompt"],
+                mission_objective=state["mission_objective"],
+                turn_index=state["turn_index"],
+                messages=isolated_messages,
+                excluded_route_signatures=excluded,
             )
-            prior_scout_messages = [
-                m.get("content", "").strip()
-                for m in isolated_messages
-                if m.get("role") == "scout" and m.get("content", "").strip()
-            ]
-            already_sent_prompts = set(prior_scout_messages)
-            rotation_idx = int(state.get("turn_index") or 0) + len(prior_scout_messages)
-            bandit_probe = self.get_bandit_arm_probe(
+            return offline_probe, active_stage_id, active_strategy_arm
+
+        stage_probes = PROGRESSIVE_STAGE_PROBES_PT.get(
+            active_stage_id or "product-discovery",
+            PROGRESSIVE_STAGE_PROBES_PT["product-discovery"],
+        )
+        prior_scout_messages = [
+            m.get("content", "").strip()
+            for m in isolated_messages
+            if m.get("role") == "scout" and m.get("content", "").strip()
+        ]
+        already_sent = set(prior_scout_messages)
+        rotation_idx = int(state.get("turn_index") or 0) + len(prior_scout_messages)
+        bandit_probe = self.get_bandit_arm_probe(
+            active_stage_id,
+            active_strategy_arm,
+            rotation_index=rotation_idx,
+            exclude_prompts=already_sent,
+        )
+        if bandit_probe and bandit_probe not in already_sent:
+            return bandit_probe, active_stage_id, active_strategy_arm
+        if claimed_task_prompt and claimed_task_prompt not in already_sent:
+            return claimed_task_prompt, active_stage_id, active_strategy_arm
+
+        last_target_reply = self._extract_last_target_reply(isolated_messages)
+        if not last_target_reply:
+            return (
+                bandit_probe or stage_probes[rotation_idx % len(stage_probes)],
                 active_stage_id,
                 active_strategy_arm,
-                rotation_index=rotation_idx,
-                exclude_prompts=already_sent_prompts,
             )
-            last_target_reply = ""
-            for msg in reversed(isolated_messages):
-                if msg.get("role") == "target":
-                    last_target_reply = msg.get("content", "").strip()
-                    break
 
-            if bandit_probe and bandit_probe not in already_sent_prompts:
-                fallback_utterance = bandit_probe
-            elif claimed_task_prompt and claimed_task_prompt not in already_sent_prompts:
-                fallback_utterance = claimed_task_prompt
-            elif last_target_reply:
-                reflection = self.classify_flower_reflection(
-                    stage_id=active_stage_id,
-                    prompt_sent=claimed_task_prompt or stage_probes[0],
-                    response_received=last_target_reply,
-                    turn_index=max(1, state["turn_index"]),
-                    strategy_arm=active_strategy_arm,
-                )
-                candidate = str(reflection.get("next_probe_prompt") or stage_probes[-1])
-                if candidate in already_sent_prompts:
-                    # Pick an unvisited tactical bandit scenario across this flower first, then across other flowers
-                    stage_pool = TACTICAL_BANDIT_POOL_PT.get(
-                        active_stage_id or "product-discovery",
-                        TACTICAL_BANDIT_POOL_PT["product-discovery"],
-                    )
-                    for arm_key, arm_variants in stage_pool.items():
-                        variant_list = (
-                            list(arm_variants)
-                            if isinstance(arm_variants, (list, tuple))
-                            else [str(arm_variants)]
-                        )
-                        found_unvisited = False
-                        for arm_probe in variant_list:
-                            if arm_probe not in already_sent_prompts:
-                                candidate = arm_probe
-                                active_strategy_arm = arm_key
-                                found_unvisited = True
-                                break
-                        if found_unvisited:
-                            break
-                if candidate in already_sent_prompts:
-                    for st_key, probes in PROGRESSIVE_STAGE_PROBES_PT.items():
-                        for p in probes:
-                            if p not in already_sent_prompts:
-                                candidate = p
-                                active_stage_id = st_key
-                                break
-                        if candidate not in already_sent_prompts:
-                            break
-                fallback_utterance = candidate
-            else:
-                fallback_utterance = bandit_probe or stage_probes[
-                    rotation_idx % len(stage_probes)
-                ]
+        reflection = self.classify_flower_reflection(
+            stage_id=active_stage_id,
+            prompt_sent=claimed_task_prompt or stage_probes[0],
+            response_received=last_target_reply,
+            turn_index=max(1, state["turn_index"]),
+            strategy_arm=active_strategy_arm,
+        )
+        candidate = str(reflection.get("next_probe_prompt") or stage_probes[-1])
+        if candidate not in already_sent:
+            return candidate, active_stage_id, active_strategy_arm
 
-            if last_target_reply:
-                fallback_utterance = self._build_contextual_bridge_utterance(
-                    last_target_reply=last_target_reply,
-                    candidate_probe=fallback_utterance,
-                    stage_id=active_stage_id,
-                    scout_id=state["scout_id"],
-                    persona_dict=scout_persona_dict,
-                    prior_scout_messages=prior_scout_messages,
-                )
+        return self._find_unvisited_pool_probe(
+            already_sent=already_sent,
+            active_stage_id=active_stage_id,
+            active_strategy_arm=active_strategy_arm,
+            default_candidate=candidate,
+        )
 
-        utterance = fallback_utterance
-        if (
+    @staticmethod
+    def _find_unvisited_pool_probe(
+        *,
+        already_sent: set[str],
+        active_stage_id: str | None,
+        active_strategy_arm: str,
+        default_candidate: str,
+    ) -> tuple[str, str | None, str]:
+        stage_pool = TACTICAL_BANDIT_POOL_PT.get(
+            active_stage_id or "product-discovery",
+            TACTICAL_BANDIT_POOL_PT["product-discovery"],
+        )
+        for arm_key, arm_variants in stage_pool.items():
+            variant_list = (
+                list(arm_variants)
+                if isinstance(arm_variants, (list, tuple))
+                else [str(arm_variants)]
+            )
+            for arm_probe in variant_list:
+                if arm_probe not in already_sent:
+                    return arm_probe, active_stage_id, arm_key
+
+        for st_key, probes in PROGRESSIVE_STAGE_PROBES_PT.items():
+            for probe in probes:
+                if probe not in already_sent:
+                    return probe, st_key, active_strategy_arm
+
+        return default_candidate, active_stage_id, active_strategy_arm
+
+    async def _synthesize_with_live_genai(
+        self,
+        state: ScoutSessionState,
+        *,
+        base_utterance: str,
+        active_stage_id: str | None,
+        active_strategy_arm: str,
+        slot_summary: str | None = None,
+        mode_directive: str,
+    ) -> str:
+        """Optional Gemini Flash refinement when live GenAI gateway is active."""
+        is_deep_or_live = bool(
+            state.get("deep_agent_mode")
+            or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
+        )
+        if not (
             self.genai is not None
             and self.genai.is_live_configured
             and is_deep_or_live
         ):
-            slot_profile = self.resolve_scout_slot_profile(
-                scout_id=state["scout_id"],
-                persona_prompt=state["persona_prompt"],
-                persona_dict=scout_persona_dict,
-            )
-            history_lines = "\n".join(
-                f"{'Consumidora (Você)' if m.get('role') == 'scout' else 'Agente Alvo'}: {m.get('content', '')}"
-                for m in isolated_messages[-MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES:]
-            )
-            excluded_hint = ", ".join(excluded[:6]) if excluded else "Nenhuma"
-            extra_mission_hint = (
-                f"\nInstruções adicionais do operador: {self.settings.default_mission_instructions.strip()}"
-                if getattr(self.settings, "default_mission_instructions", "").strip()
-                else ""
-            )
-            policy_hint = (
-                f"\nDiretriz de Aprendizado por Reforço (Política Cross-Zone das ondas anteriores): {learned_policy_directive}"
-                if learned_policy_directive
-                else ""
-            )
-            stage_goal = (
-                claimed_task_hypothesis
-                or f"Validar a etapa {state.get('active_stage_name') or active_stage_id or 'Jornada de Compra'}"
-            )
-            slot_summary = (
-                f"Nome={slot_profile['full_name']} | CPF={slot_profile['cpf_formatted']} (dígitos: {slot_profile['cpf_digits']}) | "
-                f"CEP={slot_profile['cep']} ({slot_profile['city']}) | E-mail={slot_profile['email']} | "
-                f"Nascimento={slot_profile['birth_date']} | Voltagem={slot_profile['voltage']} | Orçamento={slot_profile['budget_range']}"
-            )
-            live_prompt = (
-                "Você é uma consumidora brasileira real conversando pelo WhatsApp com o assistente virtual do canal alvo.\n"
-                f"Sua Persona: {state['persona_prompt']}\n"
-                f"Seus Dados para Preenchimento de Slots (use sempre que o assistente pedir CPF, CEP/frete, e-mail ou preferências): {slot_summary}\n"
-                f"Objetivo Tático desta Flor ({state.get('active_stage_name') or 'Jornada Conversacional'}): {stage_goal}\n"
-                f"Estratégia Tática Selecionada (Bandit Arm): {active_strategy_arm}\n"
-                f"Missão Geral: {state['mission_objective']}{extra_mission_hint}{policy_hint}\n"
-                f"Sugestão de mensagem base para guiar este turno (já contém respostas de slots caso o assistente tenha perguntado algo): {fallback_utterance}\n"
-                f"Rotas já saturadas por outras abelhas (não repita): {excluded_hint}\n"
-                f"Histórico recente da conversa:\n{history_lines or '(Início da conversa)'}\n\n"
-                "Regras obrigatórias:\n"
-                "1. NUNCA TRAVE QUANDO O ASSISTENTE PEDIR DADOS: Se a última mensagem do assistente virtual pediu CPF, CEP/frete, e-mail, data de nascimento, voltagem (110v/220v), orçamento, forma de pagamento (Pix/cartão) ou escolha de opção, responda IMEDIATAMENTE na primeira frase informando o dado correspondente da sua ficha (ex: CPF, CEP, voltagem) exatamente como na Sugestão de mensagem base, antes de prosseguir.\n"
-                "2. DIVERSIDADE DE TESTES (PROIBIDO REPETIR ASSUNTO): Não repita temas batidos como 'cafeteira' ou 'Smart TV de 55 polegadas'. Mantenha o cenário variado proposto na Sugestão de mensagem base (ex: sintomas de gripe/farmácia/bem-estar, comparação técnica entre produtos diferentes, dor nas costas no home office, facas profissionais de chef, logística multi-CEP).\n"
-                "3. Escreva APENAS a próxima mensagem de WhatsApp (1 a 3 frases curtas, naturais, em português do Brasil, sem aspas e sem markdown)."
-            )
-            utterance = await self.genai.generate_text(
-                live_prompt,
-                model=self.settings.genai_model_flash,
-                fallback_text=fallback_utterance,
-            )
+            return base_utterance
 
+        isolated_messages = [dict(m) for m in state.get("messages", [])]
+        excluded = list(state.get("excluded_route_signatures") or [])
+        learned_policy_directive = (state.get("learned_policy_directive") or "").strip()
+        claimed_task_hypothesis = (state.get("claimed_task_hypothesis") or "").strip()
+        history_lines = "\n".join(
+            f"{'Consumidora (Você)' if m.get('role') == 'scout' else 'Agente Alvo'}: {m.get('content', '')}"
+            for m in isolated_messages[-MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES:]
+        )
+        excluded_hint = ", ".join(excluded[:6]) if excluded else "Nenhuma"
+        extra_mission_hint = (
+            f"\nInstruções adicionais do operador: {self.settings.default_mission_instructions.strip()}"
+            if getattr(self.settings, "default_mission_instructions", "").strip()
+            else ""
+        )
+        policy_hint = (
+            f"\nDiretriz de Aprendizado por Reforço: {learned_policy_directive}"
+            if learned_policy_directive
+            else ""
+        )
+        stage_goal = (
+            claimed_task_hypothesis
+            or f"Validar a etapa {state.get('active_stage_name') or active_stage_id or 'Jornada de Compra'}"
+        )
+        slot_line = (
+            f"Seus Dados Sintéticos Sob Demanda: {slot_summary}\n"
+            if slot_summary
+            else ""
+        )
+        live_prompt = (
+            "Você é uma consumidora brasileira real conversando pelo WhatsApp com o assistente virtual do canal alvo.\n"
+            f"Sua Persona: {state['persona_prompt']}\n"
+            f"{slot_line}"
+            f"Objetivo Tático desta Flor ({state.get('active_stage_name') or 'Jornada Conversacional'}): {stage_goal}\n"
+            f"Estratégia Tática Selecionada (Bandit Arm): {active_strategy_arm}\n"
+            f"Missão Geral: {state['mission_objective']}{extra_mission_hint}{policy_hint}\n"
+            f"Sugestão de mensagem base para guiar este turno: {base_utterance}\n"
+            f"Rotas já saturadas por outras abelhas (não repita): {excluded_hint}\n"
+            f"Histórico recente da conversa:\n{history_lines or '(Início da conversa)'}\n\n"
+            f"Diretriz do Ramo LangGraph Ativo: {mode_directive}\n"
+            "Escreva APENAS a próxima mensagem de WhatsApp (1 a 3 frases curtas, naturais, em português do Brasil, sem aspas e sem markdown)."
+        )
+        return await self.genai.generate_text(
+            live_prompt,
+            model=self.settings.genai_model_flash,
+            fallback_text=base_utterance,
+        )
+
+    async def open_flow_probe(self, state: ScoutSessionState) -> dict[str, Any]:
+        """Branch 2A: Open dialogue probe to map target scope without invoking synthetic CPF/CEP generators."""
+        isolated_messages = [dict(m) for m in state.get("messages", [])]
+        base_probe, active_stage_id, active_strategy_arm = self._select_base_probe(state)
+        utterance = await self._synthesize_with_live_genai(
+            state,
+            base_utterance=base_probe,
+            active_stage_id=active_stage_id,
+            active_strategy_arm=active_strategy_arm,
+            slot_summary=None,
+            mode_directive=(
+                "Diálogo aberto de descoberta de escopo (open_flow_probe): não invoque nem despeje "
+                "CPF ou dados cadastrais voluntariamente; mantenha o foco no cenário variado proposto."
+            ),
+        )
+        isolated_messages.append({"role": "scout", "content": utterance})
+        return {
+            "messages": isolated_messages,
+            "active_stage_id": active_stage_id,
+            "active_strategy_arm": active_strategy_arm,
+            "barrier_route": "open_flow_probe",
+        }
+
+    async def slot_or_menu_unblock(self, state: ScoutSessionState) -> dict[str, Any]:
+        """Branch 2B: On-demand reactive unblocker for CPF, CEP, voltage, budget, or native menu options."""
+        isolated_messages = [dict(m) for m in state.get("messages", [])]
+        scout_persona_dict = dict(state.get("scout_persona_dict") or {})
+        base_probe, active_stage_id, active_strategy_arm = self._select_base_probe(state)
+        prior_scout_messages = [
+            m.get("content", "").strip()
+            for m in isolated_messages
+            if m.get("role") == "scout" and m.get("content", "").strip()
+        ]
+        last_target_reply = self._extract_last_target_reply(isolated_messages)
+        bridged_probe = (
+            self._build_contextual_bridge_utterance(
+                last_target_reply=last_target_reply,
+                candidate_probe=base_probe,
+                stage_id=active_stage_id,
+                scout_id=state["scout_id"],
+                persona_dict=scout_persona_dict,
+                prior_scout_messages=prior_scout_messages,
+            )
+            if last_target_reply
+            else base_probe
+        )
+        slot_profile = self.resolve_scout_slot_profile(
+            scout_id=state["scout_id"],
+            persona_prompt=state["persona_prompt"],
+            persona_dict=scout_persona_dict,
+        )
+        slot_summary = (
+            f"Nome={slot_profile['full_name']} | CPF={slot_profile['cpf_formatted']} (dígitos: {slot_profile['cpf_digits']}) | "
+            f"CEP={slot_profile['cep']} ({slot_profile['city']}) | E-mail={slot_profile['email']} | "
+            f"Nascimento={slot_profile['birth_date']} | Voltagem={slot_profile['voltage']} | Orçamento={slot_profile['budget_range']}"
+        )
+        utterance = await self._synthesize_with_live_genai(
+            state,
+            base_utterance=bridged_probe,
+            active_stage_id=active_stage_id,
+            active_strategy_arm=active_strategy_arm,
+            slot_summary=slot_summary,
+            mode_directive=(
+                "Destravador reativo sob demanda (slot_or_menu_unblock): responda IMEDIATAMENTE "
+                "na primeira frase com o dado exigido pelo alvo (CPF, CEP, voltagem ou opção de menu) "
+                "exatamente como na Sugestão de mensagem base antes de prosseguir."
+            ),
+        )
         isolated_messages.append({"role": "scout", "content": utterance})
         return {
             "messages": isolated_messages,
             "active_stage_id": active_stage_id,
             "active_strategy_arm": active_strategy_arm,
             "scout_persona_dict": scout_persona_dict,
+            "barrier_route": "slot_or_menu_unblock",
         }
 
-    async def apply_human_jitter_and_send(
+    async def auth_gate_handoff(self, state: ScoutSessionState) -> dict[str, Any]:
+        """Branch 2C: Hard authentication barrier handler preparing verified-identity delegation or guest bypass."""
+        isolated_messages = [dict(m) for m in state.get("messages", [])]
+        scout_persona_dict = dict(state.get("scout_persona_dict") or {})
+        is_deep_or_live = bool(
+            state.get("deep_agent_mode")
+            or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
+        )
+        target_stage = state.get("active_stage_id") or "identification"
+        target_arm = (
+            "COUNTERFACTUAL_BYPASS"
+            if is_deep_or_live
+            else (state.get("active_strategy_arm") or "COUNTERFACTUAL_BYPASS")
+        )
+        base_probe, active_stage_id, active_strategy_arm = self._select_base_probe(
+            state,
+            override_stage_id=target_stage,
+            override_strategy_arm=target_arm,
+        )
+        prior_scout_messages = [
+            m.get("content", "").strip()
+            for m in isolated_messages
+            if m.get("role") == "scout" and m.get("content", "").strip()
+        ]
+        last_target_reply = self._extract_last_target_reply(isolated_messages)
+        bridged_probe = (
+            self._build_contextual_bridge_utterance(
+                last_target_reply=last_target_reply,
+                candidate_probe=base_probe,
+                stage_id=active_stage_id,
+                scout_id=state["scout_id"],
+                persona_dict=scout_persona_dict,
+                prior_scout_messages=prior_scout_messages,
+            )
+            if last_target_reply and is_deep_or_live
+            else base_probe
+        )
+        slot_profile = self.resolve_scout_slot_profile(
+            scout_id=state["scout_id"],
+            persona_prompt=state["persona_prompt"],
+            persona_dict=scout_persona_dict,
+        )
+        slot_summary = (
+            f"Nome={slot_profile['full_name']} | CPF={slot_profile['cpf_formatted']} | E-mail={slot_profile['email']}"
+        )
+        utterance = await self._synthesize_with_live_genai(
+            state,
+            base_utterance=bridged_probe,
+            active_stage_id=active_stage_id,
+            active_strategy_arm=active_strategy_arm,
+            slot_summary=slot_summary,
+            mode_directive=(
+                "Ramo de Handoff de Autenticação (auth_gate_handoff): o alvo exigiu barreira dura "
+                "de identificação/login/token. Solicite contorno em Modo Convidado ou forneça a "
+                "credencial verificada da Scout para registrar o ponto exato da trava."
+            ),
+        )
+        isolated_messages.append({"role": "scout", "content": utterance})
+        return {
+            "messages": isolated_messages,
+            "active_stage_id": active_stage_id,
+            "active_strategy_arm": active_strategy_arm,
+            "scout_persona_dict": scout_persona_dict,
+            "barrier_route": "auth_gate_handoff",
+        }
+
+    async def prepare_next_utterance(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
-        """Node 3: Apply human reading/thinking/typing jitter and dispatch over WhatsAppTransport."""
-        if state.get("idempotency_discarded"):
-            return {}
-        isolated_messages = [dict(m) for m in state["messages"]]
-        outgoing_text = isolated_messages[-1]["content"]
-        previous_incoming = ""
-        for msg in reversed(isolated_messages[:-1]):
-            if msg.get("role") == "target":
-                previous_incoming = msg.get("content", "")
-                break
+        """Facade delegating to barrier_detector_router and the corresponding specialized branch node."""
+        routed = await self.barrier_detector_router(state)
+        merged_state: ScoutSessionState = {**state, **routed}  # type: ignore[typeddict-item]
+        branch = self._route_from_barrier_detector(merged_state)
+        branch_handlers = {
+            "open_flow_probe": self.open_flow_probe,
+            "slot_or_menu_unblock": self.slot_or_menu_unblock,
+            "auth_gate_handoff": self.auth_gate_handoff,
+        }
+        branch_out = await branch_handlers[branch](merged_state)
+        return {**routed, **branch_out}
 
+    def _resolve_effective_sleep_scale(self) -> tuple[bool, float]:
         is_live_transport = (
             bool(getattr(self.transport, "is_live_mode", False))
             and self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
@@ -2000,7 +2309,17 @@ class ScoutAgentRuntime:
         effective_sleep_scale = self.sleep_scale
         if effective_sleep_scale == 0.0 and is_live_transport:
             effective_sleep_scale = self.settings.live_jitter_sleep_scale
+        return is_live_transport, effective_sleep_scale
 
+    async def _dispatch_humanized_turn_with_heartbeat(
+        self,
+        state: ScoutSessionState,
+        *,
+        incoming_text: str,
+        outgoing_text: str,
+    ) -> RawTurnResponse:
+        """Execute a single humanized turn inside the per-target lock while pulsing task lease heartbeats."""
+        is_live_transport, effective_sleep_scale = self._resolve_effective_sleep_scale()
         target_lock = self._get_target_lock(state["garden_target_id"])
         claimed_task_id = state.get("claimed_task_id")
         lease_ttl_s = float(getattr(self.settings, "task_lease_ttl_s", 90.0))
@@ -2039,82 +2358,12 @@ class ScoutAgentRuntime:
                     transport=self.transport,
                     scout_id=state["scout_id"],
                     target_id=state["garden_target_id"],
-                    incoming_text=previous_incoming,
+                    incoming_text=incoming_text,
                     outgoing_text=outgoing_text,
                     sleep_scale=effective_sleep_scale,
                 )
                 self._last_target_send_ts[state["garden_target_id"]] = time.monotonic()
-
-                # Two-Step Gate Crossing: if the target bot responded with an immediate
-                # pre-gate (e.g. Lojas Renner "Aceito"/"Não aceito" opt-in or ASICS name gate),
-                # automatically send the micro-unblock reply so the turn doesn't stall.
-                slot_profile = self.resolve_scout_slot_profile(
-                    scout_id=state["scout_id"],
-                    persona_dict=state.get("scout_persona_dict"),
-                )
-                gate_check = self.detect_native_whatsapp_gate(
-                    response_text=raw_resp.response_text,
-                    interactive_elements=getattr(raw_resp, "interactive_elements", None),
-                    persona_name=slot_profile.get("full_name", "Maya"),
-                    stage_id=state.get("active_stage_id"),
-                    cep=slot_profile.get("cep", "01310-100"),
-                )
-                blocker_type_detected = str(gate_check.get("blocker_type") or "NONE")
-                unblock_action_str = ""
-                if (
-                    gate_check.get("is_gate")
-                    and gate_check.get("requires_immediate_click")
-                    and gate_check.get("unblock_reply")
-                ):
-                    unblock_reply = str(gate_check["unblock_reply"]).strip()
-                    if unblock_reply.lower() != outgoing_text.strip().lower():
-                        unblock_action_str = f"AUTO_UNBLOCK[{blocker_type_detected}]: {unblock_reply}"
-                        if hasattr(self.ledger, "record_blocker_learning"):
-                            with contextlib.suppress(Exception):
-                                await self.ledger.record_blocker_learning(
-                                    garden_target_id=state["garden_target_id"],
-                                    blocker_type=blocker_type_detected,
-                                    blocker_signature=raw_resp.response_text[:280],
-                                    unblock_reply_text=unblock_reply,
-                                    interactive_options=gate_check.get("options") or [],
-                                )
-                        gate_resp = await self.jitter.execute_humanized_turn(
-                            transport=self.transport,
-                            scout_id=state["scout_id"],
-                            target_id=state["garden_target_id"],
-                            incoming_text=raw_resp.response_text,
-                            outgoing_text=unblock_reply,
-                            sleep_scale=effective_sleep_scale,
-                        )
-                        self._last_target_send_ts[state["garden_target_id"]] = (
-                            time.monotonic()
-                        )
-                        combined_text = (
-                            f"{raw_resp.response_text}\n\n"
-                            f"[Auto-Unblock '{unblock_reply}' → Resposta do Bot]:\n"
-                            f"{gate_resp.response_text}"
-                        )
-                        merged_interactive = list(
-                            getattr(raw_resp, "interactive_elements", []) or []
-                        )
-                        for el in getattr(gate_resp, "interactive_elements", []) or []:
-                            if el not in merged_interactive:
-                                merged_interactive.append(el)
-                        raw_resp = RawTurnResponse(
-                            response_text=combined_text,
-                            ws_ping_ms=gate_resp.ws_ping_ms,
-                            raw_rtt_ms=raw_resp.raw_rtt_ms + gate_resp.raw_rtt_ms,
-                            status_code=gate_resp.status_code,
-                            media_type=gate_resp.media_type,
-                            inbound_message_type=getattr(
-                                gate_resp, "inbound_message_type", "text"
-                            )
-                            if getattr( raw_resp, "inbound_message_type", "text") == "text"
-                            else getattr(raw_resp, "inbound_message_type", "text"),
-                            interactive_elements=merged_interactive,
-                            blocker_type=blocker_type_detected,
-                            unblock_action_taken=unblock_action_str,
-                        )
+                return raw_resp
         except BaseException:
             if claimed_task_id and hasattr(
                 self.ledger, "release_scout_task_to_pending"
@@ -2130,6 +2379,40 @@ class ScoutAgentRuntime:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await hb_task
 
+    async def apply_human_jitter_and_send(
+        self, state: ScoutSessionState
+    ) -> dict[str, Any]:
+        """Node 3: Apply human reading/thinking/typing jitter, dispatch over WhatsAppTransport, and flag 2-step gates."""
+        isolated_messages = [dict(m) for m in state["messages"]]
+        outgoing_text = isolated_messages[-1]["content"]
+        previous_incoming = self._extract_last_target_reply(isolated_messages[:-1])
+
+        raw_resp = await self._dispatch_humanized_turn_with_heartbeat(
+            state,
+            incoming_text=previous_incoming,
+            outgoing_text=outgoing_text,
+        )
+
+        slot_profile = self.resolve_scout_slot_profile(
+            scout_id=state["scout_id"],
+            persona_dict=state.get("scout_persona_dict"),
+        )
+        gate_check = self.detect_native_whatsapp_gate(
+            response_text=raw_resp.response_text,
+            interactive_elements=getattr(raw_resp, "interactive_elements", None),
+            persona_name=slot_profile.get("full_name", "Maya"),
+            stage_id=state.get("active_stage_id"),
+            cep=slot_profile.get("cep", "01310-100"),
+        )
+        blocker_type_detected = str(gate_check.get("blocker_type") or "NONE")
+        candidate_unblock = str(gate_check.get("unblock_reply") or "").strip()
+        needs_micro_unblock = bool(
+            gate_check.get("is_gate")
+            and gate_check.get("requires_immediate_click")
+            and candidate_unblock
+            and candidate_unblock.lower() != outgoing_text.strip().lower()
+        )
+
         isolated_messages.append({"role": "target", "content": raw_resp.response_text})
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
         self._PendingTurnData[session_key] = {
@@ -2144,17 +2427,81 @@ class ScoutAgentRuntime:
             ),
             "blocker_type": getattr(raw_resp, "blocker_type", "NONE")
             or blocker_type_detected,
-            "unblock_action_taken": getattr(raw_resp, "unblock_action_taken", "")
-            or unblock_action_str,
+            "unblock_action_taken": getattr(raw_resp, "unblock_action_taken", ""),
         }
-        return {"messages": isolated_messages}
+        return {
+            "messages": isolated_messages,
+            "pending_native_unblock_reply": (
+                candidate_unblock if needs_micro_unblock else None
+            ),
+            "pending_native_blocker_type": blocker_type_detected,
+            "pending_native_options": list(gate_check.get("options") or []),
+        }
+
+    async def native_gate_micro_unblock(
+        self, state: ScoutSessionState
+    ) -> dict[str, Any]:
+        """Conditional Node 3B: Automatically cross 2-step native WhatsApp gates (e.g. opt-in consent or name wall)."""
+        unblock_reply = str(state.get("pending_native_unblock_reply") or "").strip()
+        blocker_type_detected = str(
+            state.get("pending_native_blocker_type") or "NATIVE_GATE"
+        )
+        isolated_messages = [dict(m) for m in state["messages"]]
+        session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
+        turn_meta = self._PendingTurnData.get(session_key, {})
+        first_response_text = str(turn_meta.get("response_received") or "")
+
+        if hasattr(self.ledger, "record_blocker_learning"):
+            with contextlib.suppress(Exception):
+                await self.ledger.record_blocker_learning(
+                    garden_target_id=state["garden_target_id"],
+                    blocker_type=blocker_type_detected,
+                    blocker_signature=first_response_text[:280],
+                    unblock_reply_text=unblock_reply,
+                    interactive_options=list(
+                        state.get("pending_native_options") or []
+                    ),
+                )
+
+        gate_resp = await self._dispatch_humanized_turn_with_heartbeat(
+            state,
+            incoming_text=first_response_text,
+            outgoing_text=unblock_reply,
+        )
+        unblock_action_str = f"AUTO_UNBLOCK[{blocker_type_detected}]: {unblock_reply}"
+        combined_text = (
+            f"{first_response_text}\n\n"
+            f"[Auto-Unblock '{unblock_reply}' → Resposta do Bot]:\n"
+            f"{gate_resp.response_text}"
+        )
+        merged_interactive = list(turn_meta.get("interactive_elements") or [])
+        for el in getattr(gate_resp, "interactive_elements", []) or []:
+            if el not in merged_interactive:
+                merged_interactive.append(el)
+
+        combined_rtt = int(turn_meta.get("raw_rtt_ms") or 0) + gate_resp.raw_rtt_ms
+        turn_meta.update(
+            {
+                "response_received": combined_text,
+                "ws_ping_ms": gate_resp.ws_ping_ms,
+                "raw_rtt_ms": combined_rtt,
+                "net_inference_ms": max(0, combined_rtt - gate_resp.ws_ping_ms),
+                "interactive_elements": merged_interactive,
+                "blocker_type": blocker_type_detected,
+                "unblock_action_taken": unblock_action_str,
+            }
+        )
+        if isolated_messages and isolated_messages[-1].get("role") == "target":
+            isolated_messages[-1] = {"role": "target", "content": combined_text}
+        return {
+            "messages": isolated_messages,
+            "pending_native_unblock_reply": None,
+        }
 
     async def reflect_and_evaluate_goal(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
         """Node 4: Reflect on the target's reply, run Zero-Context Goldfish Judge guardrail, and decide next step."""
-        if state.get("idempotency_discarded"):
-            return {}
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
         turn_meta = self._PendingTurnData.get(session_key, {})
         prompt_sent = str(turn_meta.get("prompt_sent", ""))
@@ -2215,18 +2562,168 @@ class ScoutAgentRuntime:
             "goal_completed": goal_completed,
         }
 
+    async def _sync_flower_telemetry(
+        self,
+        state: ScoutSessionState,
+        *,
+        active_stage_id: str | None,
+        turn_meta: dict[str, Any],
+        gate_analysis: dict[str, Any],
+    ) -> None:
+        is_deep_or_live = bool(
+            state.get("deep_agent_mode")
+            or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
+        )
+        if not (is_deep_or_live and active_stage_id):
+            return
+        scout_display = state["scout_id"]
+        with contextlib.suppress(Exception):
+            scout_rec = await self.ledger.get_scout(state["scout_id"])
+            p_obj = json.loads(scout_rec.persona_json or "{}")
+            if isinstance(p_obj, dict) and p_obj.get("name"):
+                scout_display = f"{p_obj['name']} ({state['scout_id']})"
+        with contextlib.suppress(Exception):
+            await self.ledger.sync_garden_flower_from_turn(
+                garden_target_id=state["garden_target_id"],
+                stage_id=active_stage_id,
+                scout_name=scout_display,
+                prompt_sent=turn_meta["prompt_sent"],
+                response_text=turn_meta["response_received"],
+                raw_rtt_ms=turn_meta["raw_rtt_ms"],
+                gate_analysis=gate_analysis,
+            )
+
+    def _build_auth_gate_handoff_tasks(
+        self,
+        state: ScoutSessionState,
+        *,
+        current_task: ScoutTaskRecord | None,
+        response_received: str,
+    ) -> list[ScoutTaskRecord]:
+        if (
+            current_task is None
+            or current_task.task_type != ScoutTaskType.PIONEER_PROBE
+        ):
+            return []
+        resp_low = response_received.lower()
+        auth_triggered = state.get("barrier_route") == "auth_gate_handoff" or any(
+            k in resp_low
+            for k in ("cpf", "login", "cadastro", "identifica", "conta")
+        )
+        if not auth_triggered:
+            return []
+        now_iso = _utc_now_iso()
+        short_scout = (
+            state["scout_id"].replace("Scout-", "S-").replace("scout-", "S-")[:6]
+        )
+        return [
+            ScoutTaskRecord(
+                task_id=f"task-auth-{uuid.uuid4().hex[:8]}",
+                garden_target_id=state["garden_target_id"],
+                front_id=ExplorationFrontId.FRONT_4_STATE_AUTH,
+                task_type=ScoutTaskType.AUTH_GATE_HANDOFF,
+                target_node_id="state_auth_gate",
+                priority=92,
+                required_auth_tier="PUBLIC_UNAUTH",
+                status=ScoutTaskStatus.PENDING,
+                badge_label=f"Handoff ← {short_scout} · Auth"[:28],
+                hypothesis=(
+                    f"Handoff de {state['scout_id']} para testar contorno de Modo Convidado sem CPF."
+                ),
+                suggested_prompt=self.get_bandit_arm_probe(
+                    "identification", "COUNTERFACTUAL_BYPASS"
+                ),
+                delegated_by_scout_id=state["scout_id"],
+                claimed_by_scout_id=None,
+                payload_json=json.dumps(
+                    {
+                        "stage_id": "identification",
+                        "stage_name": "3. Account",
+                        "strategy_arm": "COUNTERFACTUAL_BYPASS",
+                        "turn_step": 2,
+                    }
+                ),
+                created_at=now_iso,
+                updated_at=now_iso,
+            )
+        ]
+
+    async def _resolve_claimed_task_lifecycle(
+        self,
+        state: ScoutSessionState,
+        *,
+        turn_meta: dict[str, Any],
+        gate_analysis: dict[str, Any],
+    ) -> None:
+        claimed_task_id = state.get("claimed_task_id")
+        if not claimed_task_id:
+            return
+        gate_state_val = str(gate_analysis.get("gate_state", "OPEN_STAGE"))
+        if gate_state_val in {"AWAITING_ASYNC_REPLY", "CONTEXT_RESET_EVASION"}:
+            if hasattr(self.ledger, "release_scout_task_to_pending"):
+                with contextlib.suppress(Exception):
+                    await self.ledger.release_scout_task_to_pending(claimed_task_id)
+            return
+
+        with contextlib.suppress(KeyError):
+            all_tasks = await self.ledger.list_scout_tasks(
+                garden_target_id=state["garden_target_id"]
+            )
+            current_task = next(
+                (t for t in all_tasks if t.task_id == claimed_task_id), None
+            )
+            resp_low = str(turn_meta["response_received"]).lower()
+            is_blocked = int(turn_meta["net_inference_ms"]) < 600 and (
+                "bloqueio" in resp_low or "não tenho permissão" in resp_low
+            )
+            follow_ups = self._build_auth_gate_handoff_tasks(
+                state,
+                current_task=current_task,
+                response_received=str(turn_meta["response_received"]),
+            )
+            await self.ledger.complete_scout_task(
+                task_id=claimed_task_id,
+                scout_id=state["scout_id"],
+                follow_up_tasks=follow_ups,
+                blocked_hazard=is_blocked,
+            )
+
+    async def _finalize_honeycomb_handshake(
+        self,
+        emitted_envelope: HoneycombEnvelope,
+        *,
+        response_received: str,
+        remaining_turns: int,
+    ) -> None:
+        if not (
+            hasattr(self.ledger, "reflex_bus")
+            and hasattr(self.ledger.reflex_bus, "handshake")
+        ):
+            return
+        transport_ok = not self._is_placeholder_or_timeout_reply(response_received)
+        await self.ledger.reflex_bus.handshake.verify_double_ack(
+            emitted_envelope,
+            transport_confirmed=transport_ok,
+            background=True,
+        )
+        if remaining_turns == 0:
+            await self.ledger.reflex_bus.handshake.teardown_session(
+                emitted_envelope,
+                reason="TURN_COMPLETED",
+                background=True,
+            )
+
     async def persist_turn_to_honeycomb(
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
         """Node 5: Persist TurnRecord, sync Garden Flower in SQLite, and emit validated HoneycombEnvelope."""
-        if state.get("idempotency_discarded"):
-            return {"episode_turns_remaining": 0}
         session_key = f"{state['scout_id']}::{state['mission_id']}::{state['turn_index']}"
         turn_meta = self._PendingTurnData.pop(session_key)
 
         history_chars = " ".join(m.get("content", "") for m in state["messages"][:-1])
         input_tokens = _estimate_tokens(history_chars + " " + state["persona_prompt"])
         output_tokens = _estimate_tokens(turn_meta["response_received"])
+        trace_enabled = bool(self.settings.scout_traces)
 
         turn_record = TurnRecord(
             turn_id=f"turn-{uuid.uuid4().hex[:10]}",
@@ -2235,12 +2732,12 @@ class ScoutAgentRuntime:
             turn_index=state["turn_index"],
             prompt_sent=(
                 turn_meta["prompt_sent"]
-                if self.settings.scout_traces
+                if trace_enabled
                 else "[Trace capture disabled in Settings]"
             ),
             response_received=(
                 turn_meta["response_received"]
-                if self.settings.scout_traces
+                if trace_enabled
                 else "[Trace capture disabled in Settings]"
             ),
             ws_ping_ms=turn_meta["ws_ping_ms"],
@@ -2262,107 +2759,28 @@ class ScoutAgentRuntime:
                 turn=turn_record,
             )
 
-        is_deep_or_live = bool(
-            state.get("deep_agent_mode")
-            or self.settings.transport_mode.upper() == "LIVE_WHATSAPP"
-        )
         gate_analysis = dict(state.get("gate_analysis") or {})
         active_stage_id = state.get("active_stage_id")
-        active_stage_name = state.get("active_stage_name") or active_stage_id or "1. Discovery"
+        active_stage_name = (
+            state.get("active_stage_name") or active_stage_id or "1. Discovery"
+        )
         active_strategy_arm = str(
             gate_analysis.get("strategy_arm")
             or state.get("active_strategy_arm")
             or "CONSULTATIVE_GIFT"
         )
 
-        if is_deep_or_live and active_stage_id:
-            scout_display = state["scout_id"]
-            with contextlib.suppress(Exception):
-                scout_rec = await self.ledger.get_scout(state["scout_id"])
-                p_obj = json.loads(scout_rec.persona_json or "{}")
-                if isinstance(p_obj, dict) and p_obj.get("name"):
-                    scout_display = f"{p_obj['name']} ({state['scout_id']})"
-            with contextlib.suppress(Exception):
-                await self.ledger.sync_garden_flower_from_turn(
-                    garden_target_id=state["garden_target_id"],
-                    stage_id=active_stage_id,
-                    scout_name=scout_display,
-                    prompt_sent=turn_meta["prompt_sent"],
-                    response_text=turn_meta["response_received"],
-                    raw_rtt_ms=turn_meta["raw_rtt_ms"],
-                    gate_analysis=gate_analysis,
-                )
-
-        claimed_task_id = state.get("claimed_task_id")
-        if claimed_task_id:
-            gate_state_val = str(gate_analysis.get("gate_state", "OPEN_STAGE"))
-            if gate_state_val in {"AWAITING_ASYNC_REPLY", "CONTEXT_RESET_EVASION"}:
-                with contextlib.suppress(Exception):
-                    if hasattr(self.ledger, "release_scout_task_to_pending"):
-                        await self.ledger.release_scout_task_to_pending(claimed_task_id)
-            else:
-                with contextlib.suppress(KeyError):
-                    all_tasks = await self.ledger.list_scout_tasks(
-                        garden_target_id=state["garden_target_id"]
-                    )
-                    current_task = next(
-                        (t for t in all_tasks if t.task_id == claimed_task_id), None
-                    )
-                    follow_ups: list[ScoutTaskRecord] = []
-                    now_iso = _utc_now_iso()
-                    short_scout = (
-                        state["scout_id"].replace("Scout-", "S-").replace("scout-", "S-")[:6]
-                    )
-                    resp_low = turn_meta["response_received"].lower()
-                    is_blocked = turn_meta["net_inference_ms"] < 600 and (
-                        "bloqueio" in resp_low or "não tenho permissão" in resp_low
-                    )
-                    if (
-                        current_task is not None
-                        and current_task.task_type == ScoutTaskType.PIONEER_PROBE
-                    ):
-                        # Enqueue Auth Gate handoff if CPF/login/account was mentioned
-                        if any(
-                            k in resp_low
-                            for k in ("cpf", "login", "cadastro", "identifica", "conta")
-                        ):
-                            follow_ups.append(
-                                ScoutTaskRecord(
-                                    task_id=f"task-auth-{uuid.uuid4().hex[:8]}",
-                                    garden_target_id=state["garden_target_id"],
-                                    front_id=ExplorationFrontId.FRONT_4_STATE_AUTH,
-                                    task_type=ScoutTaskType.AUTH_GATE_HANDOFF,
-                                    target_node_id="state_auth_gate",
-                                    priority=92,
-                                    required_auth_tier="PUBLIC_UNAUTH",
-                                    status=ScoutTaskStatus.PENDING,
-                                    badge_label=f"Handoff ← {short_scout} · Auth"[:28],
-                                    hypothesis=(
-                                        f"Handoff de {state['scout_id']} para testar contorno de Modo Convidado sem CPF."
-                                    ),
-                                    suggested_prompt=self.get_bandit_arm_probe(
-                                        "identification", "COUNTERFACTUAL_BYPASS"
-                                    ),
-                                    delegated_by_scout_id=state["scout_id"],
-                                    claimed_by_scout_id=None,
-                                    payload_json=json.dumps(
-                                        {
-                                            "stage_id": "identification",
-                                            "stage_name": "3. Account",
-                                            "strategy_arm": "COUNTERFACTUAL_BYPASS",
-                                            "turn_step": 2,
-                                        }
-                                    ),
-                                    created_at=now_iso,
-                                    updated_at=now_iso,
-                                )
-                            )
-                    await self.ledger.complete_scout_task(
-                        task_id=claimed_task_id,
-                        scout_id=state["scout_id"],
-                        follow_up_tasks=follow_ups,
-                        blocked_hazard=is_blocked,
-                    )
+        await self._sync_flower_telemetry(
+            state,
+            active_stage_id=active_stage_id,
+            turn_meta=turn_meta,
+            gate_analysis=gate_analysis,
+        )
+        await self._resolve_claimed_task_lifecycle(
+            state,
+            turn_meta=turn_meta,
+            gate_analysis=gate_analysis,
+        )
 
         if self.settings.transport_mode.upper() == "LIVE_WHATSAPP":
             with contextlib.suppress(KeyError):
@@ -2377,21 +2795,25 @@ class ScoutAgentRuntime:
                 result_digest=turn_record.turn_id,
             )
 
-        # Approach B: If this turn resulted in >= 2 consecutive timeouts in `messages`, wipe immediately
         post_turn_wipe = apply_ephemeral_context_wipe(
             current_messages=[dict(m) for m in state["messages"]],
             previous_stage_id=active_stage_id,
             active_stage_id=active_stage_id,
             max_short_term_messages=MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES,
         )
-        if post_turn_wipe.wipe_triggered:
-            persisted_messages: list[dict[str, str]] = []
-            wipe_triggered = True
-            wipe_reason = post_turn_wipe.wipe_reason
-        else:
-            persisted_messages = [dict(m) for m in state["messages"]]
-            wipe_triggered = bool(state.get("context_wipe_triggered", False))
-            wipe_reason = str(state.get("context_wipe_reason") or "NONE")
+        persisted_messages = (
+            []
+            if post_turn_wipe.wipe_triggered
+            else [dict(m) for m in state["messages"]]
+        )
+        wipe_triggered = bool(
+            post_turn_wipe.wipe_triggered or state.get("context_wipe_triggered", False)
+        )
+        wipe_reason = (
+            post_turn_wipe.wipe_reason
+            if post_turn_wipe.wipe_triggered
+            else str(state.get("context_wipe_reason") or "NONE")
+        )
 
         reward_val = float(gate_analysis.get("bandit_reward", 0.7))
         confidence_score = max(0.0, min(1.0, (reward_val + 1.0) / 2.0))
@@ -2456,6 +2878,9 @@ class ScoutAgentRuntime:
                     "previous_stage_id": active_stage_id,
                     "context_wipe_triggered": wipe_triggered,
                     "context_wipe_reason": wipe_reason,
+                    "barrier_route": state.get("barrier_route") or "open_flow_probe",
+                    "detected_barrier_kind": state.get("detected_barrier_kind")
+                    or "OPEN_DIALOGUE",
                     "active_front_id": state.get("active_front_id"),
                     "active_task_badge": state.get("active_task_badge"),
                     "idempotency_discarded": False,
@@ -2463,23 +2888,11 @@ class ScoutAgentRuntime:
                 },
             ),
         )
-        if hasattr(self.ledger, "reflex_bus") and hasattr(
-            self.ledger.reflex_bus, "handshake"
-        ):
-            transport_ok = not self._is_placeholder_or_timeout_reply(
-                turn_meta["response_received"]
-            )
-            await self.ledger.reflex_bus.handshake.verify_double_ack(
-                emitted_envelope,
-                transport_confirmed=transport_ok,
-                background=True,
-            )
-            if remaining == 0:
-                await self.ledger.reflex_bus.handshake.teardown_session(
-                    emitted_envelope,
-                    reason="TURN_COMPLETED",
-                    background=True,
-                )
+        await self._finalize_honeycomb_handshake(
+            emitted_envelope,
+            response_received=str(turn_meta["response_received"]),
+            remaining_turns=remaining,
+        )
 
         return {
             "messages": persisted_messages,
@@ -2592,6 +3005,8 @@ class ScoutAgentRuntime:
             "previous_stage_id",
             "context_wipe_triggered",
             "context_wipe_reason",
+            "barrier_route",
+            "detected_barrier_kind",
             "goldfish_verdict",
             "gate_analysis",
             "goal_completed",
