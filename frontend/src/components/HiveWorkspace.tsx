@@ -16,7 +16,7 @@ import {
 } from "./PixelHiveCanvas";
 import { ScoutProfileModal } from "./ScoutProfileModal";
 import { HiveSettingsView } from "./HiveSettingsView";
-import { GardenLangGraphBlueprint } from "./GardenLangGraphBlueprint";
+import { ScoutLangGraphBlueprint } from "./ScoutLangGraphBlueprint";
 import {
   GardenMarketplaceModal,
   type MarketplaceGardenEntry,
@@ -5207,16 +5207,18 @@ export const HiveWorkspace: React.FC = () => {
                   onSelectFlower={(flowerId) => setSelectedFlowerId(flowerId)}
                 />
 
-                {/* LANGGRAPH STUDIO BLACK-BOX TOPOLOGY RECONSTRUCTION */}
-                <GardenLangGraphBlueprint
+                {/* SCOUT LANGGRAPH BLUEPRINT & DETERMINISTIC HARNESS */}
+                <ScoutLangGraphBlueprint
                   gardenId={activeGarden.id}
                   gardenName={activeGarden.name}
-                  bees={activeGardenBees}
+                  accessChannel={activeGarden.accessChannel}
                   flowers={activeGarden.flowers}
+                  bees={activeGardenBees}
+                  colonyBees={colonyBees}
                   recentTurns={validRecentTurns}
-                  selectedFlowerId={selectedFlower.id}
+                  selectedBeeId={selectedBee?.id ?? selectedBeeId}
+                  onSelectBee={(beeId) => setSelectedBeeId(beeId)}
                   onSelectFlower={(flowerId) => setSelectedFlowerId(flowerId)}
-                  onOpenBeeProfile={openBeeProfile}
                 />
 
                 {/* FIELD JOURNAL */}
