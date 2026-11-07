@@ -12,6 +12,7 @@ import {
   type PixelGardenFlower,
 } from "./PixelHiveCanvas";
 import { ScoutProfileModal } from "./ScoutProfileModal";
+import { ScoutLangGraphBlueprint } from "./ScoutLangGraphBlueprint";
 import { HiveSettingsView } from "./HiveSettingsView";
 import {
   type ActiveRoute,
@@ -2697,6 +2698,20 @@ export const HiveWorkspace: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                {/* SCOUT LANGGRAPH BLUEPRINT & DETERMINISTIC HARNESS */}
+                <ScoutLangGraphBlueprint
+                  gardenId={activeGarden.id}
+                  gardenName={activeGarden.name}
+                  accessChannel={activeGarden.accessChannel}
+                  flowers={activeGarden.flowers}
+                  bees={activeGardenBees}
+                  colonyBees={colonyBees}
+                  recentTurns={validRecentTurns}
+                  selectedBeeId={selectedBee?.id ?? selectedBeeId}
+                  onSelectBee={(beeId) => setSelectedBeeId(beeId)}
+                  onSelectFlower={(flowerId) => setSelectedFlowerId(flowerId)}
+                />
 
                 {/* FIELD JOURNAL */}
                 <div

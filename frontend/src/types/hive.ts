@@ -87,6 +87,9 @@ export interface TurnRecord {
   input_tokens_est: number;
   output_tokens_est: number;
   timestamp: string;
+  inbound_message_type?: string;
+  blocker_type?: string;
+  unblock_action_taken?: string;
 }
 
 export interface WorkLogEntry {
