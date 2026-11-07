@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "honeycomb-protocol"
-version = "1.25.0-playground.1"
+version = "1.25.0-playground.2"
 description = "Honeycomb Agent Coordination Protocol (HACP): Stigmergic coordination, typed graph envelopes, and SQLite WAL pre-inference atomic idempotency for autonomous AI swarms."
 readme = "README.md"
 license = { text = "MIT" }
