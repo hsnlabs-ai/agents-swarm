@@ -120,3 +120,13 @@ async def test_e2e_garden_centric_alpha_api_and_websocket(
         saved_settings = post_settings_resp.json()
         assert saved_settings["has_api_key"] is True
         assert saved_settings["target_whatsapp_number"] == "5511999990000"
+
+        # 8. Verify compiled LangGraph Studio schema introspection endpoint
+        graph_schema_resp = client.get("/api/hive/scouts/graph-schema")
+        assert graph_schema_resp.status_code == 200
+        graph_schema = graph_schema_resp.json()
+        node_ids = {n["id"] for n in graph_schema.get("nodes", [])}
+        assert "barrier_detector_router" in node_ids
+        assert "open_flow_probe" in node_ids
+        assert "slot_or_menu_unblock" in node_ids
+        assert "auth_gate_handoff" in node_ids

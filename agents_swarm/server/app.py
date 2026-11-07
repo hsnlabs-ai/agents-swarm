@@ -1882,6 +1882,14 @@ def create_app(
             scout=scout,
         )
 
+    @app.get("/api/hive/scouts/graph-schema")
+    async def get_scout_langgraph_schema() -> dict[str, Any]:
+        """Return the official LangGraph compiled graph JSON (graph.get_graph().to_json())."""
+        raw_graph = scout_runtime.graph.get_graph().to_json()
+        if isinstance(raw_graph, str):
+            return json.loads(raw_graph)
+        return dict(raw_graph)
+
     @app.get("/api/inspector/{garden_target_id}", response_model=DiagnosticReport)
     @app.get("/api/inspector/report/{garden_target_id}", response_model=DiagnosticReport)
     async def get_inspector_report(garden_target_id: str) -> DiagnosticReport:

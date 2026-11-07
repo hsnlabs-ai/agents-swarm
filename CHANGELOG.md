@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.3.0-alpha.1] - 2026-11-07
+
+### Added (`feat`)
+- feat(ui): redesign ScoutLangGraphBlueprint with authentic LangGraph Studio 3-column dark UI and schema endpoint
+
+---
+
 ## [2.2.0-alpha.1] - 2026-11-07
 
 ### Added (`feat`)
