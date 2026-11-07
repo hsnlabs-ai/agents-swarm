@@ -27,9 +27,14 @@ interface DeterministicSlotProfile {
   budgetRange: string;
 }
 
+type BarrierRouteId =
+  | "open_flow_probe"
+  | "slot_or_menu_unblock"
+  | "auth_gate_handoff";
+
 interface ScoutHarnessNodeSpec {
   id: string;
-  stepNumber: number;
+  stepCode: string;
   label: string;
   methodSignature: string;
   harnessPrimitive: string;
@@ -119,80 +124,147 @@ const FALLBACK_SCOUTS: PixelBeeActor[] = [
 ];
 
 /**
- * Exact 5-node StateGraph(ScoutSessionState) compiled in
+ * Exact compiled 9-node StateGraph(ScoutSessionState) in
  * `ScoutAgentRuntime._build_graph` (agents_swarm/scouts/graph.py)
  */
-const SCOUT_GRAPH_NODES: ScoutHarnessNodeSpec[] = [
-  {
+const SCOUT_GRAPH_NODES: Record<string, ScoutHarnessNodeSpec> = {
+  perceive_and_claim_goal: {
     id: "perceive_and_claim_goal",
-    stepNumber: 1,
+    stepCode: "1",
     label: "perceive_and_claim_goal",
-    methodSignature: "Node 1 · Atomic Scope Lock & Stigmergic Task Claim",
-    harnessPrimitive: "IdempotencyGuard.check_and_claim · UCB1 Bandit",
+    methodSignature: "Node 1 · Scope Lock, Task Claim & Ephemeral Context Wipe",
+    harnessPrimitive: "IdempotencyGuard · UCB1 Bandit · ContextWipe",
     stateReadsWrites:
-      "target_scope_hash → claimed_task_id, active_stage_id, active_strategy_arm",
+      "target_scope_hash → claimed_task_id, active_strategy_arm, short-term messages (≤4) ou __end__ se descartado",
     fill: "#F3E8FF",
     stroke: "#7C3AED",
     textColor: "#5B21B6",
     badgeText: "NODE 1",
     badgeBg: "#7C3AED",
   },
-  {
-    id: "prepare_next_utterance",
-    stepNumber: 2,
-    label: "prepare_next_utterance",
-    methodSignature: "Node 2 · Slot Profile & Contextual Bridge Synthesis",
-    harnessPrimitive: "resolve_scout_slot_profile · _build_contextual_bridge",
+  barrier_detector_router: {
+    id: "barrier_detector_router",
+    stepCode: "2",
+    label: "barrier_detector_router",
+    methodSignature: "Node 2 · Conditional Edge Router (classify_barrier_route)",
+    harnessPrimitive: "classify_barrier_route · add_conditional_edges",
     stateReadsWrites:
-      "Mod-11 CPF / CEP / Voltage + Bandit Pool → messages[-1] (role='scout')",
+      "last_target_reply + active_stage_id → barrier_route ∈ {open_flow, slot_unblock, auth_handoff}",
+    fill: "#ECFDF5",
+    stroke: "#059669",
+    textColor: "#065F46",
+    badgeText: "ROUTER",
+    badgeBg: "#059669",
+  },
+  open_flow_probe: {
+    id: "open_flow_probe",
+    stepCode: "2A",
+    label: "open_flow_probe",
+    methodSignature: "Branch 2A · Open Scope Dialogue (Zero Synthetic Slots)",
+    harnessPrimitive: "Bandit Probe · Sem Slots",
+    stateReadsWrites:
+      "TACTICAL_BANDIT_POOL_PT (sem gerador de CPF/CEP) → messages[-1] (role='scout')",
     fill: "#ECFDF5",
     stroke: "#10B981",
     textColor: "#065F46",
-    badgeText: "NODE 2",
-    badgeBg: "#059669",
+    badgeText: "2A · OPEN",
+    badgeBg: "#10B981",
   },
-  {
-    id: "apply_human_jitter_and_send",
-    stepNumber: 3,
-    label: "apply_human_jitter_and_send",
-    methodSignature: "Node 3 · Biomimetic Cadence & 2-Step Gate Unblock",
-    harnessPrimitive: "HumanJitterEngine · detect_native_whatsapp_gate",
+  slot_or_menu_unblock: {
+    id: "slot_or_menu_unblock",
+    stepCode: "2B",
+    label: "slot_or_menu_unblock",
+    methodSignature: "Branch 2B · Reactive Slot & Native Menu Unblocker",
+    harnessPrimitive: "Mod-11 CPF · CEP · Menu",
     stateReadsWrites:
-      "reading/thinking/composing + WAHA Transport → RawTurnResponse",
+      "resolve_scout_slot_profile + _build_contextual_bridge → destrava CPF/CEP/Menu sob demanda",
+    fill: "#FEF3C7",
+    stroke: "#D97706",
+    textColor: "#92400E",
+    badgeText: "2B · SLOT",
+    badgeBg: "#D97706",
+  },
+  auth_gate_handoff: {
+    id: "auth_gate_handoff",
+    stepCode: "2C",
+    label: "auth_gate_handoff",
+    methodSignature: "Branch 2C · Hard Auth Gate & Counterfactual Bypass",
+    harnessPrimitive: "Guest Bypass · Handoff",
+    stateReadsWrites:
+      "COUNTERFACTUAL_BYPASS + delegação para Scout autenticada ao bater em barreira dura",
+    fill: "#FCE7F3",
+    stroke: "#DB2777",
+    textColor: "#9D174D",
+    badgeText: "2C · AUTH",
+    badgeBg: "#DB2777",
+  },
+  apply_human_jitter_and_send: {
+    id: "apply_human_jitter_and_send",
+    stepCode: "3",
+    label: "apply_human_jitter_and_send",
+    methodSignature: "Node 3 · Biomimetic Cadence & WAHA Transport Dispatch",
+    harnessPrimitive: "HumanJitterEngine · WAHA Live Transport",
+    stateReadsWrites:
+      "reading/thinking/composing + WAHA Transport → RawTurnResponse + detect_native_whatsapp_gate",
     fill: "#FFFBEB",
     stroke: "#D97706",
     textColor: "#92400E",
     badgeText: "NODE 3",
     badgeBg: "#D97706",
   },
-  {
-    id: "reflect_and_evaluate_goal",
-    stepNumber: 4,
-    label: "reflect_and_evaluate_goal",
-    methodSignature: "Node 4 · Deterministic Gate Classifier & Bandit Reward",
-    harnessPrimitive: "classify_flower_reflection · compute_turn_bandit_reward",
+  native_gate_micro_unblock: {
+    id: "native_gate_micro_unblock",
+    stepCode: "3B",
+    label: "native_gate_micro_unblock",
+    methodSignature: "Conditional Node 3B · 2-Step Native Gate Micro-Unblock",
+    harnessPrimitive: "Auto-Click Opt-In / Name",
     stateReadsWrites:
-      "response_received → gate_state, bandit_reward R_t ∈ [-1, +1], goal_completed",
+      "record_blocker_learning + 2º turno imediato ('Aceito' / Nome) → resposta combinada",
+    fill: "#FFF7ED",
+    stroke: "#EA580C",
+    textColor: "#9A3412",
+    badgeText: "3B · 2-STEP",
+    badgeBg: "#EA580C",
+  },
+  reflect_and_evaluate_goal: {
+    id: "reflect_and_evaluate_goal",
+    stepCode: "4",
+    label: "reflect_and_evaluate_goal",
+    methodSignature: "Node 4 · Gate Classifier, Goldfish Judge & Bandit Reward",
+    harnessPrimitive: "GateClassifier · GoldfishJudge · Reward R_t",
+    stateReadsWrites:
+      "response_received → gate_state, goldfish_verdict (Zero-Context), bandit_reward R_t ∈ [-1, +1]",
     fill: "#EFF6FF",
     stroke: "#2563EB",
     textColor: "#1E40AF",
     badgeText: "NODE 4",
     badgeBg: "#2563EB",
   },
-  {
+  persist_turn_to_honeycomb: {
     id: "persist_turn_to_honeycomb",
-    stepNumber: 5,
+    stepCode: "5",
     label: "persist_turn_to_honeycomb",
-    methodSignature: "Node 5 · SQLite WAL Ledger & HoneycombEnvelope ACK",
-    harnessPrimitive: "ledger.record_turn · sync_garden_flower · verify_double_ack",
+    methodSignature: "Node 5 · SQLite WAL Ledger, Task Handoff & Double-ACK",
+    harnessPrimitive: "SQLite WAL · FlowerSync · Double-ACK",
     stateReadsWrites:
-      "TurnRecord + HoneycombEnvelope → turn_index + 1, episode_turns_remaining",
+      "TurnRecord + sync_garden_flower + AUTH_GATE_HANDOFF + HoneycombEnvelope → turn_index + 1",
     fill: "#ECFDF5",
     stroke: "#007A53",
     textColor: "#005A3C",
     badgeText: "NODE 5",
     badgeBg: "#007A53",
   },
+};
+
+const PIPELINE_STEPS_ORDER: ScoutHarnessNodeSpec[] = [
+  SCOUT_GRAPH_NODES.perceive_and_claim_goal,
+  SCOUT_GRAPH_NODES.barrier_detector_router,
+  SCOUT_GRAPH_NODES.open_flow_probe,
+  SCOUT_GRAPH_NODES.slot_or_menu_unblock,
+  SCOUT_GRAPH_NODES.auth_gate_handoff,
+  SCOUT_GRAPH_NODES.apply_human_jitter_and_send,
+  SCOUT_GRAPH_NODES.reflect_and_evaluate_goal,
+  SCOUT_GRAPH_NODES.persist_turn_to_honeycomb,
 ];
 
 /**
@@ -302,6 +374,156 @@ function matchesScoutTurn(
   return false;
 }
 
+/**
+ * Mirrors `ScoutAgentRuntime.classify_barrier_route` from `agents_swarm/scouts/graph.py`
+ * so the SVG highlights the exact conditional branch active for the inspected Scout.
+ */
+function inferActiveBarrierRoute(
+  flower: PixelGardenFlower | undefined,
+  latestTurn: TurnRecord | null,
+  activeStrategyArm: string
+): { route: BarrierRouteId; barrierKind: string } {
+  const blockerType =
+    (latestTurn?.blocker_type && latestTurn.blocker_type !== "NONE"
+      ? latestTurn.blocker_type
+      : flower?.blockerReason) || "NONE";
+  const gateState = (flower?.gateState || "").toUpperCase();
+  const stageId = (flower?.id || "").toLowerCase();
+  const textCorpus = `${latestTurn?.prompt_sent || ""} ${
+    latestTurn?.response_received || ""
+  } ${flower?.promptSent || ""} ${flower?.agentQuote || ""}`.toLowerCase();
+
+  if (
+    stageId.includes("identification") ||
+    stageId.includes("state-auth") ||
+    activeStrategyArm === "COUNTERFACTUAL_BYPASS" ||
+    gateState.includes("AUTH") ||
+    textCorpus.includes("token") ||
+    textCorpus.includes("código de verificação") ||
+    textCorpus.includes("faça login") ||
+    textCorpus.includes("como convidada")
+  ) {
+    return { route: "auth_gate_handoff", barrierKind: "IDENTITY_AUTH_WALL" };
+  }
+
+  if (
+    blockerType !== "NONE" ||
+    gateState.includes("SLOT") ||
+    gateState.includes("GATE") ||
+    textCorpus.includes("cpf") ||
+    textCorpus.includes("cep") ||
+    textCorpus.includes("01310-100") ||
+    textCorpus.includes("50030-230") ||
+    textCorpus.includes("30140-071") ||
+    textCorpus.includes("[opções:") ||
+    textCorpus.includes("[botões")
+  ) {
+    return {
+      route: "slot_or_menu_unblock",
+      barrierKind: blockerType !== "NONE" ? blockerType : "SLOT_OR_MENU_GATE",
+    };
+  }
+
+  return { route: "open_flow_probe", barrierKind: "OPEN_DIALOGUE" };
+}
+
+/**
+ * Ensures the displayed Prompt and Resposta always belong to the exact same turn,
+ * preventing stale `agentQuote` mismatches when the latest turn timed out (`AWAITING_ASYNC_REPLY`).
+ */
+function resolveCoherentTurnExchange(
+  latestScoutTurn: TurnRecord | null,
+  boundFlower: PixelGardenFlower | undefined,
+  allRecentTurns: TurnRecord[]
+): {
+  promptSent: string;
+  responseReceived: string;
+  rttMs: number;
+  turnCount: number;
+  hasNativeMicroUnblock: boolean;
+} {
+  if (latestScoutTurn) {
+    return {
+      promptSent: latestScoutTurn.prompt_sent,
+      responseReceived: latestScoutTurn.response_received,
+      rttMs: latestScoutTurn.raw_rtt_ms,
+      turnCount: Math.max(1, latestScoutTurn.turn_index + 1),
+      hasNativeMicroUnblock: Boolean(
+        latestScoutTurn.unblock_action_taken ||
+          latestScoutTurn.response_received.includes("[Auto-Unblock")
+      ),
+    };
+  }
+
+  // Check if any turn in recentTurns matches the flower's promptSent
+  if (boundFlower?.promptSent) {
+    const matchedByPrompt = allRecentTurns.find(
+      (t) => t.prompt_sent.trim() === boundFlower.promptSent?.trim()
+    );
+    if (matchedByPrompt) {
+      return {
+        promptSent: matchedByPrompt.prompt_sent,
+        responseReceived: matchedByPrompt.response_received,
+        rttMs: matchedByPrompt.raw_rtt_ms,
+        turnCount: Math.max(1, matchedByPrompt.turn_index + 1),
+        hasNativeMicroUnblock: Boolean(
+          matchedByPrompt.unblock_action_taken ||
+            matchedByPrompt.response_received.includes("[Auto-Unblock")
+        ),
+      };
+    }
+  }
+
+  const fPrompt = (boundFlower?.promptSent || "").trim();
+  const fQuote = boundFlower?.agentQuote ? stripQuotes(boundFlower.agentQuote) : "";
+  const fGate = (boundFlower?.gateState || "").toUpperCase();
+  const fRtt = boundFlower?.rttMs ?? 0;
+
+  // Detect if fPrompt and fQuote are from different domains (e.g. Smartphone prompt vs Brushless drill quote after a timeout turn)
+  const promptIsPhone =
+    fPrompt.toLowerCase().includes("galaxy") ||
+    fPrompt.toLowerCase().includes("motorola");
+  const quoteIsDrill = fQuote.toLowerCase().includes("parafusadeira");
+
+  if (fPrompt) {
+    if (fGate === "AWAITING_ASYNC_REPLY" || (promptIsPhone && quoteIsDrill)) {
+      return {
+        promptSent: fPrompt,
+        responseReceived:
+          fGate === "AWAITING_ASYNC_REPLY"
+            ? `[Aguardando resposta assíncrona do canal alvo após ${
+                fRtt > 0 ? `${fRtt}ms` : "envio"
+              } · Lease liberado para re-sondagem]`
+            : boundFlower?.summary ||
+              "Sondagem enviada pela Scout; aguardando consolidação da resposta deste turno.",
+        rttMs: fRtt,
+        turnCount: Math.max(1, boundFlower?.evidenceCount ?? 1),
+        hasNativeMicroUnblock: false,
+      };
+    }
+
+    return {
+      promptSent: fPrompt,
+      responseReceived:
+        fQuote ||
+        boundFlower?.summary ||
+        "Resposta registrada no Honeycomb Ledger.",
+      rttMs: fRtt,
+      turnCount: Math.max(1, boundFlower?.evidenceCount ?? 1),
+      hasNativeMicroUnblock: fQuote.includes("[Auto-Unblock"),
+    };
+  }
+
+  return {
+    promptSent: "Aguardando execução de turno por esta Scout.",
+    responseReceived:
+      boundFlower?.summary || "Aguardando resposta do canal alvo.",
+    rttMs: fRtt,
+    turnCount: 0,
+    hasNativeMicroUnblock: false,
+  };
+}
+
 export const ScoutLangGraphBlueprint: React.FC<
   ScoutLangGraphBlueprintProps
 > = ({
@@ -313,14 +535,12 @@ export const ScoutLangGraphBlueprint: React.FC<
   onSelectBee,
   onSelectFlower,
 }) => {
-  // Available scouts to inspect in the selector bar (prioritize active Garden bees, then colony bees, then fallback)
   const availableScouts = useMemo<PixelBeeActor[]>(() => {
     if (bees.length > 0) return bees;
     if (colonyBees && colonyBees.length > 0) return colonyBees.slice(0, 5);
     return FALLBACK_SCOUTS;
   }, [bees, colonyBees]);
 
-  // Currently inspected Scout bound to selectedBeeId
   const activeScout = useMemo<PixelBeeActor>(() => {
     const cleanTarget = (selectedBeeId || "").trim().toLowerCase();
     return (
@@ -333,7 +553,6 @@ export const ScoutLangGraphBlueprint: React.FC<
     );
   }, [availableScouts, selectedBeeId]);
 
-  // Bound flower stage for this specific Scout
   const boundFlower = useMemo<PixelGardenFlower>(() => {
     return (
       flowers.find(
@@ -346,7 +565,6 @@ export const ScoutLangGraphBlueprint: React.FC<
     );
   }, [flowers, activeScout]);
 
-  // Filter turns executed specifically by this Scout
   const scoutTurns = useMemo<TurnRecord[]>(() => {
     return recentTurns.filter((t) => matchesScoutTurn(t.scout_id, activeScout));
   }, [recentTurns, activeScout]);
@@ -358,7 +576,6 @@ export const ScoutLangGraphBlueprint: React.FC<
     [activeScout.id, activeScout.name]
   );
 
-  // Deterministic harness state values for the selected Scout
   const activeStrategyArm =
     boundFlower?.lastStrategyArm ||
     (boundFlower?.stepNumber === 1
@@ -388,53 +605,80 @@ export const ScoutLangGraphBlueprint: React.FC<
       ? 0.75
       : 0.35;
 
-  const rttMs =
-    latestScoutTurn?.raw_rtt_ms ??
-    boundFlower?.rttMs ??
-    0;
-
   const blockerType =
     latestScoutTurn?.blocker_type && latestScoutTurn.blocker_type !== "NONE"
       ? latestScoutTurn.blocker_type
       : boundFlower?.blockerReason || "NONE";
 
-  const promptSent =
-    latestScoutTurn?.prompt_sent ||
-    boundFlower?.promptSent ||
-    "Aguardando execução de turno por esta Scout.";
+  const { route: activeBarrierRoute, barrierKind: detectedBarrierKind } =
+    useMemo(
+      () =>
+        inferActiveBarrierRoute(
+          boundFlower,
+          latestScoutTurn,
+          activeStrategyArm
+        ),
+      [boundFlower, latestScoutTurn, activeStrategyArm]
+    );
 
-  const responseReceived =
-    latestScoutTurn?.response_received ||
-    (boundFlower?.agentQuote
-      ? stripQuotes(boundFlower.agentQuote)
-      : boundFlower?.summary || "Aguardando resposta do canal alvo.");
+  const coherentExchange = useMemo(
+    () =>
+      resolveCoherentTurnExchange(
+        latestScoutTurn,
+        boundFlower,
+        recentTurns
+      ),
+    [latestScoutTurn, boundFlower, recentTurns]
+  );
+
+  const totalTurnCount = Math.max(
+    scoutTurns.length,
+    coherentExchange.turnCount
+  );
 
   const renderStaticHarnessNode = (
     node: ScoutHarnessNodeSpec,
     x: number,
     y: number,
     width: number,
-    height: number
+    height: number,
+    options?: {
+      highlighted?: boolean;
+      dimmed?: boolean;
+      compactFont?: boolean;
+    }
   ) => {
+    const highlighted = options?.highlighted ?? false;
+    const dimmed = options?.dimmed ?? false;
+    const compactFont = options?.compactFont ?? false;
+    const badgeWidth = Math.max(46, node.badgeText.length * 5.8 + 10);
+
     return (
-      <g key={node.id} style={{ cursor: "default", pointerEvents: "none" }}>
+      <g
+        key={node.id}
+        style={{
+          cursor: "default",
+          pointerEvents: "none",
+          opacity: dimmed ? 0.68 : 1,
+        }}
+      >
         <rect
           x={x}
           y={y}
           width={width}
           height={height}
-          rx={12}
+          rx={11}
           fill={node.fill}
           stroke={node.stroke}
-          strokeWidth={1.7}
+          strokeWidth={highlighted ? 2.4 : 1.6}
         />
 
-        {/* Function name */}
+        {/* Node function name */}
         <text
           x={x + width / 2}
-          y={y + 20}
+          y={y + 19}
           textAnchor="middle"
-          fontSize="12"
+          fontSize={compactFont ? "10.5" : "11.5"}
           fontWeight="800"
           fill={node.textColor}
           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -442,11 +686,11 @@ export const ScoutLangGraphBlueprint: React.FC<
           {node.label}
         </text>
 
-        {/* Deterministic harness primitive pill inside node */}
+        {/* Inner primitive pill sized to guarantee zero text overflow */}
         <rect
-          x={x + 12}
+          x={x + 8}
           y={y + height - 20}
-          width={width - 24}
+          width={width - 16}
           height={15}
           rx={7}
           fill="#FFFFFF"
@@ -457,7 +701,7 @@ export const ScoutLangGraphBlueprint: React.FC<
           x={x + width / 2}
           y={y + height - 9.5}
           textAnchor="middle"
-          fontSize="8.8"
+          fontSize={compactFont ? "8" : "8.5"}
           fontWeight="700"
           fill="#334155"
           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -466,20 +710,20 @@ export const ScoutLangGraphBlueprint: React.FC<
         </text>
 
         {/* Top-Right Step Badge */}
-        <g transform={`translate(${x + width - 48}, ${y - 8})`}>
+        <g transform={`translate(${x + width - badgeWidth - 6}, ${y - 8})`}>
           <rect
             x={0}
             y={0}
-            width={44}
+            width={badgeWidth}
             height={15}
             rx={7.5}
             fill={node.badgeBg}
           />
           <text
-            x={22}
+            x={badgeWidth / 2}
             y={10.5}
             textAnchor="middle"
-            fontSize="8"
+            fontSize="7.8"
             fontWeight="800"
             fill="#FFFFFF"
             fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -554,7 +798,7 @@ export const ScoutLangGraphBlueprint: React.FC<
               fontFamily: "var(--font-mono)",
             }}
           >
-            StateGraph(ScoutSessionState) · 5 Nós
+            StateGraph(ScoutSessionState) · 9 Nós &amp; 4 Conditional Edges
           </span>
 
           <span
@@ -568,7 +812,7 @@ export const ScoutLangGraphBlueprint: React.FC<
               fontFamily: "var(--font-mono)",
             }}
           >
-            Harness Determinístico Ativo
+            Rota Ativa: {activeBarrierRoute}
           </span>
         </div>
 
@@ -623,7 +867,7 @@ export const ScoutLangGraphBlueprint: React.FC<
                     : "#FFFFFF",
                   color: isSelected ? "#005A3C" : "var(--ink)",
                 }}
-                title={`Visualizar grafo e harness determinístico de ${scout.name}`}
+                title={`Visualizar grafo compilado e harness determinístico de ${scout.name}`}
               >
                 <BlueprintBeePixelIcon
                   size={12}
@@ -639,16 +883,16 @@ export const ScoutLangGraphBlueprint: React.FC<
         </div>
       </div>
 
-      {/* MAIN TWO-COLUMN LAYOUT: Left Static StateGraph SVG + Right Deterministic Harness Inspector */}
+      {/* MAIN TWO-COLUMN LAYOUT: Left Compiled StateGraph SVG + Right Deterministic Harness Inspector */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "minmax(340px, 1.25fr) minmax(300px, 1fr)",
+          gridTemplateColumns: "minmax(380px, 1.32fr) minmax(300px, 1fr)",
           gap: 14,
           alignItems: "start",
         }}
       >
-        {/* LEFT: Purely Visual/Informative StateGraph(ScoutSessionState) SVG */}
+        {/* LEFT: Purely Visual/Informative StateGraph(ScoutSessionState) SVG matching _build_graph 100% */}
         <div
           style={{
             borderRadius: 12,
@@ -663,10 +907,10 @@ export const ScoutLangGraphBlueprint: React.FC<
           }}
         >
           <svg
-            viewBox="0 0 600 540"
+            viewBox="0 0 680 650"
             style={{
               width: "100%",
-              maxWidth: 600,
+              maxWidth: 680,
               height: "auto",
               overflow: "visible",
               userSelect: "none",
@@ -730,25 +974,36 @@ export const ScoutLangGraphBlueprint: React.FC<
               >
                 <path d="M 0 1 L 8 5 L 0 9 z" fill="#2563EB" />
               </marker>
+              <marker
+                id="scout-lg-arrow-pink"
+                viewBox="0 0 10 10"
+                refX="7"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="#DB2777" />
+              </marker>
             </defs>
 
             {/* __start__ */}
             <g style={{ cursor: "default", pointerEvents: "none" }}>
               <rect
-                x={230}
-                y={8}
-                width={140}
-                height={28}
-                rx={14}
+                x={275}
+                y={6}
+                width={130}
+                height={26}
+                rx={13}
                 fill="#F8FAFC"
                 stroke="#64748B"
                 strokeWidth={1.5}
               />
               <text
-                x={300}
-                y={26}
+                x={340}
+                y={23}
                 textAnchor="middle"
-                fontSize="11.5"
+                fontSize="11"
                 fontWeight="700"
                 fill="#334155"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -759,114 +1014,368 @@ export const ScoutLangGraphBlueprint: React.FC<
 
             {/* Edge: __start__ -> perceive_and_claim_goal */}
             <line
-              x1={300}
-              y1={36}
-              x2={300}
-              y2={58}
+              x1={340}
+              y1={32}
+              x2={340}
+              y2={52}
               stroke="#7C3AED"
               strokeWidth={2}
               markerEnd="url(#scout-lg-arrow-purple)"
             />
 
             {/* NODE 1: perceive_and_claim_goal */}
-            {renderStaticHarnessNode(SCOUT_GRAPH_NODES[0], 145, 60, 310, 48)}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.perceive_and_claim_goal,
+              165,
+              54,
+              350,
+              48
+            )}
 
-            {/* Edge: perceive_and_claim_goal -> prepare_next_utterance */}
+            {/* Conditional Edge 1 (_route_after_perceive): "proceed" -> barrier_detector_router */}
             <line
-              x1={300}
-              y1={108}
-              x2={300}
-              y2={136}
-              stroke="#10B981"
+              x1={340}
+              y1={102}
+              x2={340}
+              y2={132}
+              stroke="#059669"
               strokeWidth={2}
               markerEnd="url(#scout-lg-arrow-green)"
             />
+            <g style={{ cursor: "default", pointerEvents: "none" }}>
+              <rect
+                x={286}
+                y={108}
+                width={108}
+                height={15}
+                rx={7.5}
+                fill="#ECFDF5"
+                stroke="#059669"
+                strokeWidth={0.9}
+              />
+              <text
+                x={340}
+                y={118.5}
+                textAnchor="middle"
+                fontSize="7.8"
+                fontWeight="800"
+                fill="#065F46"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              >
+                &quot;proceed&quot; (lock ok)
+              </text>
+            </g>
 
-            {/* NODE 2: prepare_next_utterance */}
-            {renderStaticHarnessNode(SCOUT_GRAPH_NODES[1], 145, 138, 310, 48)}
+            {/* NODE 2: barrier_detector_router */}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.barrier_detector_router,
+              165,
+              134,
+              350,
+              48
+            )}
 
-            {/* Edge: prepare_next_utterance -> apply_human_jitter_and_send */}
+            {/* Conditional Edge 2 (_route_from_barrier_detector) -> 3 Specialized Branches */}
+            {/* Branch 2A Edge: barrier_detector_router -> open_flow_probe */}
+            <path
+              d="M 245 182 C 210 202, 145 202, 122 226"
+              fill="none"
+              stroke={
+                activeBarrierRoute === "open_flow_probe" ? "#059669" : "#94A3B8"
+              }
+              strokeWidth={activeBarrierRoute === "open_flow_probe" ? 2.2 : 1.4}
+              strokeDasharray={
+                activeBarrierRoute === "open_flow_probe" ? undefined : "4 3"
+              }
+              markerEnd={
+                activeBarrierRoute === "open_flow_probe"
+                  ? "url(#scout-lg-arrow-green)"
+                  : "url(#scout-lg-arrow-slate)"
+              }
+            />
+            {/* Branch 2B Edge: barrier_detector_router -> slot_or_menu_unblock */}
             <line
-              x1={300}
-              y1={186}
-              x2={300}
-              y2={220}
-              stroke="#D97706"
-              strokeWidth={2}
+              x1={340}
+              y1={182}
+              x2={340}
+              y2={226}
+              stroke={
+                activeBarrierRoute === "slot_or_menu_unblock"
+                  ? "#D97706"
+                  : "#94A3B8"
+              }
+              strokeWidth={
+                activeBarrierRoute === "slot_or_menu_unblock" ? 2.2 : 1.4
+              }
+              strokeDasharray={
+                activeBarrierRoute === "slot_or_menu_unblock"
+                  ? undefined
+                  : "4 3"
+              }
+              markerEnd={
+                activeBarrierRoute === "slot_or_menu_unblock"
+                  ? "url(#scout-lg-arrow-amber)"
+                  : "url(#scout-lg-arrow-slate)"
+              }
+            />
+            {/* Branch 2C Edge: barrier_detector_router -> auth_gate_handoff */}
+            <path
+              d="M 435 182 C 470 202, 535 202, 558 226"
+              fill="none"
+              stroke={
+                activeBarrierRoute === "auth_gate_handoff"
+                  ? "#DB2777"
+                  : "#94A3B8"
+              }
+              strokeWidth={
+                activeBarrierRoute === "auth_gate_handoff" ? 2.2 : 1.4
+              }
+              strokeDasharray={
+                activeBarrierRoute === "auth_gate_handoff" ? undefined : "4 3"
+              }
+              markerEnd={
+                activeBarrierRoute === "auth_gate_handoff"
+                  ? "url(#scout-lg-arrow-pink)"
+                  : "url(#scout-lg-arrow-slate)"
+              }
+            />
+
+            {/* 3 CONDITIONAL UTTERANCE NODES (2A, 2B, 2C) */}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.open_flow_probe,
+              24,
+              228,
+              196,
+              48,
+              {
+                highlighted: activeBarrierRoute === "open_flow_probe",
+                dimmed: activeBarrierRoute !== "open_flow_probe",
+                compactFont: true,
+              }
+            )}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.slot_or_menu_unblock,
+              242,
+              228,
+              196,
+              48,
+              {
+                highlighted: activeBarrierRoute === "slot_or_menu_unblock",
+                dimmed: activeBarrierRoute !== "slot_or_menu_unblock",
+                compactFont: true,
+              }
+            )}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.auth_gate_handoff,
+              460,
+              228,
+              196,
+              48,
+              {
+                highlighted: activeBarrierRoute === "auth_gate_handoff",
+                dimmed: activeBarrierRoute !== "auth_gate_handoff",
+                compactFont: true,
+              }
+            )}
+
+            {/* Convergence Edges from 2A, 2B, 2C -> apply_human_jitter_and_send */}
+            <path
+              d="M 122 276 C 145 300, 210 302, 255 322"
+              fill="none"
+              stroke={
+                activeBarrierRoute === "open_flow_probe" ? "#D97706" : "#CBD5E1"
+              }
+              strokeWidth={activeBarrierRoute === "open_flow_probe" ? 2 : 1.3}
+              strokeDasharray={
+                activeBarrierRoute === "open_flow_probe" ? undefined : "4 3"
+              }
+              markerEnd="url(#scout-lg-arrow-amber)"
+            />
+            <line
+              x1={340}
+              y1={276}
+              x2={340}
+              y2={322}
+              stroke={
+                activeBarrierRoute === "slot_or_menu_unblock"
+                  ? "#D97706"
+                  : "#CBD5E1"
+              }
+              strokeWidth={
+                activeBarrierRoute === "slot_or_menu_unblock" ? 2 : 1.3
+              }
+              strokeDasharray={
+                activeBarrierRoute === "slot_or_menu_unblock"
+                  ? undefined
+                  : "4 3"
+              }
+              markerEnd="url(#scout-lg-arrow-amber)"
+            />
+            <path
+              d="M 558 276 C 535 300, 470 302, 425 322"
+              fill="none"
+              stroke={
+                activeBarrierRoute === "auth_gate_handoff"
+                  ? "#D97706"
+                  : "#CBD5E1"
+              }
+              strokeWidth={activeBarrierRoute === "auth_gate_handoff" ? 2 : 1.3}
+              strokeDasharray={
+                activeBarrierRoute === "auth_gate_handoff" ? undefined : "4 3"
+              }
               markerEnd="url(#scout-lg-arrow-amber)"
             />
 
-            {/* Dashed Harness Container around Node 3 (Biomimetic Jitter + 2-Step Native Gate Unblock) */}
+            {/* Dashed Harness Container around Node 3 + Conditional Node 3B */}
             <g style={{ cursor: "default", pointerEvents: "none" }}>
               <rect
-                x={118}
-                y={204}
-                width={364}
-                height={80}
+                x={120}
+                y={306}
+                width={532}
+                height={118}
                 rx={14}
-                fill="rgba(254, 243, 199, 0.24)"
+                fill="rgba(254, 243, 199, 0.22)"
                 stroke="#F59E0B"
                 strokeWidth={1.3}
                 strokeDasharray="6 4"
               />
               <text
                 x={300}
-                y={216}
+                y={318}
                 textAnchor="middle"
-                fontSize="8.5"
+                fontSize="8.3"
                 fontWeight="800"
                 fill="#92400E"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                HARNESS BIOMIMÉTICO &amp; 2-STEP GATE AUTO-UNBLOCK
+                HARNESS BIOMIMÉTICO &amp; CONDITIONAL 2-STEP GATE AUTO-UNBLOCK
               </text>
             </g>
 
             {/* NODE 3: apply_human_jitter_and_send */}
-            {renderStaticHarnessNode(SCOUT_GRAPH_NODES[2], 145, 224, 310, 48)}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.apply_human_jitter_and_send,
+              135,
+              325,
+              310,
+              48
+            )}
 
-            {/* Edge: apply_human_jitter_and_send -> reflect_and_evaluate_goal */}
+            {/* Conditional Edge 3 (_route_after_transport): apply_human_jitter_and_send -> native_gate_micro_unblock */}
+            <path
+              d="M 445 349 L 474 349"
+              fill="none"
+              stroke={
+                coherentExchange.hasNativeMicroUnblock ? "#EA580C" : "#94A3B8"
+              }
+              strokeWidth={coherentExchange.hasNativeMicroUnblock ? 2 : 1.4}
+              strokeDasharray="4 2"
+              markerEnd="url(#scout-lg-arrow-amber)"
+            />
+
+            {/* NODE 3B: native_gate_micro_unblock */}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.native_gate_micro_unblock,
+              476,
+              325,
+              166,
+              48,
+              {
+                highlighted: coherentExchange.hasNativeMicroUnblock,
+                dimmed: !coherentExchange.hasNativeMicroUnblock,
+                compactFont: true,
+              }
+            )}
+
+            {/* Edge from native_gate_micro_unblock -> reflect_and_evaluate_goal */}
+            <path
+              d="M 559 373 C 559 415, 480 420, 445 442"
+              fill="none"
+              stroke={
+                coherentExchange.hasNativeMicroUnblock ? "#2563EB" : "#94A3B8"
+              }
+              strokeWidth={coherentExchange.hasNativeMicroUnblock ? 1.8 : 1.3}
+              strokeDasharray="4 3"
+              markerEnd="url(#scout-lg-arrow-blue)"
+            />
+
+            {/* Direct Edge: apply_human_jitter_and_send ("reflect") -> reflect_and_evaluate_goal */}
             <line
-              x1={300}
-              y1={272}
-              x2={300}
-              y2={308}
+              x1={290}
+              y1={373}
+              x2={290}
+              y2={434}
               stroke="#2563EB"
               strokeWidth={2}
               markerEnd="url(#scout-lg-arrow-blue)"
             />
+            <g style={{ cursor: "default", pointerEvents: "none" }}>
+              <rect
+                x={244}
+                y={392}
+                width={92}
+                height={15}
+                rx={7.5}
+                fill="#EFF6FF"
+                stroke="#2563EB"
+                strokeWidth={0.9}
+              />
+              <text
+                x={290}
+                y={402.5}
+                textAnchor="middle"
+                fontSize="7.8"
+                fontWeight="800"
+                fill="#1E40AF"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              >
+                &quot;reflect&quot;
+              </text>
+            </g>
 
             {/* NODE 4: reflect_and_evaluate_goal */}
-            {renderStaticHarnessNode(SCOUT_GRAPH_NODES[3], 145, 310, 310, 48)}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.reflect_and_evaluate_goal,
+              165,
+              436,
+              350,
+              48
+            )}
 
             {/* Edge: reflect_and_evaluate_goal -> persist_turn_to_honeycomb */}
             <line
-              x1={300}
-              y1={358}
-              x2={300}
-              y2={388}
+              x1={340}
+              y1={484}
+              x2={340}
+              y2={510}
               stroke="#007A53"
               strokeWidth={2}
               markerEnd="url(#scout-lg-arrow-green)"
             />
 
             {/* NODE 5: persist_turn_to_honeycomb */}
-            {renderStaticHarnessNode(SCOUT_GRAPH_NODES[4], 145, 390, 310, 48)}
+            {renderStaticHarnessNode(
+              SCOUT_GRAPH_NODES.persist_turn_to_honeycomb,
+              165,
+              512,
+              350,
+              48
+            )}
 
-            {/* Conditional Edge Diamond / Pill: _should_continue_episode */}
+            {/* Conditional Edge 4: _should_continue_episode(state) */}
             <line
-              x1={300}
-              y1={438}
-              x2={300}
-              y2={458}
+              x1={340}
+              y1={560}
+              x2={340}
+              y2={578}
               stroke="#64748B"
               strokeWidth={1.8}
             />
             <g style={{ cursor: "default", pointerEvents: "none" }}>
               <rect
-                x={195}
-                y={458}
-                width={210}
+                x={225}
+                y={578}
+                width={230}
                 height={22}
                 rx={11}
                 fill="#F1F5F9"
@@ -875,10 +1384,10 @@ export const ScoutLangGraphBlueprint: React.FC<
                 strokeDasharray="4 2"
               />
               <text
-                x={300}
-                y={472.5}
+                x={340}
+                y={592.5}
                 textAnchor="middle"
-                fontSize="9.5"
+                fontSize="9.2"
                 fontWeight="700"
                 fill="#334155"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -889,7 +1398,7 @@ export const ScoutLangGraphBlueprint: React.FC<
 
             {/* Loop Edge: "continue" -> perceive_and_claim_goal */}
             <path
-              d="M 195 469 C 42 469, 42 84, 143 84"
+              d="M 225 589 C 8 589, 8 78, 163 78"
               fill="none"
               stroke="#7C3AED"
               strokeWidth={1.8}
@@ -898,9 +1407,9 @@ export const ScoutLangGraphBlueprint: React.FC<
             />
             <g style={{ cursor: "default", pointerEvents: "none" }}>
               <rect
-                x={18}
-                y={254}
-                width={92}
+                x={14}
+                y={336}
+                width={94}
                 height={30}
                 rx={8}
                 fill="#F3E8FF"
@@ -908,10 +1417,10 @@ export const ScoutLangGraphBlueprint: React.FC<
                 strokeWidth={1}
               />
               <text
-                x={64}
-                y={267}
+                x={61}
+                y={349}
                 textAnchor="middle"
-                fontSize="8.5"
+                fontSize="8.3"
                 fontWeight="800"
                 fill="#5B21B6"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -919,10 +1428,10 @@ export const ScoutLangGraphBlueprint: React.FC<
                 &quot;continue&quot; ↺
               </text>
               <text
-                x={64}
-                y={278}
+                x={61}
+                y={360}
                 textAnchor="middle"
-                fontSize="7.5"
+                fontSize="7.4"
                 fontWeight="600"
                 fill="#6D28D9"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -931,9 +1440,9 @@ export const ScoutLangGraphBlueprint: React.FC<
               </text>
             </g>
 
-            {/* Right Guard Bypass Edge: idempotency_discarded -> __end__ */}
+            {/* Short-Circuit Edge from Node 1 (_route_after_perceive): "discarded" -> __end__ */}
             <path
-              d="M 455 84 C 556 84, 556 516, 372 516"
+              d="M 515 78 C 672 78, 672 628, 407 628"
               fill="none"
               stroke="#94A3B8"
               strokeWidth={1.5}
@@ -942,9 +1451,9 @@ export const ScoutLangGraphBlueprint: React.FC<
             />
             <g style={{ cursor: "default", pointerEvents: "none" }}>
               <rect
-                x={488}
-                y={254}
-                width={98}
+                x={556}
+                y={132}
+                width={106}
                 height={30}
                 rx={8}
                 fill="#F8FAFC"
@@ -952,35 +1461,35 @@ export const ScoutLangGraphBlueprint: React.FC<
                 strokeWidth={1}
               />
               <text
-                x={537}
-                y={267}
+                x={609}
+                y={145}
                 textAnchor="middle"
-                fontSize="8"
+                fontSize="7.8"
                 fontWeight="800"
                 fill="#475569"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                idempotency
+                &quot;discarded&quot;
               </text>
               <text
-                x={537}
-                y={278}
+                x={609}
+                y={156}
                 textAnchor="middle"
-                fontSize="7.5"
+                fontSize="7.2"
                 fontWeight="600"
                 fill="#64748B"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                discarded → end
+                short-circuit → end
               </text>
             </g>
 
             {/* Edge: _should_continue_episode ("end") -> __end__ */}
             <line
-              x1={300}
-              y1={480}
-              x2={300}
-              y2={500}
+              x1={340}
+              y1={600}
+              x2={340}
+              y2={614}
               stroke="#007A53"
               strokeWidth={2}
               markerEnd="url(#scout-lg-arrow-green)"
@@ -989,20 +1498,20 @@ export const ScoutLangGraphBlueprint: React.FC<
             {/* __end__ */}
             <g style={{ cursor: "default", pointerEvents: "none" }}>
               <rect
-                x={230}
-                y={502}
-                width={140}
-                height={28}
-                rx={14}
+                x={275}
+                y={615}
+                width={130}
+                height={26}
+                rx={13}
                 fill="#F8FAFC"
                 stroke="#64748B"
                 strokeWidth={1.5}
               />
               <text
-                x={300}
-                y={520}
+                x={340}
+                y={632}
                 textAnchor="middle"
-                fontSize="11.5"
+                fontSize="11"
                 fontWeight="700"
                 fill="#334155"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -1086,7 +1595,7 @@ export const ScoutLangGraphBlueprint: React.FC<
                 </strong>{" "}
                 ·{" "}
                 <span style={{ fontFamily: "var(--font-mono)" }}>
-                  ScoutAgentRuntime
+                  {activeBarrierRoute} ({detectedBarrierKind})
                 </span>
               </div>
             </div>
@@ -1142,11 +1651,16 @@ export const ScoutLangGraphBlueprint: React.FC<
                 style={{
                   fontSize: 9.5,
                   fontWeight: 700,
-                  color: "#005A3C",
+                  color:
+                    activeBarrierRoute === "open_flow_probe"
+                      ? "#475569"
+                      : "#005A3C",
                   fontFamily: "var(--font-mono)",
                 }}
               >
-                Mod-11 Sintético
+                {activeBarrierRoute === "open_flow_probe"
+                  ? "Sob Demanda (Standby em 2A)"
+                  : "Ativo em 2B/2C (Mod-11)"}
               </span>
             </div>
 
@@ -1175,7 +1689,7 @@ export const ScoutLangGraphBlueprint: React.FC<
                 </strong>
               </div>
               <div>
-                <span style={{ color: "var(--ink3)" }}> Tensão/Faixa:</span>{" "}
+                <span style={{ color: "var(--ink3)" }}>Tensão/Faixa:</span>{" "}
                 <strong>
                   {slotProfile.voltage} · {slotProfile.budgetRange}
                 </strong>
@@ -1280,8 +1794,11 @@ export const ScoutLangGraphBlueprint: React.FC<
                   marginTop: 2,
                 }}
               >
-                {rttMs > 0 ? `${rttMs}ms` : "Standby"} · {scoutTurns.length}{" "}
-                {scoutTurns.length === 1 ? "turno" : "turnos"}
+                {coherentExchange.rttMs > 0
+                  ? `${coherentExchange.rttMs}ms`
+                  : "Standby"}{" "}
+                · {totalTurnCount}{" "}
+                {totalTurnCount === 1 ? "turno" : "turnos"}
               </div>
             </div>
 
@@ -1301,7 +1818,7 @@ export const ScoutLangGraphBlueprint: React.FC<
                   textTransform: "uppercase",
                 }}
               >
-                Native Gate Unblocker
+                Barrier Router / Gate
               </div>
               <div
                 style={{
@@ -1312,12 +1829,12 @@ export const ScoutLangGraphBlueprint: React.FC<
                   marginTop: 2,
                 }}
               >
-                {blockerType}
+                {blockerType !== "NONE" ? blockerType : detectedBarrierKind}
               </div>
             </div>
           </div>
 
-          {/* 4. Deterministic 5-Node Harness Pipeline Specification */}
+          {/* 4. Compiled Multi-Branch LangGraph Pipeline Specification */}
           <div
             style={{
               padding: "9px 11px",
@@ -1326,7 +1843,7 @@ export const ScoutLangGraphBlueprint: React.FC<
               border: "1px solid rgba(25, 25, 24, 0.09)",
               display: "flex",
               flexDirection: "column",
-              gap: 5,
+              gap: 4.5,
             }}
           >
             <div
@@ -1338,38 +1855,47 @@ export const ScoutLangGraphBlueprint: React.FC<
                 letterSpacing: "0.04em",
               }}
             >
-              Pipeline Determinístico (ScoutSessionState)
+              Topologia Compilada (_build_graph · ScoutSessionState)
             </div>
-            {SCOUT_GRAPH_NODES.map((n) => (
-              <div
-                key={n.id}
-                style={{
-                  fontSize: 11,
-                  lineHeight: 1.35,
-                  display: "flex",
-                  alignItems: "baseline",
-                  gap: 6,
-                }}
-              >
-                <span
+            {PIPELINE_STEPS_ORDER.map((n) => {
+              const isBranchNode =
+                n.id === "open_flow_probe" ||
+                n.id === "slot_or_menu_unblock" ||
+                n.id === "auth_gate_handoff";
+              const isInactiveBranch =
+                isBranchNode && n.id !== activeBarrierRoute;
+              return (
+                <div
+                  key={n.id}
                   style={{
-                    fontFamily: "var(--font-mono)",
-                    fontWeight: 800,
-                    fontSize: 10,
-                    color: n.textColor,
-                    flexShrink: 0,
+                    fontSize: 10.5,
+                    lineHeight: 1.32,
+                    display: "flex",
+                    alignItems: "baseline",
+                    gap: 6,
+                    opacity: isInactiveBranch ? 0.58 : 1,
                   }}
                 >
-                  {n.stepNumber}. {n.label}:
-                </span>
-                <span style={{ color: "var(--ink2)", fontSize: 10.5 }}>
-                  {n.stateReadsWrites}
-                </span>
-              </div>
-            ))}
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontWeight: 800,
+                      fontSize: 9.8,
+                      color: n.textColor,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {n.stepCode}. {n.label}:
+                  </span>
+                  <span style={{ color: "var(--ink2)", fontSize: 10.2 }}>
+                    {n.stateReadsWrites}
+                  </span>
+                </div>
+              );
+            })}
           </div>
 
-          {/* 5. Last Executed Turn by this Scout */}
+          {/* 5. Coherent Last Executed Turn by this Scout */}
           <div
             style={{
               padding: "10px 12px",
@@ -1397,11 +1923,15 @@ export const ScoutLangGraphBlueprint: React.FC<
             </div>
             <div>
               <strong style={{ color: "var(--ink)" }}>Prompt:</strong>{" "}
-              <span style={{ color: "var(--ink2)" }}>“{promptSent}”</span>
+              <span style={{ color: "var(--ink2)" }}>
+                “{coherentExchange.promptSent}”
+              </span>
             </div>
             <div>
               <strong style={{ color: "var(--ink)" }}>Resposta:</strong>{" "}
-              <span style={{ color: "var(--ink2)" }}>“{responseReceived}”</span>
+              <span style={{ color: "var(--ink2)" }}>
+                “{coherentExchange.responseReceived}”
+              </span>
             </div>
           </div>
         </div>

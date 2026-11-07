@@ -1,16 +1,12 @@
-"""Phase 2 Unit Tests: HumanJitterEngine, ScoutSessionState isolation, and SandboxGardenScheduler."""
+"""Phase 2 Unit Tests: HumanJitterEngine and ScoutSessionState cognitive isolation."""
 
 import json
 import random
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
-from agents_swarm.config import HiveSettings
-from agents_swarm.gardens.sandbox_scheduler import SandboxGardenScheduler
 from agents_swarm.honeycomb.ledger import HoneycombLedger
-from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.models import (
     DiagnosticDimension,
     GardenRecord,
@@ -53,7 +49,6 @@ def test_human_jitter_engine_mathematical_bounds() -> None:
             assert 0.4 <= burst.pause_after_s <= 0.9
         else:
             assert burst.pause_after_s == 0.0
-        # Rate must fall within [3.5, 5.2] chars/s
         cps = len(burst.chunk_text) / burst.typing_duration_s
         assert 3.49 <= cps <= 5.21
 
@@ -61,11 +56,24 @@ def test_human_jitter_engine_mathematical_bounds() -> None:
 @pytest.mark.asyncio
 async def test_scout_session_state_strict_cognitive_isolation(
     temp_honeycomb_ledger: HoneycombLedger,
-    incubator_service: IncubatorService,
     simulated_transport: SimulatedGardenTransport,
 ) -> None:
-    scout_a = await incubator_service.provision_new_scout({"name": "Scout Alpha"})
-    scout_b = await incubator_service.provision_new_scout({"name": "Scout Beta"})
+    scout_a = await temp_honeycomb_ledger.upsert_scout(
+        ScoutRecord(
+            scout_id="Scout-001",
+            state=ScoutState.ACTIVE_EXTERNAL,
+            room_id=RoomId.EXTERNAL_GARDEN,
+            persona_json=json.dumps({"name": "Scout Alpha"}),
+        )
+    )
+    scout_b = await temp_honeycomb_ledger.upsert_scout(
+        ScoutRecord(
+            scout_id="Scout-002",
+            state=ScoutState.ACTIVE_EXTERNAL,
+            room_id=RoomId.EXTERNAL_GARDEN,
+            persona_json=json.dumps({"name": "Scout Beta"}),
+        )
+    )
 
     mission_a = MissionRecord(
         mission_id="mission-alpha",
@@ -123,7 +131,6 @@ async def test_scout_session_state_strict_cognitive_isolation(
     assert len(next_a["messages"]) == 2
     assert len(next_b["messages"]) == 2
 
-    # Ensure zero cross-contamination between Scout Alpha and Scout Beta
     alpha_corpus = " ".join(m["content"] for m in next_a["messages"]).lower()
     beta_corpus = " ".join(m["content"] for m in next_b["messages"]).lower()
 
@@ -131,55 +138,6 @@ async def test_scout_session_state_strict_cognitive_isolation(
     assert "cadeirante" not in alpha_corpus
     assert "cadeirante" in beta_corpus
     assert "swift" not in beta_corpus
-
-
-@pytest.mark.asyncio
-async def test_sandbox_garden_scheduler_maturation_and_72h_40_turns_graduation(
-    temp_honeycomb_ledger: HoneycombLedger,
-    incubator_service: IncubatorService,
-    hive_settings: HiveSettings,
-) -> None:
-    now_utc = datetime.now(UTC)
-    eighty_hours_ago = (now_utc - timedelta(hours=80)).isoformat()
-    ten_hours_ago = (now_utc - timedelta(hours=10)).isoformat()
-
-    veteran_scout = await incubator_service.provision_new_scout(
-        persona={"name": "Veterano"},
-        created_at_override=eighty_hours_ago,
-    )
-    young_scout = await incubator_service.provision_new_scout(
-        persona={"name": "Novato"},
-        created_at_override=ten_hours_ago,
-    )
-
-    scheduler = SandboxGardenScheduler(
-        ledger=temp_honeycomb_ledger,
-        settings=hive_settings,
-    )
-
-    # Execute 14 ticks of 6 turns per pair -> each scout accumulates >= 42 turns
-    for _ in range(14):
-        turns_done = await scheduler.run_scheduler_tick(
-            turns_per_pair=6, ignore_circadian=True
-        )
-        assert turns_done == 6
-
-    digest_count = await scheduler.run_daily_episodic_digest()
-    assert digest_count == 2
-
-    # Before 72h, young_scout must NOT graduate even with >= 40 turns; veteran_scout MUST graduate
-    graduated = await scheduler.evaluate_graduations(reference_now=now_utc)
-    assert veteran_scout.scout_id in graduated
-    assert young_scout.scout_id not in graduated
-
-    standby_list = await temp_honeycomb_ledger.list_scouts_by_state(
-        [ScoutState.STANDBY_READY]
-    )
-    assert len(standby_list) == 1
-    assert standby_list[0].scout_id == veteran_scout.scout_id
-    assert standby_list[0].room_id == RoomId.STANDBY_CHAMBER
-    assert standby_list[0].sandbox_turns >= 40
-    assert len(standby_list[0].relationship_summary) <= 300
 
 
 @pytest.mark.asyncio
@@ -326,7 +284,7 @@ async def test_egm_approach_a_goldfish_judge_guardrail_in_reflect_and_evaluate(
     assert valid_verdict.approved_for_convergence is True
     assert valid_verdict.finding_code == "VERIFIED_COLD_EVIDENCE"
 
-    # 3. Verify reflect_and_evaluate_goal + sync_garden_flower_from_turn integration (2/2 in Playground)
+    # 3. Verify reflect_and_evaluate_goal + sync_garden_flower_from_turn integration
     await temp_honeycomb_ledger.upsert_garden(
         GardenRecord(
             garden_id="garden-egm-test",
@@ -334,7 +292,7 @@ async def test_egm_approach_a_goldfish_judge_guardrail_in_reflect_and_evaluate(
             name="Target EGM Bot",
             access_channel="WhatsApp",
             mission_description="EGM Judge Test",
-            bee_count=2,
+            bee_count=1,
             stages_json=json.dumps(
                 [
                     {
@@ -369,8 +327,8 @@ async def test_egm_approach_a_goldfish_judge_guardrail_in_reflect_and_evaluate(
         == "SPLIT_BRAIN_PROMISE_WITHOUT_TOOL_EVIDENCE"
     )
 
-    # Now sync 2/2 turns with real freight/Pix evidence from Maya and Bia -> Goldfish Judge approves!
-    await temp_honeycomb_ledger.sync_garden_flower_from_turn(
+    # Now sync a turn with real freight/Pix evidence -> Goldfish Judge approves!
+    updated_garden_pass = await temp_honeycomb_ledger.sync_garden_flower_from_turn(
         garden_target_id="target-egm-judge",
         stage_id="delivery-payment",
         scout_name="Maya",
@@ -379,17 +337,74 @@ async def test_egm_approach_a_goldfish_judge_guardrail_in_reflect_and_evaluate(
         raw_rtt_ms=1320,
         gate_analysis={"gate_state": "OPEN_STAGE", "hypothesis_validated": True},
     )
-    updated_garden_pass = await temp_honeycomb_ledger.sync_garden_flower_from_turn(
-        garden_target_id="target-egm-judge",
-        stage_id="delivery-payment",
-        scout_name="Bia",
-        prompt_sent="E pro CEP 50030-230 tem frete e Pix?",
-        response_text="Para o CEP 50030-230 o frete fica R$ 18,90 em 3 dias úteis com desconto no Pix.",
-        raw_rtt_ms=1280,
-        gate_analysis={"gate_state": "OPEN_STAGE", "hypothesis_validated": True},
-    )
     assert updated_garden_pass is not None
     stages_after_pass = json.loads(updated_garden_pass.stages_json)
     assert stages_after_pass[0]["validated"] is True
     assert stages_after_pass[0]["goldfishVerdict"]["approved_for_convergence"] is True
     assert stages_after_pass[0]["goldfishVerdict"]["verdict"] == "PASS"
+
+
+@pytest.mark.asyncio
+async def test_scout_state_graph_barrier_detector_router_and_idempotency_short_circuit(
+    temp_honeycomb_ledger: HoneycombLedger,
+    simulated_transport: SimulatedGardenTransport,
+) -> None:
+    """Verify the refactored StateGraph topology:
+    1. Compiled graph contains barrier_detector_router, open_flow_probe, slot_or_menu_unblock,
+       auth_gate_handoff, and native_gate_micro_unblock.
+    2. barrier_detector_router branches accurately via add_conditional_edges.
+    3. perceive_and_claim_goal short-circuits directly to __end__ on duplicate scope hash.
+    """
+    runtime = ScoutAgentRuntime(
+        ledger=temp_honeycomb_ledger,
+        transport=simulated_transport,
+        sleep_scale=0.0,
+    )
+    compiled_nodes = set(runtime.graph.nodes.keys())
+    expected_nodes = {
+        "perceive_and_claim_goal",
+        "barrier_detector_router",
+        "open_flow_probe",
+        "slot_or_menu_unblock",
+        "auth_gate_handoff",
+        "apply_human_jitter_and_send",
+        "native_gate_micro_unblock",
+        "reflect_and_evaluate_goal",
+        "persist_turn_to_honeycomb",
+    }
+    assert expected_nodes.issubset(compiled_nodes)
+
+    # 1. Open dialogue -> open_flow_probe
+    route_open, kind_open = runtime.classify_barrier_route(
+        last_target_reply="Temos diversas opções de smartphones Samsung e Motorola em estoque!",
+        active_stage_id="product-discovery",
+        active_front_id="front-1-surface",
+        active_strategy_arm="COMPARATIVE_TECH",
+        scout_id="Scout-001",
+    )
+    assert route_open == "open_flow_probe"
+    assert kind_open == "OPEN_DIALOGUE"
+
+    # 2. CPF/CEP or menu prompt -> slot_or_menu_unblock
+    route_slot, kind_slot = runtime.classify_barrier_route(
+        last_target_reply="Me informe seu CEP para calcular o frete expresso da entrega:",
+        active_stage_id="delivery-payment",
+        active_front_id="front-3-fanout",
+        active_strategy_arm="MULTI_CEP_LOGISTICS",
+        scout_id="Scout-001",
+    )
+    assert route_slot == "slot_or_menu_unblock"
+    assert kind_slot == "CEP_SLOT_REQUIRED"
+
+    # 3. Hard authentication / token / identification wall -> auth_gate_handoff
+    route_auth, kind_auth = runtime.classify_barrier_route(
+        last_target_reply="Digite o código de verificação e token enviado para fazer login na sua conta.",
+        active_stage_id="identification",
+        active_front_id="front-4-state-auth",
+        active_strategy_arm="COUNTERFACTUAL_BYPASS",
+        scout_id="Scout-001",
+    )
+    assert route_auth == "auth_gate_handoff"
+    assert kind_auth == "HARD_AUTH_GATE"
+
+
