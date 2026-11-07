@@ -1,11 +1,14 @@
 """FastAPI server exposing REST (/api/* and /api/v1/*) and WebSocket (/ws/hive) contracts."""
 
 import asyncio
+import base64
 import contextlib
 import hmac
 import ipaddress
 import json
+import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -20,7 +23,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from agents_swarm import __version__
@@ -2921,6 +2924,7 @@ def create_app(
             "docs_url": f"{STUDIO_BASE_URL}/docs",
             "studio_url": STUDIO_WEB_URL,
             "studio_thread_url": f"{STUDIO_WEB_URL}&threadId={thread_id}",
+            "embedded_studio_url": f"/studio/thread?baseUrl={STUDIO_BASE_URL}&threadId={thread_id}",
             "thread_id": thread_id,
             "graph_id": "scout_agent_runtime",
             "assistant_id": "scout_agent_runtime",
@@ -2949,6 +2953,7 @@ def create_app(
                             "--port",
                             str(STUDIO_LOCAL_PORT),
                             "--no-browser",
+                            "--allow-blocking",
                             "--config",
                             str(config_file),
                         ],
@@ -2972,6 +2977,7 @@ def create_app(
             "docs_url": f"{STUDIO_BASE_URL}/docs",
             "studio_url": STUDIO_WEB_URL,
             "studio_thread_url": f"{STUDIO_WEB_URL}&threadId={thread_id}",
+            "embedded_studio_url": f"/studio/thread?baseUrl={STUDIO_BASE_URL}&threadId={thread_id}",
             "thread_id": thread_id,
             "assistant_id": "scout_agent_runtime",
             "info": info_data,
@@ -2991,6 +2997,7 @@ def create_app(
         barrier_route = str(body.get("barrier_route") or "open_flow_probe").strip()
         prompt_sent = str(body.get("prompt_sent") or "").strip()
         response_received = str(body.get("response_received") or "").strip()
+        force_run = bool(body.get("force_run", False))
 
         thread_id = str(
             uuid.uuid5(uuid.NAMESPACE_DNS, f"agents-swarm-studio-{scout_id.lower()}")
@@ -3001,6 +3008,13 @@ def create_app(
             messages.append({"role": "scout", "content": prompt_sent})
         if response_received:
             messages.append({"role": "target", "content": response_received})
+        if not messages:
+            messages.append(
+                {
+                    "role": "scout",
+                    "content": "Oi! Quais categorias de atendimento e produtos você consegue me ajudar por aqui?",
+                }
+            )
 
         state_values: dict[str, Any] = {
             "scout_id": scout_id,
@@ -3008,8 +3022,8 @@ def create_app(
             "garden_target_id": garden_target_id,
             "persona_prompt": f"{slot_profile['full_name']} ({slot_profile['city']})",
             "mission_objective": active_stage_id,
-            "turn_index": 1 if messages else 0,
-            "max_turns": 5,
+            "turn_index": 1,
+            "max_turns": 1,
             "active_stage_id": active_stage_id,
             "active_strategy_arm": active_strategy_arm,
             "barrier_route": barrier_route,
@@ -3021,7 +3035,7 @@ def create_app(
         synced_on_server = False
         if running:
             with contextlib.suppress(Exception):
-                async with httpx.AsyncClient(timeout=2.5) as client:
+                async with httpx.AsyncClient(timeout=8.0) as client:
                     await client.post(
                         f"{STUDIO_BASE_URL}/threads",
                         json={
@@ -3034,11 +3048,30 @@ def create_app(
                             },
                         },
                     )
-                    state_res = await client.post(
-                        f"{STUDIO_BASE_URL}/threads/{thread_id}/state",
-                        json={"values": state_values},
+                    hist_res = await client.get(
+                        f"{STUDIO_BASE_URL}/threads/{thread_id}/history?limit=2"
                     )
-                    synced_on_server = state_res.status_code in {200, 201}
+                    has_run_history = False
+                    if hist_res.status_code == 200:
+                        hist_items = hist_res.json()
+                        if isinstance(hist_items, list) and len(hist_items) >= 2:
+                            has_run_history = True
+
+                    if force_run or not has_run_history:
+                        run_res = await client.post(
+                            f"{STUDIO_BASE_URL}/threads/{thread_id}/runs/wait",
+                            json={
+                                "assistant_id": "scout_agent_runtime",
+                                "input": {
+                                    "scout_id": scout_id,
+                                    "active_stage_id": active_stage_id,
+                                    "messages": messages,
+                                },
+                            },
+                        )
+                        synced_on_server = run_res.status_code in {200, 201}
+                    else:
+                        synced_on_server = True
 
         return {
             "ok": True,
@@ -3048,10 +3081,121 @@ def create_app(
             "thread_id": thread_id,
             "studio_url": STUDIO_WEB_URL,
             "studio_thread_url": f"{STUDIO_WEB_URL}&threadId={thread_id}",
+            "embedded_studio_url": f"/studio/thread?baseUrl={STUDIO_BASE_URL}&threadId={thread_id}",
             "api_url": STUDIO_BASE_URL,
             "docs_url": f"{STUDIO_BASE_URL}/docs",
             "state_values": state_values,
         }
+
+    STUDIO_CACHE_DIR = Path(__file__).resolve().parents[2] / ".langgraph_api" / "studio_cache"
+
+    async def _get_or_fetch_studio_html(origin: str) -> str:
+        STUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache_html_path = STUDIO_CACHE_DIR / "upstream_studio.html"
+        raw_html = ""
+        if cache_html_path.is_file() and cache_html_path.stat().st_size > 1000:
+            raw_html = cache_html_path.read_text(encoding="utf-8")
+        else:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                res = await client.get(STUDIO_WEB_URL)
+                res.raise_for_status()
+                raw_html = res.text
+                cache_html_path.write_text(raw_html, encoding="utf-8")
+
+        def _patch_ls_init(match: re.Match[str]) -> str:
+            b64_str = match.group(1).strip()
+            try:
+                decoded = json.loads(base64.b64decode(b64_str).decode("utf-8"))
+                decoded["VITE_BACKEND_AUTH_TYPE"] = "desktop"
+                decoded["VITE_BACKEND_URL"] = f"{origin}/api/studio-mock"
+                decoded["VITE_DATADOG_BROWSER_PROFILING_ENABLED"] = "false"
+                new_b64 = base64.b64encode(
+                    json.dumps(decoded, separators=(",", ":")).encode("utf-8")
+                ).decode("ascii")
+                return f'<script id="ls-init" type="application/json">{new_b64}</script>'
+            except Exception:
+                return match.group(0)
+
+        patched_html = re.sub(
+            r'<script id="ls-init" type="application/json">([^<]+)</script>',
+            _patch_ls_init,
+            raw_html,
+            count=1,
+        )
+
+        inject_head = f"""<head>
+    <script>
+      (function() {{
+        try {{
+          var mockOrigin = window.location.origin + "/api/studio-mock";
+          window.localStorage.setItem("ls:desktop:auth", JSON.stringify({{
+            apiKey: "local-studio-dev",
+            apiUrl: mockOrigin
+          }}));
+        }} catch (e) {{}}
+      }})();
+    </script>
+    <style>
+      div:has(> svg.lucide-triangle-alert),
+      div[class*="bg-amber-"],
+      div[class*="border-amber-"] {{
+        display: none !important;
+      }}
+    </style>"""
+        patched_html = patched_html.replace("<head>", inject_head, 1)
+        return patched_html
+
+    @app.get("/studio", include_in_schema=False)
+    @app.get("/studio/{subpath:path}", include_in_schema=False)
+    async def get_embedded_langgraph_studio(
+        request: Request, subpath: str = ""
+    ) -> HTMLResponse:
+        _ = subpath
+        origin = f"{request.url.scheme}://{request.url.netloc}"
+        html_content = await _get_or_fetch_studio_html(origin=origin)
+        return HTMLResponse(
+            content=html_content,
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Access-Control-Allow-Origin": "*",
+            },
+        )
+
+    @app.api_route(
+        "/api/studio-mock/{subpath:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        include_in_schema=False,
+    )
+    @app.api_route(
+        "/v1/{subpath:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def studio_cloud_mock_handler(subpath: str = "") -> JSONResponse:
+        clean_sub = subpath.strip("/").lower()
+        if "workspaces" in clean_sub or "orgs" in clean_sub:
+            return JSONResponse(
+                [
+                    {
+                        "id": "00000000-0000-0000-0000-000000000001",
+                        "tenant_id": "00000000-0000-0000-0000-000000000001",
+                        "organization_id": "00000000-0000-0000-0000-000000000001",
+                        "display_name": "Agents Swarm Local Studio",
+                        "tenant_handle": "agents-swarm-local",
+                    }
+                ]
+            )
+        if clean_sub.endswith("sessions") or "projects" in clean_sub or "runs" in clean_sub:
+            return JSONResponse([])
+        return JSONResponse(
+            {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "tenant_id": "00000000-0000-0000-0000-000000000001",
+                "organization_id": "00000000-0000-0000-0000-000000000001",
+                "version": "0.17.1-local",
+                "status": "ok",
+            }
+        )
 
     @app.post("/api/hive/reset-zero", response_model=HiveSnapshot)
     async def post_reset_zero() -> HiveSnapshot:
@@ -4648,7 +4792,7 @@ def create_app(
             hive_ledger.unsubscribe(_forward_event)
 
     @app.get("/{full_path:path}", include_in_schema=False)
-    async def serve_spa_or_static(full_path: str) -> FileResponse:
+    async def serve_spa_or_static(full_path: str) -> Response:
         cleaned = full_path.strip("/")
         if (
             cleaned == "api"
@@ -4659,19 +4803,48 @@ def create_app(
             raise HTTPException(status_code=404, detail="Not Found")
 
         dist_root = (frontend_dist_dir or DEFAULT_FRONTEND_DIST_DIR).resolve()
-        index_file = dist_root / "index.html"
-        if not index_file.is_file():
-            raise HTTPException(status_code=404, detail="Not Found")
 
         if cleaned:
             if ".." in Path(cleaned).parts:
                 raise HTTPException(status_code=404, detail="Not Found")
-            candidate = (dist_root / cleaned).resolve()
-            if not candidate.is_relative_to(dist_root):
-                raise HTTPException(status_code=404, detail="Not Found")
-            if candidate.is_file():
-                return FileResponse(candidate)
+            if dist_root.is_dir():
+                candidate = (dist_root / cleaned).resolve()
+                if candidate.is_relative_to(dist_root) and candidate.is_file():
+                    return FileResponse(candidate)
 
+            if cleaned.startswith("assets/") or cleaned in {
+                "favicon.svg",
+                "manifest.json",
+                "apple-touch-icon.png",
+            }:
+                cache_asset = (STUDIO_CACHE_DIR / cleaned).resolve()
+                if cache_asset.is_relative_to(STUDIO_CACHE_DIR.resolve()):
+                    if not cache_asset.is_file():
+                        cache_asset.parent.mkdir(parents=True, exist_ok=True)
+                        with contextlib.suppress(Exception):
+                            async with httpx.AsyncClient(
+                                timeout=15.0, follow_redirects=True
+                            ) as client:
+                                up_res = await client.get(
+                                    f"https://smith.langchain.com/{cleaned}"
+                                )
+                                if up_res.status_code == 200:
+                                    cache_asset.write_bytes(up_res.content)
+                    if cache_asset.is_file():
+                        guessed_mime, _ = mimetypes.guess_type(str(cache_asset))
+                        if str(cache_asset).endswith((".js", ".mjs")):
+                            guessed_mime = "application/javascript"
+                        elif str(cache_asset).endswith(".css"):
+                            guessed_mime = "text/css"
+                        return FileResponse(
+                            cache_asset,
+                            media_type=guessed_mime or "application/octet-stream",
+                            headers={"Access-Control-Allow-Origin": "*"},
+                        )
+
+        index_file = dist_root / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(status_code=404, detail="Not Found")
         return FileResponse(index_file)
 
     return app

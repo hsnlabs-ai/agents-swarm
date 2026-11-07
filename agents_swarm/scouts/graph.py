@@ -8,7 +8,8 @@ import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar, NotRequired, TypedDict
+from typing import Any, ClassVar
+from typing_extensions import NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -622,9 +623,13 @@ class ScoutAgentRuntime:
             self._target_locks[garden_target_id] = asyncio.Lock()
         return self._target_locks[garden_target_id]
 
-    def _build_graph(self) -> Any:
+    def _build_graph(self, input_schema: Any = None) -> Any:
         """Build the multi-branch reflective Deep-Agent StateGraph with barrier routing and short-circuiting."""
-        builder = StateGraph(ScoutSessionState)
+        builder = (
+            StateGraph(ScoutSessionState, input_schema=input_schema)
+            if input_schema is not None
+            else StateGraph(ScoutSessionState)
+        )
         builder.add_node("perceive_and_claim_goal", self.perceive_and_claim_goal)
         builder.add_node("barrier_detector_router", self.barrier_detector_router)
         builder.add_node("open_flow_probe", self.open_flow_probe)
@@ -1631,6 +1636,30 @@ class ScoutAgentRuntime:
         self, state: ScoutSessionState
     ) -> dict[str, Any]:
         """Node 1: Atomic Honeycomb idempotency check, perceive stigmergic state, and claim Flower task."""
+        state = dict(state)  # type: ignore[assignment]
+        state.setdefault("scout_id", "Scout-001")
+        state.setdefault(
+            "mission_id", f"studio-{str(state['scout_id']).lower()}-{uuid.uuid4().hex[:6]}"
+        )
+        state.setdefault("garden_target_id", "sandbox")
+        state.setdefault("persona_prompt", "Consumidora brasileira no WhatsApp")
+        state.setdefault(
+            "mission_objective",
+            str(state.get("active_stage_id") or "front-1-surface"),
+        )
+        state.setdefault("turn_index", 0)
+        state.setdefault("max_turns", 1)
+        state.setdefault("messages", [])
+        if str(state.get("mission_id") or "").startswith("studio-"):
+            if not getattr(self.ledger, "_studio_initialized", False) and hasattr(
+                self.ledger, "initialize"
+            ):
+                await self.ledger.initialize()
+                setattr(self.ledger, "_studio_initialized", True)
+            state["mission_id"] = f"studio-{str(state['scout_id']).lower()}-{uuid.uuid4().hex[:6]}"
+            state["target_scope_hash"] = ""
+            state["envelope"] = None  # type: ignore[typeddict-item]
+            state["max_turns"] = int(state.get("turn_index") or 0) + 1
         inbound_envelope = self.state_to_envelope(state)
         claim_result = await self.idempotency_guard.check_and_claim(
             target_scope_hash=inbound_envelope.target_scope_hash,
@@ -1813,6 +1842,13 @@ class ScoutAgentRuntime:
             isolated_messages = rehydrated[-MAX_ACTIVE_TASK_SHORT_TERM_MESSAGES:]
 
         return {
+            "scout_id": state["scout_id"],
+            "mission_id": state["mission_id"],
+            "garden_target_id": state["garden_target_id"],
+            "persona_prompt": state["persona_prompt"],
+            "mission_objective": state["mission_objective"],
+            "turn_index": int(state["turn_index"]),
+            "max_turns": int(state["max_turns"]),
             "messages": isolated_messages,
             "excluded_route_signatures": excluded,
             "claimed_task_id": claimed_task_id,
@@ -2751,7 +2787,11 @@ class ScoutAgentRuntime:
             blocker_type=str(turn_meta.get("blocker_type") or "NONE"),
             unblock_action_taken=str(turn_meta.get("unblock_action_taken") or ""),
         )
-        await self.ledger.record_turn(turn_record)
+        if str(state.get("mission_id") or "").startswith("studio-"):
+            with contextlib.suppress(Exception):
+                await self.ledger.record_turn(turn_record)
+        else:
+            await self.ledger.record_turn(turn_record)
 
         if self.inspector is not None:
             await self.inspector.ingest_turn_incrementally(
