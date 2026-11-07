@@ -81,8 +81,6 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
   colonyBees,
   recentTurns,
   selectedBeeId,
-  onSelectBee,
-  onSelectFlower,
 }) => {
   const allBees = useMemo(() => {
     const map = new Map<string, PixelBeeActor>();
@@ -145,8 +143,6 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
   }, [recentTurns, activeScoutMeta]);
 
   const [studioStatus, setStudioStatus] = useState<StudioStatusPayload | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [iframeKey, setIframeKey] = useState(0);
 
   const backendOrigin = useMemo(() => resolveBackendOrigin(), []);
   const lastPrompt =
@@ -160,7 +156,6 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
 
   const syncThreadAndEnsureDaemon = useCallback(
     async (forceRun = false) => {
-      setIsSyncing(true);
       try {
         const stRes = await fetch(
           `/api/hive/scouts/studio-status?scout_id=${encodeURIComponent(activeScoutMeta.id)}`
@@ -202,16 +197,11 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
             studio_thread_url: syncData.studio_thread_url,
             embedded_studio_url: syncData.embedded_studio_url,
           }));
-          if (forceRun) {
-            setIframeKey((k) => k + 1);
-          }
         } else if (statusObj) {
           setStudioStatus(statusObj);
         }
       } catch {
         // Ignore transient network errors
-      } finally {
-        setIsSyncing(false);
       }
     },
     [activeScoutMeta, boundFlower, gardenId, lastPrompt, lastReply]
@@ -231,187 +221,27 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
     <div
       style={{
         borderRadius: 12,
-        border: "1px solid #e2e8f0",
+        border: "1px solid var(--line, #e2e8f0)",
         background: "#ffffff",
-        color: "#0f172a",
         overflow: "hidden",
-        fontFamily:
-          "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Inter', sans-serif",
-        boxShadow: "0 6px 20px rgba(15, 23, 42, 0.06)",
+        position: "relative",
+        width: "100%",
+        height: "clamp(680px, 76vh, 820px)",
       }}
     >
-      {/* Compact Top Control Bar (Light Theme) */}
-      <div
+      <iframe
+        key={`${activeScoutMeta.id}-${activeScoutMeta.defaultThreadId}`}
+        src={embeddedIframeSrc}
+        title={`LangGraph Studio - ${activeScoutMeta.id}`}
         style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 10,
-          padding: "8px 14px",
-          background: "#f8fafc",
-          borderBottom: "1px solid #e2e8f0",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: 22,
-              height: 22,
-              borderRadius: 5,
-              background: "#0284c7",
-              color: "#fff",
-              fontWeight: 800,
-              fontSize: 10.5,
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            }}
-          >
-            LG
-          </span>
-          <span style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
-            LangGraph Studio (:2024)
-          </span>
-          <span
-            style={{
-              fontSize: 10.5,
-              fontWeight: 600,
-              padding: "2px 8px",
-              borderRadius: 999,
-              background: studioStatus?.running ? "#ecfdf5" : "#fffbeb",
-              color: studioStatus?.running ? "#047857" : "#b45309",
-              border: studioStatus?.running
-                ? "1px solid #a7f3d0"
-                : "1px solid #fde68a",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            }}
-          >
-            {studioStatus?.running ? "● ONLINE" : "○ STARTING"}
-          </span>
-
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 5,
-              marginLeft: 6,
-            }}
-          >
-            {CANONICAL_SCOUTS.map((sc) => {
-              const isSelected = sc.id === activeScoutMeta.id;
-              return (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={() => {
-                    setLocalScoutId(sc.id);
-                    onSelectBee(sc.id);
-                    onSelectFlower(sc.defaultStageId);
-                  }}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 5,
-                    padding: "3px 9px",
-                    borderRadius: 6,
-                    fontSize: 11,
-                    fontWeight: isSelected ? 700 : 500,
-                    cursor: "pointer",
-                    background: isSelected ? "#eff6ff" : "#ffffff",
-                    color: isSelected ? "#1d4ed8" : "#475569",
-                    border: isSelected
-                      ? "1px solid #93c5fd"
-                      : "1px solid #cbd5e1",
-                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                  }}
-                >
-                  {sc.id} · {sc.defaultStageLabel}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={() => void syncThreadAndEnsureDaemon(true)}
-            style={{
-              padding: "4px 10px",
-              borderRadius: 6,
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: isSyncing ? "wait" : "pointer",
-              background: "#0284c7",
-              color: "#ffffff",
-              border: "1px solid #0369a1",
-            }}
-          >
-            {isSyncing ? "Sincronizando..." : "▶ Executar Turno na Thread"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIframeKey((k) => k + 1)}
-            style={{
-              padding: "4px 9px",
-              borderRadius: 6,
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: "pointer",
-              background: "#ffffff",
-              color: "#334155",
-              border: "1px solid #cbd5e1",
-            }}
-            title="Recarregar iframe do LangGraph Studio"
-          >
-            ↻ Recarregar
-          </button>
-          <a
-            href={embeddedIframeSrc}
-            target="_blank"
-            rel="noreferrer"
-            style={{
-              padding: "4px 9px",
-              borderRadius: 6,
-              fontSize: 11,
-              fontWeight: 600,
-              textDecoration: "none",
-              background: "#ffffff",
-              color: "#475569",
-              border: "1px solid #cbd5e1",
-            }}
-          >
-            ↗ Tela Cheia
-          </a>
-        </div>
-      </div>
-
-      {/* Embedded Official LangGraph Studio Iframe */}
-      <div
-        style={{
-          position: "relative",
           width: "100%",
-          height: "clamp(680px, 76vh, 820px)",
+          height: "100%",
+          border: "none",
+          display: "block",
           background: "#ffffff",
         }}
-      >
-        <iframe
-          key={`${activeScoutMeta.id}-${studioStatus?.thread_id || "init"}-${iframeKey}`}
-          src={embeddedIframeSrc}
-          title={`LangGraph Studio - ${activeScoutMeta.id}`}
-          style={{
-            width: "100%",
-            height: "100%",
-            border: "none",
-            display: "block",
-            background: "#ffffff",
-          }}
-          allow="clipboard-read; clipboard-write"
-        />
-      </div>
+        allow="clipboard-read; clipboard-write"
+      />
     </div>
   );
 };
