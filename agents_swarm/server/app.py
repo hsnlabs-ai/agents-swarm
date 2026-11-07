@@ -2160,12 +2160,56 @@ def create_app(
             playgroundTemplateFormat: "f-string"
           }}));
         }} catch (e) {{}}
+
+        var didInitialFit = false;
+        function optimizeEmbeddedStudioLayout() {{
+          if (didInitialFit) return;
+          var nodes = document.querySelectorAll(".react-flow__node");
+          if (!nodes || nodes.length === 0) return;
+          didInitialFit = true;
+
+          var collapseBtn = document.querySelector('button[aria-label="Collapse input editor"]');
+          if (collapseBtn) {{
+            collapseBtn.click();
+          }}
+          setTimeout(function() {{
+            var fitBtn = document.querySelector('button[aria-label="Fit graph to view"]');
+            if (fitBtn) {{
+              fitBtn.click();
+            }}
+            var rightPane = document.querySelector("#right");
+            if (rightPane) {{
+              var scrollables = rightPane.querySelectorAll("div");
+              for (var i = 0; i < scrollables.length; i++) {{
+                if (scrollables[i].scrollTop > 0) {{
+                  scrollables[i].scrollTop = 0;
+                }}
+              }}
+            }}
+          }}, 280);
+        }}
+
+        window.addEventListener("DOMContentLoaded", function() {{
+          var attempts = 0;
+          var timer = setInterval(function() {{
+            attempts++;
+            optimizeEmbeddedStudioLayout();
+            if (didInitialFit || attempts > 40) {{
+              clearInterval(timer);
+            }}
+          }}, 250);
+        }});
       }})();
     </script>
     <style>
-      /* Hide LangSmith cloud-only warning banner inside embedded iframe */
-      div.bg-warning {{
+      /* Hide LangSmith cloud-only warning banner, global left sidebar rail & cloud Deploy button */
+      div.bg-warning,
+      #root > div > header.bg-sidebar,
+      button[aria-label="Deploy"] {{
         display: none !important;
+      }}
+      #root > div > main {{
+        margin-left: 0 !important;
       }}
     </style>"""
         patched_html = patched_html.replace("<head>", inject_head, 1)

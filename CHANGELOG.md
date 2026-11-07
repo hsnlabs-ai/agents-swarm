@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.6.0-alpha.2] - 2026-11-07
+
+### Fixed (`fix`)
+- perf(studio): auto-fit graph nodes, collapse input drawer, and hide cloud rail in iframe
+
+---
+
 ## [2.6.0-alpha.1] - 2026-11-07
 
 ### Added (`feat`)
