@@ -2153,14 +2153,18 @@ def create_app(
             apiKey: "local-studio-dev",
             apiUrl: mockOrigin
           }}));
+          window.localStorage.setItem("langsmith-app-theme-mode", "dark");
+          window.localStorage.setItem("ls:userPreferences", JSON.stringify({{
+            langsmithView: "full",
+            sideNavExpanded: false,
+            playgroundTemplateFormat: "f-string"
+          }}));
         }} catch (e) {{}}
       }})();
     </script>
     <style>
-      /* Hide LangSmith cloud-only warning banner & global sidebar inside embedded iframe */
-      div:has(> svg.lucide-triangle-alert),
-      div[class*="bg-amber-"],
-      div[class*="border-amber-"] {{
+      /* Hide LangSmith cloud-only warning banner inside embedded iframe */
+      div.bg-warning {{
         display: none !important;
       }}
     </style>"""
@@ -2169,11 +2173,13 @@ def create_app(
 
     @app.get("/studio", include_in_schema=False)
     @app.get("/studio/{subpath:path}", include_in_schema=False)
+    @app.get("/o/{org_id}/studio", include_in_schema=False)
+    @app.get("/o/{org_id}/studio/{subpath:path}", include_in_schema=False)
     async def get_embedded_langgraph_studio(
-        request: Request, subpath: str = ""
+        request: Request, org_id: str = "", subpath: str = ""
     ) -> HTMLResponse:
         """Serve the official LangGraph Studio web app in native 'desktop' mode without X-Frame-Options."""
-        _ = subpath
+        _ = (org_id, subpath)
         origin = f"{request.url.scheme}://{request.url.netloc}"
         html_content = await _get_or_fetch_studio_html(origin=origin)
         return HTMLResponse(
@@ -2197,7 +2203,7 @@ def create_app(
     async def studio_cloud_mock_handler(subpath: str = "") -> JSONResponse:
         """Local mock responder for LangSmith Studio shell metadata requests in desktop mode."""
         clean_sub = subpath.strip("/").lower()
-        if "workspaces" in clean_sub or "orgs" in clean_sub:
+        if clean_sub in {"tenants", "workspaces"}:
             return JSONResponse(
                 [
                     {
@@ -2206,18 +2212,45 @@ def create_app(
                         "organization_id": "00000000-0000-0000-0000-000000000001",
                         "display_name": "Agents Swarm Local Studio",
                         "tenant_handle": "agents-swarm-local",
+                        "is_personal": True,
+                        "created_at": "2026-01-01T00:00:00Z",
                     }
                 ]
             )
-        if clean_sub.endswith("sessions") or "projects" in clean_sub or "runs" in clean_sub:
+        if "hub/repos" in clean_sub:
+            return JSONResponse({"repos": [], "total": 0})
+        if any(
+            token in clean_sub
+            for token in (
+                "pending",
+                "sessions",
+                "projects",
+                "runs",
+                "playground-settings",
+                "features",
+                "tags",
+                "models",
+                "secrets",
+                "assistants",
+            )
+        ):
             return JSONResponse([])
+        if clean_sub == "me/ls_user_id":
+            return JSONResponse("00000000-0000-0000-0000-000000000001")
+        if "stats" in clean_sub:
+            return JSONResponse(
+                {"trace_count": 0, "project_count": 1, "dataset_count": 0}
+            )
         return JSONResponse(
             {
                 "id": "00000000-0000-0000-0000-000000000001",
                 "tenant_id": "00000000-0000-0000-0000-000000000001",
                 "organization_id": "00000000-0000-0000-0000-000000000001",
+                "display_name": "Agents Swarm Local Studio",
                 "version": "0.17.1-local",
                 "status": "ok",
+                "instance_flags": {},
+                "batch_ingest_config": {},
             }
         )
 
