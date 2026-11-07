@@ -2866,6 +2866,13 @@ def create_app(
         await _calibrate_surgical_hive()
         return await hive_ledger.get_efficiency_telemetry(cfg)
 
+    @app.get("/api/hive/scouts/graph-schema")
+    async def get_scout_langgraph_schema() -> dict[str, Any]:
+        raw_graph = scout_runtime.graph.get_graph().to_json()
+        if isinstance(raw_graph, str):
+            return json.loads(raw_graph)
+        return dict(raw_graph)
+
     @app.post("/api/hive/reset-zero", response_model=HiveSnapshot)
     async def post_reset_zero() -> HiveSnapshot:
         await _reset_hive_to_zero()
