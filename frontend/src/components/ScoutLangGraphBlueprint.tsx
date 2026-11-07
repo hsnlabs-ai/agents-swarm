@@ -217,16 +217,16 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
     <div
       style={{
         borderRadius: 12,
-        border: "1px solid #1e222d",
-        background: "#111318",
-        color: "#e4e4e7",
+        border: "1px solid #e2e8f0",
+        background: "#ffffff",
+        color: "#0f172a",
         overflow: "hidden",
         fontFamily:
           "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Inter', sans-serif",
-        boxShadow: "0 10px 28px rgba(0, 0, 0, 0.24)",
+        boxShadow: "0 6px 20px rgba(15, 23, 42, 0.06)",
       }}
     >
-      {/* Compact Top Control Bar */}
+      {/* Compact Top Control Bar (Light Theme) */}
       <div
         style={{
           display: "flex",
@@ -235,8 +235,8 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
           flexWrap: "wrap",
           gap: 10,
           padding: "8px 14px",
-          background: "#161922",
-          borderBottom: "1px solid #232734",
+          background: "#f8fafc",
+          borderBottom: "1px solid #e2e8f0",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -248,7 +248,7 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
               width: 22,
               height: 22,
               borderRadius: 5,
-              background: "#0ea5e9",
+              background: "#0284c7",
               color: "#fff",
               fontWeight: 800,
               fontSize: 10.5,
@@ -257,7 +257,7 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
           >
             LG
           </span>
-          <span style={{ fontSize: 12.5, fontWeight: 700, color: "#f4f4f5" }}>
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
             LangGraph Studio (:2024)
           </span>
           <span
@@ -266,13 +266,11 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
               fontWeight: 600,
               padding: "2px 8px",
               borderRadius: 999,
-              background: studioStatus?.running
-                ? "rgba(16, 185, 129, 0.14)"
-                : "rgba(245, 158, 11, 0.16)",
-              color: studioStatus?.running ? "#34d399" : "#fbbf24",
+              background: studioStatus?.running ? "#ecfdf5" : "#fffbeb",
+              color: studioStatus?.running ? "#047857" : "#b45309",
               border: studioStatus?.running
-                ? "1px solid rgba(16, 185, 129, 0.32)"
-                : "1px solid rgba(245, 158, 11, 0.35)",
+                ? "1px solid #a7f3d0"
+                : "1px solid #fde68a",
               fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
             }}
           >
@@ -306,13 +304,11 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
                     fontSize: 11,
                     fontWeight: isSelected ? 700 : 500,
                     cursor: "pointer",
-                    background: isSelected
-                      ? "rgba(16, 185, 129, 0.16)"
-                      : "#1c202b",
-                    color: isSelected ? "#6ee7b7" : "#a1a1aa",
+                    background: isSelected ? "#eff6ff" : "#ffffff",
+                    color: isSelected ? "#1d4ed8" : "#475569",
                     border: isSelected
-                      ? "1px solid rgba(16, 185, 129, 0.45)"
-                      : "1px solid #2a2f3d",
+                      ? "1px solid #93c5fd"
+                      : "1px solid #cbd5e1",
                     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
                   }}
                 >
@@ -336,7 +332,7 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
               cursor: isSyncing ? "wait" : "pointer",
               background: "#0284c7",
               color: "#ffffff",
-              border: "1px solid #38bdf8",
+              border: "1px solid #0369a1",
             }}
           >
             {isSyncing ? "Sincronizando..." : "▶ Executar Turno na Thread"}
@@ -350,9 +346,9 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
               fontSize: 11,
               fontWeight: 600,
               cursor: "pointer",
-              background: "#1c202b",
-              color: "#d4d4d8",
-              border: "1px solid #2e3446",
+              background: "#ffffff",
+              color: "#334155",
+              border: "1px solid #cbd5e1",
             }}
             title="Recarregar iframe do LangGraph Studio"
           >
@@ -368,9 +364,9 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
               fontSize: 11,
               fontWeight: 600,
               textDecoration: "none",
-              background: "#1c202b",
-              color: "#a1a1aa",
-              border: "1px solid #2e3446",
+              background: "#ffffff",
+              color: "#475569",
+              border: "1px solid #cbd5e1",
             }}
           >
             ↗ Tela Cheia
@@ -384,7 +380,7 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
           position: "relative",
           width: "100%",
           height: 680,
-          background: "#111318",
+          background: "#ffffff",
         }}
       >
         <iframe
@@ -396,7 +392,7 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
             height: "100%",
             border: "none",
             display: "block",
-            background: "#111318",
+            background: "#ffffff",
           }}
           allow="clipboard-read; clipboard-write"
         />
