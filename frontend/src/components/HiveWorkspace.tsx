@@ -855,6 +855,8 @@ export const HiveWorkspace: React.FC = () => {
     inbound_reply: string;
     rtt_ms: number;
     transport_mode: string;
+    trace_id?: string | null;
+    trace_url?: string | null;
   } | null>(null);
 
   // Open Garden inline "Garden Setup" drawer state
@@ -1270,6 +1272,8 @@ export const HiveWorkspace: React.FC = () => {
         inbound_reply: string;
         rtt_ms: number;
         transport_mode: string;
+        trace_id?: string | null;
+        trace_url?: string | null;
       } | null = null;
 
       for (const base of bases) {
@@ -2282,6 +2286,26 @@ export const HiveWorkspace: React.FC = () => {
                         <strong>Reply:</strong>{" "}
                         {gardenProbeResult.inbound_reply}
                       </div>
+                      {gardenProbeResult.trace_url && (
+                        <div style={{ marginTop: 2 }}>
+                          <a
+                            href={gardenProbeResult.trace_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              fontSize: 11,
+                              color: "#007A53",
+                              fontWeight: 600,
+                              textDecoration: "underline",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
+                          >
+                            Ver rastro no Langfuse ↗
+                          </a>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2556,10 +2580,27 @@ export const HiveWorkspace: React.FC = () => {
                             fontSize: 12,
                             color: "var(--accent-ink)",
                             fontWeight: 600,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 8,
                           }}
                         >
                           Verified · {gardenProbeResult.rtt_ms}ms:{" "}
                           {gardenProbeResult.inbound_reply.slice(0, 68)}...
+                          {gardenProbeResult.trace_url && (
+                            <a
+                              href={gardenProbeResult.trace_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                color: "#007A53",
+                                textDecoration: "underline",
+                                fontSize: 11,
+                              }}
+                            >
+                              Langfuse ↗
+                            </a>
+                          )}
                         </span>
                       )}
                     </div>
@@ -2710,6 +2751,35 @@ export const HiveWorkspace: React.FC = () => {
                         </span>
                         <div>{selectedFlower.agentQuote}</div>
                       </div>
+                      {(() => {
+                        const matchingTurn = validRecentTurns.find(
+                          (t) =>
+                            (selectedFlower.promptSent && t.prompt_sent === selectedFlower.promptSent) ||
+                            (t.mission_id && t.mission_id.includes(selectedFlower.id))
+                        );
+                        const traceUrl = matchingTurn?.trace_url;
+                        if (!traceUrl) return null;
+                        return (
+                          <div style={{ gridColumn: "1 / -1", paddingTop: 4 }}>
+                            <a
+                              href={traceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontSize: 11,
+                                color: "#007A53",
+                                fontWeight: 600,
+                                textDecoration: "underline",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              Ver rastro no Langfuse ↗
+                            </a>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -3127,6 +3197,27 @@ export const HiveWorkspace: React.FC = () => {
                               }}
                             >
                               <div>{collectedSummary}</div>
+                              {stageTurn?.trace_url && (
+                                <div style={{ marginTop: 4 }}>
+                                  <a
+                                    href={stageTurn.trace_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                      fontSize: 11,
+                                      color: "#007A53",
+                                      fontWeight: 600,
+                                      textDecoration: "underline",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 3,
+                                    }}
+                                  >
+                                    Ver rastro no Langfuse ↗
+                                  </a>
+                                </div>
+                              )}
                               {!isMapped &&
                                 (fl.missingRequirement ||
                                   (fl.retryCount ?? 0) > 0 ||

@@ -131,6 +131,28 @@ class HiveSettings(BaseSettings):
     swarm_telemetry: bool = True
     scout_traces: bool = True
 
+    # Langfuse Self-Hosted Local Observability
+    langfuse_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("langfuse_enabled", "LANGFUSE_ENABLED"),
+    )
+    langfuse_public_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("langfuse_public_key", "LANGFUSE_PUBLIC_KEY"),
+    )
+    langfuse_secret_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("langfuse_secret_key", "LANGFUSE_SECRET_KEY"),
+    )
+    langfuse_host: str = Field(
+        default="http://localhost:3000",
+        validation_alias=AliasChoices("langfuse_host", "LANGFUSE_HOST", "LANGFUSE_BASEURL"),
+    )
+    langfuse_public_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("langfuse_public_url", "LANGFUSE_PUBLIC_URL"),
+    )
+
     # External Provider Endpoints (WAHA - WhatsApp HTTP API & Sticky Residential Proxy)
     sms_provider_api_url: str = "https://sms-provider.example.com/api/v1"
     sms_provider_api_key: str = ""

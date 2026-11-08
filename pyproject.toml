@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agents-swarm"
-version = "2.8.0-alpha.4"
+version = "2.9.0-alpha.1"
 description = "Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -44,6 +44,7 @@ dependencies = [
     "pydantic>=2.7.0",
     "pydantic-settings>=2.2.0",
     "httpx>=0.27.0",
+    "langfuse>=3.0.0",
     "swarm-self-healing",
     "honeycomb-protocol",
     "stigmergy-mesh",

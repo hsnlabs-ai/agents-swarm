@@ -66,14 +66,6 @@ const CANONICAL_SCOUTS: Array<{
   },
 ];
 
-function resolveBackendOrigin(): string {
-  if (typeof window === "undefined") return "http://127.0.0.1:8090";
-  const port = window.location.port;
-  if (port === "5174") return "http://127.0.0.1:8091";
-  if (port === "5173") return "http://127.0.0.1:8090";
-  return window.location.origin;
-}
-
 export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = ({
   gardenId,
   flowers,
@@ -144,7 +136,6 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
 
   const [studioStatus, setStudioStatus] = useState<StudioStatusPayload | null>(null);
 
-  const backendOrigin = useMemo(() => resolveBackendOrigin(), []);
   const lastPrompt =
     latestTurn?.prompt_sent ||
     boundFlower?.promptSent ||
@@ -211,34 +202,69 @@ export const ScoutLangGraphBlueprint: React.FC<ScoutLangGraphBlueprintProps> = (
     void syncThreadAndEnsureDaemon(false);
   }, [syncThreadAndEnsureDaemon]);
 
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+
   const embeddedIframeSrc = useMemo(() => {
     const tid = activeScoutMeta.defaultThreadId || studioStatus?.thread_id || "";
     const threadParam = tid ? `&threadId=${encodeURIComponent(tid)}` : "";
-    return `${backendOrigin}/studio/thread?baseUrl=${encodeURIComponent("http://127.0.0.1:2024")}${threadParam}`;
-  }, [backendOrigin, activeScoutMeta.defaultThreadId, studioStatus?.thread_id]);
+    return `/studio/thread?baseUrl=${encodeURIComponent("http://127.0.0.1:2024")}${threadParam}`;
+  }, [activeScoutMeta.defaultThreadId, studioStatus?.thread_id]);
 
   return (
     <div
       style={{
         borderRadius: 12,
         border: "1px solid var(--line, #e2e8f0)",
-        background: "#ffffff",
+        background: "#0d1117",
         overflow: "hidden",
         position: "relative",
         width: "100%",
         height: "clamp(680px, 76vh, 820px)",
       }}
     >
+      {!iframeLoaded && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "#0d1117",
+            color: "#94a3b8",
+            gap: 12,
+            zIndex: 2,
+            fontFamily: "var(--font-mono, monospace)",
+            fontSize: 13,
+          }}
+        >
+          <div
+            style={{
+              width: 28,
+              height: 28,
+              border: "2.5px solid rgba(148, 163, 184, 0.2)",
+              borderTopColor: "#38bdf8",
+              borderRadius: "50%",
+              animation: "hf-spin 0.8s linear infinite",
+            }}
+          />
+          <span>Carregando LangGraph Studio ({activeScoutMeta.id})...</span>
+        </div>
+      )}
       <iframe
         key={`${activeScoutMeta.id}-${activeScoutMeta.defaultThreadId}`}
         src={embeddedIframeSrc}
         title={`LangGraph Studio - ${activeScoutMeta.id}`}
+        onLoad={() => setIframeLoaded(true)}
         style={{
           width: "100%",
           height: "100%",
           border: "none",
           display: "block",
-          background: "#ffffff",
+          background: "#0d1117",
+          opacity: iframeLoaded ? 1 : 0,
+          transition: "opacity 200ms ease-out",
         }}
         allow="clipboard-read; clipboard-write"
       />

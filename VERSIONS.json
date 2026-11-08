@@ -1,9 +1,9 @@
 {
-  "platform_version": "2.8.0-alpha.4",
+  "platform_version": "2.9.0-alpha.1",
   "updated_at": "2026-11-08",
   "modules": {
     "garden_ui": {
-      "version": "1.1.2",
+      "version": "1.2.0",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
@@ -21,7 +21,7 @@
       "updated_at": "2026-11-08"
     },
     "scouts_studio": {
-      "version": "1.0.2",
+      "version": "1.1.0",
       "label": "Scout Runtime & LangGraph Studio",
       "scopes": [
         "scouts",
@@ -37,7 +37,7 @@
       "updated_at": "2026-11-08"
     },
     "queen": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "label": "Queen Orchestrator & Bandits",
       "scopes": [
         "queen",
@@ -52,7 +52,7 @@
       "updated_at": "2026-11-08"
     },
     "honeycomb": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "label": "Honeycomb Ledger & Stigmergy",
       "scopes": [
         "honeycomb",
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-08"
     },
     "platform": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",

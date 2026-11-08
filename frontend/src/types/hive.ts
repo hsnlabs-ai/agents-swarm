@@ -87,6 +87,8 @@ export interface TurnRecord {
   input_tokens_est: number;
   output_tokens_est: number;
   timestamp: string;
+  trace_id?: string | null;
+  trace_url?: string | null;
   inbound_message_type?: string;
   blocker_type?: string;
   unblock_action_taken?: string;
@@ -213,6 +215,8 @@ export interface ScoutLogEvent {
   stage_label: string;
   prompt_or_action: string;
   response_or_detail: string;
+  trace_id?: string | null;
+  trace_url?: string | null;
 }
 
 export interface ScoutProfileResponse {
