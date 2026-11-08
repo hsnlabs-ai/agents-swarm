@@ -1,9 +1,9 @@
 {
-  "platform_version": "1.27.0-playground.2",
+  "platform_version": "1.27.0-playground.3",
   "updated_at": "2026-11-08",
   "modules": {
     "garden_ui": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
@@ -21,7 +21,7 @@
       "updated_at": "2026-11-08"
     },
     "scouts_studio": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "label": "Scout Runtime & LangGraph Studio",
       "scopes": [
         "scouts",
