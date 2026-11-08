@@ -1,9 +1,9 @@
 {
-  "platform_version": "2.8.0-alpha.2",
+  "platform_version": "2.8.0-alpha.3",
   "updated_at": "2026-11-08",
   "modules": {
     "garden_ui": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
@@ -21,7 +21,7 @@
       "updated_at": "2026-11-08"
     },
     "scouts_studio": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "label": "Scout Runtime & LangGraph Studio",
       "scopes": [
         "scouts",
