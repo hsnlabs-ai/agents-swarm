@@ -304,16 +304,30 @@ body {
   align-items: baseline;
   justify-content: space-between;
   margin: 0 0 16px 2px;
+  min-width: 0;
 }
 
 .hf-display-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(28px, 2.8vw, 38px);
+  font-size: clamp(24px, 2.5vw, 36px);
   font-weight: 800;
   letter-spacing: -0.04em;
-  line-height: 1.05;
+  line-height: 1.1;
   color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes hf-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* ==========================================================================

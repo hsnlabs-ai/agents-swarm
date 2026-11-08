@@ -3202,15 +3202,34 @@ def create_app(
         patched_html = patched_html.replace("<head>", inject_head, 1)
         return patched_html
 
-    @app.get("/studio", include_in_schema=False)
-    @app.get("/studio/{subpath:path}", include_in_schema=False)
-    @app.get("/o/{org_id}/studio", include_in_schema=False)
-    @app.get("/o/{org_id}/studio/{subpath:path}", include_in_schema=False)
+    @app.api_route(
+        "/studio", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    @app.api_route(
+        "/studio/{subpath:path}", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    @app.api_route(
+        "/o/{org_id}/studio", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    @app.api_route(
+        "/o/{org_id}/studio/{subpath:path}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
     async def get_embedded_langgraph_studio(
         request: Request, org_id: str = "", subpath: str = ""
-    ) -> HTMLResponse:
+    ) -> Response:
         _ = (org_id, subpath)
         origin = f"{request.url.scheme}://{request.url.netloc}"
+        if request.method == "HEAD":
+            return Response(
+                status_code=200,
+                media_type="text/html",
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate",
+                    "Access-Control-Allow-Origin": "*",
+                },
+            )
         html_content = await _get_or_fetch_studio_html(origin=origin)
         return HTMLResponse(
             content=html_content,
@@ -4912,7 +4931,7 @@ def create_app(
         finally:
             hive_ledger.unsubscribe(_forward_event)
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_spa_or_static(full_path: str) -> Response:
         cleaned = full_path.strip("/")
         if (

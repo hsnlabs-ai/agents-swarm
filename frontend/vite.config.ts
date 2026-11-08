@@ -13,6 +13,14 @@ const proxyConfig = {
     target: `ws://127.0.0.1:${backendPort}`,
     ws: true,
   },
+  "/studio": {
+    target: `http://127.0.0.1:${backendPort}`,
+    changeOrigin: true,
+  },
+  "/assets": {
+    target: `http://127.0.0.1:${backendPort}`,
+    changeOrigin: true,
+  },
 };
 
 const noCacheHeaders = {
