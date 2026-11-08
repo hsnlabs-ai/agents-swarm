@@ -172,7 +172,7 @@ body {
 
 .hf-body-grid {
   display: grid;
-  grid-template-columns: 212px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
   min-height: calc(100vh - 38px);
 }
 
@@ -193,6 +193,8 @@ body {
   justify-content: space-between;
   padding: 10px 12px 18px 14px;
   border-right: 1px solid var(--line);
+  min-width: 0;
+  overflow-x: hidden;
 }
 
 .hf-sidebar-top {
@@ -204,20 +206,19 @@ body {
 .hf-sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   padding: 6px 8px;
   min-width: 0;
 }
 
 .hf-sidebar-brand-text {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   flex: 1;
   min-width: 0;
-  line-height: 1;
+  line-height: 1.1;
 }
 
 .hf-sidebar-brand-title {
@@ -226,7 +227,9 @@ body {
   color: var(--ink);
   letter-spacing: -0.02em;
   white-space: nowrap;
-  text-box: trim-both cap alphabetic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .hf-sidebar-brand-sub {
@@ -290,7 +293,7 @@ body {
   display: flex;
   flex-direction: column;
   min-height: calc(100vh - 38px);
-  padding: 8px 26px 18px 22px;
+  padding: 16px 28px 24px 28px;
   max-width: 1360px;
   width: 100%;
   margin: 0 auto;
