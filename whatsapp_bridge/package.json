@@ -1,6 +1,6 @@
 {
   "name": "agents-swarm-whatsapp-bridge",
-  "version": "2.6.0-alpha.5",
+  "version": "2.7.0-alpha.1",
   "private": true,
   "type": "module",
   "description": "Multi-Scout Baileys WhatsApp Multi-Device HTTP/WS Bridge for Agents Swarm",

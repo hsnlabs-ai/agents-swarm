@@ -26,6 +26,9 @@ export function useHiveSocket() {
   const [connected, setConnected] = useState<boolean>(false);
   const [appVersion, setAppVersion] = useState<string>("1.1.0");
   const [gitSha, setGitSha] = useState<string | null>(null);
+  const [moduleVersions, setModuleVersions] = useState<
+    Record<string, { version: string; label: string; updated_at?: string }>
+  >({});
   const initialBuildIdRef = useRef<string | null>(null);
   const reloadingRef = useRef<boolean>(false);
 
@@ -43,9 +46,14 @@ export function useHiveSocket() {
             version?: string;
             git_sha?: string | null;
             build_id?: string;
+            modules?: Record<
+              string,
+              { version: string; label: string; updated_at?: string }
+            >;
           };
           if (verData.version) setAppVersion(verData.version);
           if (verData.git_sha !== undefined) setGitSha(verData.git_sha);
+          if (verData.modules) setModuleVersions(verData.modules);
           remoteBuildId = verData.build_id || resVer.headers.get("X-Hive-Build-Id");
         }
       } catch {
@@ -353,6 +361,7 @@ export function useHiveSocket() {
     connected,
     appVersion,
     gitSha,
+    moduleVersions,
     fetchSnapshot,
     refreshSnapshot: fetchSnapshot,
     sendTerminalCommand,

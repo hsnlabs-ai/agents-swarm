@@ -90,5 +90,14 @@ for lock_rel in ("frontend/package-lock.json", "whatsapp_bridge/package-lock.jso
             lock_data["packages"][""]["version"] = version
         lock_path.write_text(json.dumps(lock_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+# 6. VERSIONS.json (macro-feature manifest)
+versions_manifest_path = root / "VERSIONS.json"
+if versions_manifest_path.is_file():
+    v_data = json.loads(versions_manifest_path.read_text(encoding="utf-8"))
+    v_data["platform_version"] = version
+    versions_manifest_path.write_text(
+        json.dumps(v_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
 print(f"✅ SemVer version synchronized to v{version} across all manifests.")
 PYEOF

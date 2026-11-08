@@ -45,8 +45,15 @@ else
   COMMIT_MSG="$RAW_MSG"
 fi
 
+# Stage all modified and untracked workspace files (respecting .gitignore) if none are currently staged
+if git diff --cached --quiet; then
+  git add -A
+fi
+
 NEXT_VERSION="$(python3 - "$ROOT_DIR" "$COMMIT_MSG" << 'PYEOF'
+import json
 import re
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -63,7 +70,9 @@ if m:
 else:
     major, minor, patch, channel, pre_num = 1, 1, 0, "", None
 
+bump_kind = "patch"
 if re.match(r"^[a-zA-Z]+(\([^)]+\))?!:", msg) or "BREAKING CHANGE" in msg:
+    bump_kind = "major"
     major += 1
     minor = 0
     patch = 0
@@ -71,6 +80,7 @@ if re.match(r"^[a-zA-Z]+(\([^)]+\))?!:", msg) or "BREAKING CHANGE" in msg:
         pre_num = 1
     section_title = "### Changed (`BREAKING`)"
 elif re.match(r"^feat(\([^)]+\))?:", msg):
+    bump_kind = "minor"
     minor += 1
     patch = 0
     if pre_num is not None:
@@ -103,7 +113,65 @@ else:
     next_ver = f"{major}.{minor}.{patch}"
 today = datetime.now().strftime("%Y-%m-%d")
 
-entry = f"## [{next_ver}] - {today}\n\n{section_title}\n- {msg}\n"
+# Detect touched macro-features via commit scope + git diff --cached --name-only
+scope_match = re.match(r"^[a-zA-Z]+\(([^)]+)\)!?:", msg)
+commit_scope = scope_match.group(1).strip().lower() if scope_match else ""
+
+try:
+    staged_out = subprocess.check_output(
+        ["git", "diff", "--cached", "--name-only"],
+        cwd=str(root),
+        stderr=subprocess.DEVNULL,
+    ).decode("utf-8")
+    staged_files = [line.strip() for line in staged_out.splitlines() if line.strip()]
+except Exception:
+    staged_files = []
+
+versions_path = root / "VERSIONS.json"
+bumped_modules_summary = []
+
+if versions_path.is_file():
+    try:
+        v_manifest = json.loads(versions_path.read_text(encoding="utf-8"))
+        modules = v_manifest.get("modules", {})
+        matched_keys = set()
+
+        for mod_key, mod_info in modules.items():
+            scopes = [s.lower() for s in mod_info.get("scopes", [])]
+            if commit_scope and (commit_scope == mod_key.lower() or commit_scope in scopes):
+                matched_keys.add(mod_key)
+            for prefix in mod_info.get("paths", []):
+                for fpath in staged_files:
+                    if fpath == prefix or fpath.startswith(prefix):
+                        matched_keys.add(mod_key)
+
+        for mod_key in sorted(matched_keys):
+            mod_info = modules[mod_key]
+            old_mod_ver = str(mod_info.get("version", "1.0.0")).lstrip("v")
+            mm = re.match(r"^(\d+)\.(\d+)\.(\d+)", old_mod_ver)
+            m_maj, m_min, m_pat = (int(mm.group(1)), int(mm.group(2)), int(mm.group(3))) if mm else (1, 0, 0)
+            if bump_kind == "major":
+                m_maj, m_min, m_pat = m_maj + 1, 0, 0
+            elif bump_kind == "minor":
+                m_min, m_pat = m_min + 1, 0
+            else:
+                m_pat += 1
+            new_mod_ver = f"{m_maj}.{m_min}.{m_pat}"
+            mod_info["version"] = new_mod_ver
+            mod_info["updated_at"] = today
+            bumped_modules_summary.append(f"`{mod_key}` (`v{old_mod_ver}` -> `v{new_mod_ver}`)")
+
+        v_manifest["platform_version"] = next_ver
+        v_manifest["updated_at"] = today
+        versions_path.write_text(json.dumps(v_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+modules_line = ""
+if bumped_modules_summary:
+    modules_line = f"**Macro-Funcionalidades atualizadas**: {', '.join(bumped_modules_summary)}\n\n"
+
+entry = f"## [{next_ver}] - {today}\n\n{modules_line}{section_title}\n- {msg}\n"
 changelog_path = root / "CHANGELOG.md"
 if changelog_path.is_file():
     existing = changelog_path.read_text(encoding="utf-8")
@@ -126,14 +194,10 @@ PYEOF
 
 ./scripts/sync_version.sh "$NEXT_VERSION"
 
-# Stage all modified and untracked workspace files (respecting .gitignore) if none are currently staged
-if git diff --cached --quiet; then
-  git add -A
-fi
-
 # Always include version manifests and CHANGELOG.md in the release commit
 MANIFEST_FILES=(
   VERSION
+  VERSIONS.json
   CHANGELOG.md
   pyproject.toml
   agents_swarm/__init__.py

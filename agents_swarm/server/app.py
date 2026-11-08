@@ -1309,6 +1309,15 @@ def create_app(
             except OSError:
                 pass
         build_id = f"{boot_epoch_ms}-{dist_mtime_ns}"
+        modules_info: dict[str, Any] = {}
+        versions_file = Path(__file__).resolve().parents[2] / "VERSIONS.json"
+        if versions_file.is_file():
+            try:
+                raw_v = json.loads(versions_file.read_text(encoding="utf-8"))
+                if isinstance(raw_v.get("modules"), dict):
+                    modules_info = raw_v["modules"]
+            except Exception:
+                pass
         return {
             "version": __version__,
             "edition": cfg.hive_edition,
@@ -1316,6 +1325,7 @@ def create_app(
             "build_id": build_id,
             "boot_time": boot_time_iso,
             "dist_mtime": dist_mtime_iso,
+            "modules": modules_info,
         }
 
     @app.middleware("http")
