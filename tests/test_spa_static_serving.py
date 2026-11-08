@@ -185,3 +185,23 @@ def test_mac_app_bundle_installer_generates_valid_plist_and_signature(
     assert sign_res.returncode == 0, f"Invalid signature: {sign_res.stderr}"
 
 
+def test_studio_and_static_routes_support_head_requests(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<!doctype html><html></html>", encoding="utf-8")
+    (assets_dir / "test.js").write_text("console.log('test');", encoding="utf-8")
+
+    with _build_test_app(tmp_path, dist_dir) as client:
+        studio_head = client.head("/studio")
+        assert studio_head.status_code == 200
+
+        studio_sub_head = client.head("/studio/thread")
+        assert studio_sub_head.status_code == 200
+
+        asset_head = client.head("/assets/test.js")
+        assert asset_head.status_code == 200
+        assert "javascript" in asset_head.headers.get("content-type", "")
+
+
+
