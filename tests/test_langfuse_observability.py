@@ -19,7 +19,10 @@ def test_observability_disabled_by_default() -> None:
 
     tid = obs.generate_trace_id("seed-123")
     assert len(tid) == 32
-    assert obs.build_trace_url(tid) == f"http://localhost:3000/trace/{tid}"
+    assert (
+        obs.build_trace_url(tid)
+        == f"http://localhost:3030/project/agents-swarm/traces/{tid}"
+    )
 
     # Context manager must yield None cleanly and without error
     with obs.start_turn_trace(trace_id=tid) as span:
@@ -41,13 +44,16 @@ def test_observability_disabled_by_default() -> None:
 def test_observability_custom_public_url() -> None:
     settings = HiveSettings(
         langfuse_enabled=False,
-        langfuse_host="http://langfuse-internal:3000",
-        langfuse_public_url="http://localhost:3000/",
+        langfuse_host="http://langfuse-internal:3030",
+        langfuse_public_url="http://localhost:3030/",
     )
     obs = SwarmObservability(settings=settings)
     tid = obs.generate_trace_id()
     assert len(tid) == 32
-    assert obs.build_trace_url(tid) == f"http://localhost:3000/trace/{tid}"
+    assert (
+        obs.build_trace_url(tid)
+        == f"http://localhost:3030/project/agents-swarm/traces/{tid}"
+    )
     assert obs.build_trace_url(None) is None
 
 
