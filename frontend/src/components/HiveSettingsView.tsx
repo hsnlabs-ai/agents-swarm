@@ -193,6 +193,10 @@ interface HiveSettingsViewProps {
   onLoadDemoColony?: () => Promise<void>;
   appVersion?: string;
   gitSha?: string | null;
+  moduleVersions?: Record<
+    string,
+    { version: string; label: string; updated_at?: string }
+  >;
 }
 
 async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
@@ -257,6 +261,7 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
   onLoadDemoColony,
   appVersion = "1.1.0",
   gitSha = null,
+  moduleVersions = {},
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
 
@@ -2718,6 +2723,34 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
                       LangGraph and FastAPI under the MIT license, and connects to AI models under
                       their own licenses.
                     </p>
+                    {Object.keys(moduleVersions).length > 0 && (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 6,
+                          marginTop: 8,
+                        }}
+                      >
+                        {Object.entries(moduleVersions).map(([modKey, mod]) => (
+                          <span
+                            key={modKey}
+                            title={`${mod.label} (${modKey})`}
+                            style={{
+                              fontSize: 11,
+                              padding: "2px 7px",
+                              borderRadius: 6,
+                              background: "rgba(15, 23, 42, 0.04)",
+                              border: "1px solid var(--line, #e2e8f0)",
+                              color: "var(--ink2)",
+                              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                            }}
+                          >
+                            {modKey}: v{mod.version}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="hf-settings-row-control is-oss-links">

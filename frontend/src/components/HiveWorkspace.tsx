@@ -493,6 +493,7 @@ export const HiveWorkspace: React.FC = () => {
     snapshot,
     appVersion,
     gitSha,
+    moduleVersions,
     fetchSnapshot,
     fetchScoutProfile,
     createGarden,
@@ -1858,6 +1859,7 @@ export const HiveWorkspace: React.FC = () => {
               onLoadDemoColony={handleResetToZero}
               appVersion={appVersion}
               gitSha={gitSha}
+              moduleVersions={moduleVersions}
               onSettingsSaved={(saved) => {
                 if (
                   saved.target_active_scouts === 3 ||
