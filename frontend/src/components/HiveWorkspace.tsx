@@ -890,6 +890,8 @@ export const HiveWorkspace: React.FC = () => {
     inbound_reply: string;
     rtt_ms: number;
     transport_mode: string;
+    trace_id?: string | null;
+    trace_url?: string | null;
   } | null>(null);
 
   // Open Garden inline "Garden Setup" drawer state
@@ -1580,6 +1582,8 @@ export const HiveWorkspace: React.FC = () => {
         inbound_reply: string;
         rtt_ms: number;
         transport_mode: string;
+        trace_id?: string | null;
+        trace_url?: string | null;
       } | null = null;
 
       for (const base of bases) {
@@ -4916,6 +4920,26 @@ export const HiveWorkspace: React.FC = () => {
                         <strong>Reply:</strong>{" "}
                         {gardenProbeResult.inbound_reply}
                       </div>
+                      {gardenProbeResult.trace_url && (
+                        <div style={{ marginTop: 2 }}>
+                          <a
+                            href={gardenProbeResult.trace_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              fontSize: 11,
+                              color: "#007A53",
+                              fontWeight: 600,
+                              textDecoration: "underline",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
+                          >
+                            Ver rastro no Langfuse ↗
+                          </a>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -5190,10 +5214,27 @@ export const HiveWorkspace: React.FC = () => {
                             fontSize: 12,
                             color: "var(--accent-ink)",
                             fontWeight: 600,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 8,
                           }}
                         >
                           Verified · {gardenProbeResult.rtt_ms}ms:{" "}
                           {gardenProbeResult.inbound_reply.slice(0, 68)}...
+                          {gardenProbeResult.trace_url && (
+                            <a
+                              href={gardenProbeResult.trace_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                color: "#007A53",
+                                textDecoration: "underline",
+                                fontSize: 11,
+                              }}
+                            >
+                              Langfuse ↗
+                            </a>
+                          )}
                         </span>
                       )}
                     </div>
@@ -5223,6 +5264,159 @@ export const HiveWorkspace: React.FC = () => {
                   }}
                   onSelectFlower={(flowerId) => setSelectedFlowerId(flowerId)}
                 />
+
+                {/* COMPACT STAGE INSPECTOR & PROBE DISPATCH PANEL */}
+                <div
+                  className="hf-composer-card"
+                  style={{
+                    marginTop: 4,
+                    padding: "14px 16px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <BotanicalFlowerGlyph
+                        size={18}
+                        variant={selectedFlower.variant}
+                        mapped={selectedFlower.status === "descoberto"}
+                      />
+                      <div>
+                        <div
+                          style={{
+                            fontSize: 13.5,
+                            fontWeight: 800,
+                            color: "var(--ink)",
+                          }}
+                        >
+                          {selectedFlower.name} · {selectedFlower.subtitle}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--ink3)" }}>
+                          {selectedFlower.summary}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="hf-btn-secondary"
+                        disabled={runningGardenProbe}
+                        onClick={() =>
+                          void handleRunGardenHandshakeProbe(
+                            activeGarden.accessChannel
+                          )
+                        }
+                      >
+                        {runningGardenProbe
+                          ? "Sondando Etapa..."
+                          : "Sondar Etapa Agora"}
+                      </button>
+                      <button
+                        type="button"
+                        className="hf-btn-secondary"
+                        onClick={() => {
+                          setSettingsOnboardingStep(2);
+                          navigate({ macro: "settings", sub: "onboarding" });
+                        }}
+                      >
+                        Conectar WhatsApp QR →
+                      </button>
+                    </div>
+                  </div>
+
+                  {(selectedFlower.promptSent || selectedFlower.agentQuote) && (
+                    <div
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: 9,
+                        background: "#FAF9F5",
+                        border: "1px solid var(--line)",
+                        fontSize: 12,
+                        color: "var(--ink2)",
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: 12,
+                      }}
+                    >
+                      <div>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            color: "var(--ink3)",
+                            textTransform: "uppercase",
+                            display: "block",
+                            marginBottom: 2,
+                          }}
+                        >
+                          Prompt Enviado
+                        </span>
+                        <div>
+                          {selectedFlower.promptSent ||
+                            "Aguardando disparo da Scout nesta etapa."}
+                        </div>
+                      </div>
+                      <div>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            color: "var(--ink3)",
+                            textTransform: "uppercase",
+                            display: "block",
+                            marginBottom: 2,
+                          }}
+                        >
+                          Resposta Capturada
+                          {selectedFlower.rttMs
+                            ? ` (${selectedFlower.rttMs}ms)`
+                            : ""}
+                        </span>
+                        <div>{selectedFlower.agentQuote}</div>
+                      </div>
+                      {(() => {
+                        const matchingTurn = validRecentTurns.find(
+                          (t) =>
+                            (selectedFlower.promptSent && t.prompt_sent === selectedFlower.promptSent) ||
+                            (t.mission_id && t.mission_id.includes(selectedFlower.id))
+                        );
+                        const traceUrl = matchingTurn?.trace_url;
+                        if (!traceUrl) return null;
+                        return (
+                          <div style={{ gridColumn: "1 / -1", paddingTop: 4 }}>
+                            <a
+                              href={traceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontSize: 11,
+                                color: "#007A53",
+                                fontWeight: 600,
+                                textDecoration: "underline",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              Ver rastro no Langfuse ↗
+                            </a>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
 
                 {/* SCOUT LANGGRAPH BLUEPRINT & DETERMINISTIC HARNESS */}
                 <ScoutLangGraphBlueprint
@@ -5638,6 +5832,27 @@ export const HiveWorkspace: React.FC = () => {
                               }}
                             >
                               <div>{collectedSummary}</div>
+                              {stageTurn?.trace_url && (
+                                <div style={{ marginTop: 4 }}>
+                                  <a
+                                    href={stageTurn.trace_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                      fontSize: 11,
+                                      color: "#007A53",
+                                      fontWeight: 600,
+                                      textDecoration: "underline",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 3,
+                                    }}
+                                  >
+                                    Ver rastro no Langfuse ↗
+                                  </a>
+                                </div>
+                              )}
                               {!isMapped &&
                                 (fl.missingRequirement ||
                                   (fl.retryCount ?? 0) > 0 ||

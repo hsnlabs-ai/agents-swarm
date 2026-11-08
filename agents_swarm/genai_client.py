@@ -54,6 +54,7 @@ class GenAIGateway:
         self._http_transport = http_transport
         self._client: httpx.AsyncClient | None = None
         self._live_model_fallbacks: dict[str, str] = {}
+        self.last_usage: dict[str, int] = {"input": 0, "output": 0, "total": 0}
         self.embedding_engine: LocalEmbeddingEngine = (
             embedding_engine
             or get_embedding_engine(
@@ -171,6 +172,7 @@ class GenAIGateway:
         model: str,
         prompt: str,
         extra_params: dict[str, Any],
+        trace_id: str | None = None,
     ) -> str:
         client = self._get_client()
         url = f"{self.effective_base_url}/chat/completions"
@@ -202,7 +204,41 @@ class GenAIGateway:
                 part.get("text", "") if isinstance(part, dict) else str(part)
                 for part in content
             )
-        return str(content or "").strip()
+        result_text = str(content or "").strip()
+
+        usage = data.get("usage") or {}
+        input_tok = int(
+            usage.get("prompt_tokens")
+            or max(1, int(len(prompt.split()) * 1.35))
+        )
+        output_tok = int(
+            usage.get("completion_tokens")
+            or max(1, int(len(result_text.split()) * 1.35))
+        )
+        total_tok = int(usage.get("total_tokens") or (input_tok + output_tok))
+        self.last_usage = {
+            "input": input_tok,
+            "output": output_tok,
+            "total": total_tok,
+        }
+
+        try:
+            from agents_swarm.observability import get_observability
+
+            obs = get_observability(self.settings)
+            if obs.is_enabled:
+                obs.record_generation(
+                    name=f"genai:{model}",
+                    model=model,
+                    input_messages=[{"role": "user", "content": prompt}],
+                    output_text=result_text,
+                    usage_details=self.last_usage,
+                    trace_id=trace_id,
+                )
+        except Exception:
+            pass
+
+        return result_text
 
     async def generate_text(
         self,
@@ -215,6 +251,7 @@ class GenAIGateway:
         idempotency_guard: HoneycombIdempotencyGuard | None = None,
         source_agent_id: str = "genai-gateway",
         session_id: str = "genai-session",
+        trace_id: str | None = None,
     ) -> str:
         """Generate text via OpenAI-compatible /chat/completions or return deterministic offline fallback."""
         guard = idempotency_guard or self.idempotency_guard
@@ -249,6 +286,7 @@ class GenAIGateway:
                 model=selected_model,
                 prompt=prompt,
                 extra_params=cfg,
+                trace_id=trace_id,
             )
             return text or fallback_text
         except GenAIQuotaExceededError:
@@ -268,6 +306,7 @@ class GenAIGateway:
                             model=fallback_latest,
                             prompt=prompt,
                             extra_params=cfg,
+                            trace_id=trace_id,
                         )
                         return text or fallback_text
                     except Exception:

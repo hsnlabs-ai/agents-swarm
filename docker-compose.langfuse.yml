@@ -1,0 +1,44 @@
+services:
+  langfuse-server:
+    image: langfuse/langfuse:2
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3030:3000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/langfuse
+      - NEXTAUTH_SECRET=agents-swarm-local-secret-key-32-chars-minimum!!
+      - SALT=agents-swarm-local-salt-minimum-16-chars!
+      - NEXTAUTH_URL=http://localhost:3030
+      - TELEMETRY_ENABLED=false
+      - LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES=true
+      - LANGFUSE_INIT_ORG_ID=org-agents-swarm
+      - LANGFUSE_INIT_ORG_NAME=Agents Swarm
+      - LANGFUSE_INIT_PROJECT_ID=agents-swarm
+      - LANGFUSE_INIT_PROJECT_NAME=Agents Swarm
+      - LANGFUSE_INIT_PROJECT_PUBLIC_KEY=pk-lf-agents-swarm-local
+      - LANGFUSE_INIT_PROJECT_SECRET_KEY=sk-lf-agents-swarm-local
+      - LANGFUSE_INIT_USER_EMAIL=admin@agents-swarm.local
+      - LANGFUSE_INIT_USER_NAME=Swarm Admin
+      - LANGFUSE_INIT_USER_PASSWORD=swarmadmin123
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=langfuse
+    volumes:
+      - langfuse_postgres_data:/var/lib/postgresql/data
+
+volumes:
+  langfuse_postgres_data:
+    driver: local

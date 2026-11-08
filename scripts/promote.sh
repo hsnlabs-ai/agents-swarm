@@ -24,8 +24,34 @@ UID_NUM="$(id -u)"
 RESTART_BRIDGE="${1:-}"
 
 DEV_PYTHON="$DEV_DIR/.venv/bin/python"
-if [[ ! -x "$DEV_PYTHON" ]]; then
+if [[ ! -x "$DEV_PYTHON" && -x "$STABLE_DIR/.venv/bin/python" ]]; then
+  DEV_PYTHON="$STABLE_DIR/.venv/bin/python"
+elif [[ ! -x "$DEV_PYTHON" ]]; then
   DEV_PYTHON="$(command -v python3)"
+fi
+
+CURRENT_BRANCH="$(git -C "$DEV_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'main')"
+if [[ "$DEV_DIR" == "$HOME/Apps/agents-swarm-playground" || "$CURRENT_BRANCH" == "playground" ]]; then
+  echo "🚀 [Promote Playground] Validando e atualizando instância Playground ($DEV_DIR -> :8091 / :5174)..."
+  echo "🧪 [1/3] Executando suíte de testes (pytest)..."
+  if ! (cd "$DEV_DIR" && PYTHONPATH="$DEV_DIR" "$DEV_PYTHON" -m pytest -q); then
+    echo "❌ [ABORTADO] Testes falharam no Playground!"
+    exit 1
+  fi
+  echo "🔨 [2/3] Compilando Frontend Playground (vite build)..."
+  (cd "$DEV_DIR/frontend" && "$NPM_BIN" run build --silent)
+  echo "🔄 [3/3] Reiniciando Backend Playground (:8091) e Frontend Playground (:5174)..."
+  launchctl kickstart -k "gui/$UID_NUM/ai.hsnlabs.agents-swarm.playground.backend" || true
+  launchctl kickstart -k "gui/$UID_NUM/ai.hsnlabs.agents-swarm.playground.frontend" || true
+  for _ in {1..20}; do
+    if curl -fsS "http://127.0.0.1:8091/api/onboarding/status" >/dev/null 2>&1; then
+      echo "✅ [SUCESSO] Playground (:8091 / :5174) online e saudável!"
+      exit 0
+    fi
+    sleep 1
+  done
+  echo "⚠️  [AVISO] Playground reiniciado (verifique :8091)."
+  exit 0
 fi
 
 mkdir -p "$VAULT_DIR"

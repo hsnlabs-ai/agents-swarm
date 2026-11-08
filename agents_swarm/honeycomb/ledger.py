@@ -185,6 +185,8 @@ class HoneycombLedger:
                     "ALTER TABLE turns ADD COLUMN interactive_elements_json TEXT NOT NULL DEFAULT '[]';",
                     "ALTER TABLE turns ADD COLUMN blocker_type TEXT NOT NULL DEFAULT 'NONE';",
                     "ALTER TABLE turns ADD COLUMN unblock_action_taken TEXT NOT NULL DEFAULT '';",
+                    "ALTER TABLE turns ADD COLUMN trace_id TEXT DEFAULT NULL;",
+                    "ALTER TABLE turns ADD COLUMN trace_url TEXT DEFAULT NULL;",
                 ):
                     with contextlib.suppress(aiosqlite.Error):
                         await conn.execute(alter_sql)
@@ -1788,8 +1790,9 @@ class HoneycombLedger:
                         net_inference_ms, input_tokens_est, output_tokens_est, timestamp,
                         toxic_score, toxic_labels,
                         inbound_message_type, interactive_elements_json,
-                        blocker_type, unblock_action_taken
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        blocker_type, unblock_action_taken,
+                        trace_id, trace_url
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         turn.turn_id,
@@ -1810,6 +1813,8 @@ class HoneycombLedger:
                         json.dumps(turn.interactive_elements, ensure_ascii=False),
                         str(turn.blocker_type or "NONE"),
                         str(turn.unblock_action_taken or ""),
+                        str(turn.trace_id) if turn.trace_id else None,
+                        str(turn.trace_url) if turn.trace_url else None,
                     ),
                 )
                 await conn.execute(
@@ -3009,6 +3014,16 @@ class HoneycombLedger:
                 str(row["unblock_action_taken"] or "")
                 if "unblock_action_taken" in keys
                 else ""
+            ),
+            trace_id=(
+                str(row["trace_id"])
+                if "trace_id" in keys and row["trace_id"]
+                else None
+            ),
+            trace_url=(
+                str(row["trace_url"])
+                if "trace_url" in keys and row["trace_url"]
+                else None
             ),
         )
 

@@ -222,6 +222,8 @@ class ScoutLogEvent(BaseModel):
     response_or_detail: str
     actor: str
     summary: str
+    trace_id: str | None = None
+    trace_url: str | None = None
 
 
 class ScoutProfileResponse(BaseModel):
@@ -1639,6 +1641,10 @@ def create_app(
                 await hive_ledger.run_wal_checkpoint("TRUNCATE")
             with contextlib.suppress(Exception):
                 await hive_ledger.close()
+            with contextlib.suppress(Exception):
+                from agents_swarm.observability import get_observability
+
+                get_observability(cfg).shutdown()
 
     app = FastAPI(
         title="Agents Swarm — Biomimetic Hive Observability Platform (Gemini 3.x)",
@@ -2395,6 +2401,8 @@ def create_app(
                     response_or_detail=reply_str,
                     actor=name,
                     summary=f"{prompt_str} -> {reply_str}",
+                    trace_id=t.trace_id,
+                    trace_url=t.trace_url,
                 )
             )
 
@@ -4491,6 +4499,26 @@ def create_app(
                     status="COMPLETED",
                 )
             )
+            from agents_swarm.observability import get_observability
+
+            obs = get_observability(cfg)
+            trace_seed = f"{mission_id}:{scout.scout_id}:{target_stage.get('stepNumber') or 1}"
+            trace_id = obs.generate_trace_id(seed=trace_seed)
+            trace_url = obs.build_trace_url(trace_id)
+
+            input_tok = max(1, int(len(outgoing_message.split()) * 1.35))
+            output_tok = max(1, int(len(response_text.split()) * 1.35))
+            if obs.is_enabled:
+                obs.record_generation(
+                    name=f"probe:{stage_id_val}",
+                    model=cfg.llm_model or cfg.genai_model_flash or "gemini-flash-latest",
+                    input_messages=[{"role": "user", "content": outgoing_message}],
+                    output_text=response_text,
+                    usage_details={"input": input_tok, "output": output_tok, "total": input_tok + output_tok},
+                    metadata={"scout_id": scout.scout_id, "garden_target_id": garden_target_id},
+                    trace_id=trace_id,
+                )
+
             turn_record = TurnRecord(
                 turn_id=f"turn-{uuid.uuid4().hex[:10]}",
                 mission_id=mission_id,
@@ -4501,9 +4529,11 @@ def create_app(
                 ws_ping_ms=ws_ping_ms,
                 raw_rtt_ms=raw_rtt_ms,
                 net_inference_ms=max(0, raw_rtt_ms - ws_ping_ms),
-                input_tokens_est=max(1, int(len(outgoing_message.split()) * 1.35)),
-                output_tokens_est=max(1, int(len(response_text.split()) * 1.35)),
+                input_tokens_est=input_tok,
+                output_tokens_est=output_tok,
                 timestamp=_utc_now_iso(),
+                trace_id=trace_id,
+                trace_url=trace_url,
             )
             await hive_ledger.record_turn(turn_record)
             await hive_ledger.increment_sandbox_progress(
@@ -4832,6 +4862,8 @@ def create_app(
                 "ws_ping_ms": ws_ping_ms,
                 "raw_rtt_ms": raw_rtt_ms,
                 "rtt_ms": raw_rtt_ms,
+                "trace_id": trace_id,
+                "trace_url": trace_url,
                 "error": None,
             }
         except Exception as exc:

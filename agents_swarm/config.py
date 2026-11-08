@@ -131,6 +131,32 @@ class HiveSettings(BaseSettings):
     swarm_telemetry: bool = True
     scout_traces: bool = True
 
+    # Langfuse Self-Hosted Local Observability (:3030 avoids collision with WhatsApp Bridge on :3000/:3001)
+    langfuse_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("langfuse_enabled", "LANGFUSE_ENABLED"),
+    )
+    langfuse_public_key: str = Field(
+        default="pk-lf-agents-swarm-local",
+        validation_alias=AliasChoices("langfuse_public_key", "LANGFUSE_PUBLIC_KEY"),
+    )
+    langfuse_secret_key: str = Field(
+        default="sk-lf-agents-swarm-local",
+        validation_alias=AliasChoices("langfuse_secret_key", "LANGFUSE_SECRET_KEY"),
+    )
+    langfuse_host: str = Field(
+        default="http://localhost:3030",
+        validation_alias=AliasChoices("langfuse_host", "LANGFUSE_HOST", "LANGFUSE_BASEURL"),
+    )
+    langfuse_public_url: str = Field(
+        default="http://localhost:3030",
+        validation_alias=AliasChoices("langfuse_public_url", "LANGFUSE_PUBLIC_URL"),
+    )
+    langfuse_project_id: str = Field(
+        default="agents-swarm",
+        validation_alias=AliasChoices("langfuse_project_id", "LANGFUSE_PROJECT_ID"),
+    )
+
     # External Provider Endpoints (WAHA - WhatsApp HTTP API & Sticky Residential Proxy)
     sms_provider_api_url: str = "https://sms-provider.example.com/api/v1"
     sms_provider_api_key: str = ""

@@ -15,8 +15,10 @@ Sempre que você (Agente) concluir uma alteração de código, correção de bug
    - Ou utilize diretamente `./scripts/auto_commit_release.sh "<tipo>(<escopo>): <descrição>"` para realizar o bump de versão, atualizar o `CHANGELOG.md`, fazer o `git commit` e criar a tag `v<NOVA_VERSAO>` de uma só vez.
 3. **Faça o commit automaticamente**:
    - Sempre faça o commit das alterações da tarefa junto com os arquivos de versão sincronizados usando mensagem no padrão *Conventional Commits* (`feat:`, `fix:`, `docs:`, etc.) e atualize a tag Git `v<NOVA_VERSAO>`.
-4. **Promova automaticamente para a instância Stable (`:5173` / `:8090`)**:
-   - Sempre execute `./scripts/promote.sh` após o commit (ou utilize `./scripts/auto_commit_release.sh`, que já executa o `promote.sh` automaticamente) para sincronizar `~/Apps/agents-swarm-stable`, recompilar o frontend de produção e reiniciar os serviços `:8090` e `:5173` usados pelo aplicativo macOS (`Agents Swarm.app`).
+4. **Promova automaticamente para a instância Stable (`:5173` / `:8090`) ou Playground (`:5174` / `:8091`)**:
+   - Sempre execute `./scripts/promote.sh` após o commit (ou utilize `./scripts/auto_commit_release.sh`, que já executa o `promote.sh` automaticamente).
+5. **Sincronização Obrigatória entre `main` (Alpha) e `playground`**:
+   - A branch `playground` DEVE conter tudo o que está mais atualizado e estável na `main`, somado às funcionalidades exclusivas do Playground (Incubadora, Marketplace, Queen's Room, Inspector Lab, etc.).
 
 ---
 
