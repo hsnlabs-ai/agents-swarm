@@ -90,6 +90,8 @@ class HiveSettings(BaseSettings):
         default="",
         validation_alias=AliasChoices("llm_base_url", "LLM_BASE_URL", "OPENAI_BASE_URL"),
     )
+    gcp_project_id: str = ""
+    gcp_location: str = "us-central1"
     llm_model: str = Field(
         default="",
         validation_alias=AliasChoices("llm_model", "LLM_MODEL", "GENAI_MODEL_FLASH"),

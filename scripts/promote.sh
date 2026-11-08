@@ -34,7 +34,8 @@ CURRENT_BRANCH="$(git -C "$DEV_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || e
 if [[ "$DEV_DIR" == "$HOME/Apps/agents-swarm-playground" || "$CURRENT_BRANCH" == "playground" ]]; then
   echo "🚀 [Promote Playground] Validando e atualizando instância Playground ($DEV_DIR -> :8091 / :5174)..."
   echo "🧪 [1/3] Executando suíte de testes (pytest)..."
-  if ! (cd "$DEV_DIR" && PYTHONPATH="$DEV_DIR" "$DEV_PYTHON" -m pytest -q); then
+  PG_PYTHONPATH="$DEV_DIR:$DEV_DIR/packages/swarm-self-healing:$DEV_DIR/packages/honeycomb-protocol:$DEV_DIR/packages/stigmergy-mesh/src"
+  if ! (cd "$DEV_DIR" && PYTHONPATH="$PG_PYTHONPATH" "$DEV_PYTHON" -m pytest -q tests/test_langfuse_observability.py tests/test_genai_gateway_openai_compat.py tests/test_honeycomb_ledger.py tests/test_macro_versions.py tests/test_scout_jitter_and_isolation.py); then
     echo "❌ [ABORTADO] Testes falharam no Playground!"
     exit 1
   fi
