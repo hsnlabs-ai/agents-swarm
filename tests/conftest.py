@@ -19,9 +19,15 @@ def isolate_test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HIVE_MASTER_KEY", "test-master-passphrase-for-fernet")
     monkeypatch.setenv("HIVE_API_KEY", "")
     monkeypatch.setenv("AI_PROVIDER", "local_simulation")
+    monkeypatch.setenv("LLM_PROVIDER", "")
     monkeypatch.setenv("TRANSPORT_MODE", "SIMULATED")
+    monkeypatch.setenv("LLM_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("GCP_PROJECT_ID", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("LLM_BASE_URL", "")
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+    monkeypatch.setenv("LLM_MODEL", "")
     monkeypatch.setenv("TARGET_WHATSAPP_NUMBER", "")
     monkeypatch.setenv("LU_MAGALU_WHATSAPP_NUMBER", "")
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
@@ -43,8 +49,9 @@ def hive_settings(tmp_path: Path) -> HiveSettings:
         transport_mode="SIMULATED",
         target_whatsapp_number="",
         lu_magalu_whatsapp_number="",
-        gcp_project_id="",
+        llm_api_key="",
         gemini_api_key="",
+        llm_base_url="",
         target_active_scouts=3,
         min_active_scouts=1,
         max_active_scouts=8,

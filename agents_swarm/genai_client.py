@@ -1,14 +1,32 @@
-"""Unified Google GenAI SDK (v2.34.0) gateway for Gemini Enterprise Agent Platform (Gemini 3.x)."""
+"""Unified OpenAI-Compatible LLM gateway (/v1/chat/completions via httpx) for Gemini, OpenAI, Anthropic, Ollama, and vLLM."""
 
+import time
 from typing import Any
 
-from google import genai
-from google.genai import types
+import httpx
 from pydantic import BaseModel
 
 from agents_swarm.config import HiveSettings
 from agents_swarm.honeycomb.idempotency import HoneycombIdempotencyGuard
 from agents_swarm.models import GenAIQuotaExceededError
+
+DEFAULT_PROVIDER_BASE_URLS: dict[str, str] = {
+    "gemini_studio": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "openai": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com/v1",
+    "ollama": "http://127.0.0.1:11434/v1",
+    "openai_compatible": "http://127.0.0.1:8000/v1",
+}
+
+DEFAULT_PROVIDER_MODELS: dict[str, str] = {
+    "gemini_studio": "gemini-flash-latest",
+    "gemini": "gemini-flash-latest",
+    "openai": "gpt-4o-mini",
+    "anthropic": "claude-3-5-haiku-latest",
+    "ollama": "llama3.2",
+    "openai_compatible": "gpt-4o-mini",
+}
 
 
 class StructuredProbePlan(BaseModel):
@@ -20,42 +38,68 @@ class StructuredProbePlan(BaseModel):
 
 
 class GenAIGateway:
-    """Unified wrapper over google.genai.Client supporting ThinkingConfig, structured outputs, and offline fallback."""
+    """Agnostic OpenAI-Compatible gateway (/chat/completions via httpx.AsyncClient) with offline fallback."""
 
     def __init__(
         self,
         settings: HiveSettings | None = None,
         *,
         idempotency_guard: HoneycombIdempotencyGuard | None = None,
+        http_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.settings = settings or HiveSettings()
         self.idempotency_guard = idempotency_guard
-        self._client: genai.Client | None = None
+        self._http_transport = http_transport
+        self._client: httpx.AsyncClient | None = None
         self._live_model_fallbacks: dict[str, str] = {}
 
     @property
-    def is_live_configured(self) -> bool:
-        """Return True if either GCP Enterprise credentials or a Gemini API key are configured (unless forced to local simulation)."""
-        if self.settings.ai_provider == "local_simulation":
-            return False
-        return bool(self.settings.gcp_project_id or self.settings.gemini_api_key)
+    def effective_api_key(self) -> str:
+        """Return the resolved API key across LLM_API_KEY and legacy GEMINI_API_KEY."""
+        return (self.settings.llm_api_key or self.settings.gemini_api_key or "").strip()
 
-    def _get_client(self) -> genai.Client:
+    @property
+    def effective_base_url(self) -> str:
+        """Return the OpenAI-compatible base URL for the active provider."""
+        custom = (self.settings.llm_base_url or "").strip().rstrip("/")
+        if custom:
+            return custom
+        provider = (self.settings.ai_provider or "gemini_studio").strip().lower()
+        return DEFAULT_PROVIDER_BASE_URLS.get(
+            provider, DEFAULT_PROVIDER_BASE_URLS["gemini_studio"]
+        )
+
+    @property
+    def is_live_configured(self) -> bool:
+        """Return True if a live LLM endpoint is configured (unless forced to local simulation)."""
+        provider = (self.settings.ai_provider or "gemini_studio").strip().lower()
+        if provider == "local_simulation":
+            return False
+        if provider in {"ollama", "openai_compatible"}:
+            return bool(self.effective_base_url)
+        return bool(self.effective_api_key)
+
+    def reset_client(self) -> None:
+        """Invalidate the cached HTTP client so updated settings take effect immediately."""
+        self._client = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if not self.is_live_configured:
+            raise RuntimeError("GenAIGateway live client requested without credentials.")
         if self._client is None:
-            if self.settings.gcp_project_id and self.settings.genai_use_enterprise:
-                self._client = genai.Client(
-                    vertexai=True,
-                    project=self.settings.gcp_project_id,
-                    location=self.settings.gcp_location,
-                )
-            elif self.settings.gemini_api_key:
-                self._client = genai.Client(
-                    api_key=self.settings.gemini_api_key,
-                    vertexai=False,
-                )
-            else:
-                raise RuntimeError("GenAIGateway live client requested without credentials.")
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0, connect=10.0),
+                transport=self._http_transport,
+            )
         return self._client
+
+    def _build_headers(self) -> dict[str, str]:
+        api_key = self.effective_api_key or "ollama"
+        headers: dict[str, str] = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        }
+        return headers
 
     def build_generation_config(
         self,
@@ -63,27 +107,34 @@ class GenAIGateway:
         use_thinking: bool = False,
         response_schema: type[BaseModel] | None = None,
         temperature: float = 0.4,
-    ) -> types.GenerateContentConfig:
-        """Build a typed google.genai GenerateContentConfig with optional ThinkingConfig and Pydantic schema."""
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        """Build an OpenAI-compatible generation parameters dict."""
         kwargs: dict[str, Any] = {"temperature": temperature}
+        target_model = (model or self.settings.genai_model_flash or "").lower()
         if use_thinking and self.settings.genai_thinking_budget_tokens > 0:
-            kwargs["thinking_config"] = types.ThinkingConfig(
-                thinking_budget=self.settings.genai_thinking_budget_tokens
-            )
+            if any(
+                prefix in target_model
+                for prefix in ("gemini-2.5", "gemini-3", "gemini-pro", "o1", "o3", "deepseek-r1")
+            ):
+                kwargs["reasoning_effort"] = "medium"
         if response_schema is not None:
-            kwargs["response_mime_type"] = "application/json"
-            kwargs["response_schema"] = response_schema
-        return types.GenerateContentConfig(**kwargs)
+            kwargs["response_format"] = {"type": "json_object"}
+        return kwargs
 
     @staticmethod
     def resolve_model(
         requested_model: str | None,
         fallback_alias: str = "gemini-flash-latest",
+        *,
+        provider: str | None = None,
     ) -> str:
-        """Resolve a model identifier, upgrading legacy 1.x/2.x pins or 'latest' to rolling -latest aliases."""
+        """Resolve a model identifier while preserving non-Gemini model names when another provider is active."""
+        norm_provider = (provider or "").strip().lower()
+        provider_fallback = DEFAULT_PROVIDER_MODELS.get(norm_provider, fallback_alias)
         raw = (requested_model or "").strip()
         if not raw or raw.lower() in {"latest", "auto", "default"}:
-            return fallback_alias
+            return provider_fallback
         lower = raw.lower()
         if lower.startswith(("gemini-1.", "gemini-2.")):
             if "pro" in lower:
@@ -91,7 +142,58 @@ class GenAIGateway:
             if "lite" in lower:
                 return "gemini-flash-lite-latest"
             return "gemini-flash-latest"
+        if norm_provider and norm_provider not in {"gemini_studio", "gemini", "local_simulation"}:
+            if lower.startswith("gemini-"):
+                return provider_fallback
         return raw
+
+    @staticmethod
+    def _fallback_gemini_alias(selected_model: str) -> str:
+        lower = selected_model.lower()
+        if "pro" in lower:
+            return "gemini-pro-latest"
+        if "lite" in lower:
+            return "gemini-flash-lite-latest"
+        return "gemini-flash-latest"
+
+    async def _post_chat_completion(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        extra_params: dict[str, Any],
+    ) -> str:
+        client = self._get_client()
+        url = f"{self.effective_base_url}/chat/completions"
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            **extra_params,
+        }
+        response = await client.post(url, headers=self._build_headers(), json=payload)
+        if response.status_code == 429:
+            raise GenAIQuotaExceededError(
+                f"HTTP 429 Rate Limit / Quota Exceeded from {url}: {response.text[:240]}"
+            )
+        if response.status_code >= 400:
+            body_lower = response.text.lower()
+            if "quota" in body_lower or "resource_exhausted" in body_lower or "rate_limit" in body_lower:
+                raise GenAIQuotaExceededError(
+                    f"Quota Exceeded ({response.status_code}) from {url}: {response.text[:240]}"
+                )
+            response.raise_for_status()
+        data = response.json()
+        choices = data.get("choices") or []
+        if not choices:
+            return ""
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):
+            content = "".join(
+                part.get("text", "") if isinstance(part, dict) else str(part)
+                for part in content
+            )
+        return str(content or "").strip()
 
     async def generate_text(
         self,
@@ -105,7 +207,7 @@ class GenAIGateway:
         source_agent_id: str = "genai-gateway",
         session_id: str = "genai-session",
     ) -> str:
-        """Generate text with Gemini via google.genai or return deterministic offline fallback."""
+        """Generate text via OpenAI-compatible /chat/completions or return deterministic offline fallback."""
         guard = idempotency_guard or self.idempotency_guard
         if guard is not None and target_scope_hash:
             claim = await guard.check_and_claim(
@@ -117,52 +219,59 @@ class GenAIGateway:
                 return fallback_text
         if not self.is_live_configured:
             return fallback_text
+
+        provider = (self.settings.ai_provider or "gemini_studio").strip().lower()
+        effective_requested = model
+        if (
+            effective_requested
+            and effective_requested.lower().startswith("gemini-")
+            and provider not in {"gemini_studio", "gemini", "local_simulation"}
+        ):
+            effective_requested = self.settings.llm_model or self.settings.genai_model_flash
         selected_model = self.resolve_model(
-            model or self.settings.genai_model_flash,
+            effective_requested or self.settings.llm_model or self.settings.genai_model_flash,
             fallback_alias="gemini-flash-latest",
+            provider=provider,
         )
         selected_model = self._live_model_fallbacks.get(selected_model, selected_model)
-        fallback_latest = (
-            "gemini-pro-latest"
-            if "pro" in selected_model.lower()
-            else "gemini-flash-lite-latest"
-            if "lite" in selected_model.lower()
-            else "gemini-flash-latest"
-        )
-        cfg = self.build_generation_config(use_thinking=use_thinking)
+        cfg = self.build_generation_config(use_thinking=use_thinking, model=selected_model)
         try:
-            client = self._get_client()
-            resp = await client.aio.models.generate_content(
+            text = await self._post_chat_completion(
                 model=selected_model,
-                contents=prompt,
-                config=cfg,
+                prompt=prompt,
+                extra_params=cfg,
             )
-            return (resp.text or fallback_text).strip()
+            return text or fallback_text
+        except GenAIQuotaExceededError:
+            raise
         except Exception as exc:
             msg = str(exc).lower()
             if "429" in msg or "quota" in msg or "resource_exhausted" in msg:
                 raise GenAIQuotaExceededError(str(exc)) from exc
-            if ("404" in msg or "not found" in msg) and selected_model != fallback_latest:
-                self._live_model_fallbacks[selected_model] = fallback_latest
-                try:
-                    client = self._get_client()
-                    resp = await client.aio.models.generate_content(
-                        model=fallback_latest,
-                        contents=prompt,
-                        config=cfg,
-                    )
-                    return (resp.text or fallback_text).strip()
-                except Exception:
-                    return fallback_text
+            if selected_model.lower().startswith("gemini-") and (
+                "404" in msg or "not found" in msg
+            ):
+                fallback_latest = self._fallback_gemini_alias(selected_model)
+                if selected_model != fallback_latest:
+                    self._live_model_fallbacks[selected_model] = fallback_latest
+                    try:
+                        text = await self._post_chat_completion(
+                            model=fallback_latest,
+                            prompt=prompt,
+                            extra_params=cfg,
+                        )
+                        return text or fallback_text
+                    except Exception:
+                        return fallback_text
             return fallback_text
 
     async def verify_connection(self, test_model: str | None = None) -> dict[str, Any]:
-        """Verify live Gemini API connectivity and return model, reply, and latency."""
-        import time
-
+        """Verify live OpenAI-compatible API connectivity and return model, reply, and latency."""
+        provider = (self.settings.ai_provider or "gemini_studio").strip().lower()
         candidate_model = self.resolve_model(
-            test_model or self.settings.genai_model_flash,
+            test_model or self.settings.llm_model or self.settings.genai_model_flash,
             fallback_alias="gemini-flash-latest",
+            provider=provider,
         )
         if not self.is_live_configured:
             return {
@@ -170,37 +279,35 @@ class GenAIGateway:
                 "model": candidate_model,
                 "sample_reply": "",
                 "latency_ms": 0,
-                "error": "No GEMINI_API_KEY or GCP_PROJECT_ID configured.",
+                "error": "No LLM_API_KEY / GEMINI_API_KEY or local LLM_BASE_URL configured.",
             }
-        fallback_latest = (
-            "gemini-pro-latest"
-            if "pro" in candidate_model.lower()
-            else "gemini-flash-lite-latest"
-            if "lite" in candidate_model.lower()
-            else "gemini-flash-latest"
-        )
         prompt = (
             "Responda em português em 1 frase curta como uma consumidora brasileira "
             "cumprimentando um canal de atendimento oficial no WhatsApp."
         )
         started = time.perf_counter()
         try:
-            self._client = None
-            client = self._get_client()
+            self.reset_client()
+            extra_cfg = {"temperature": 0.4}
             try:
-                resp = await client.aio.models.generate_content(
+                reply = await self._post_chat_completion(
                     model=candidate_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(temperature=0.4),
+                    prompt=prompt,
+                    extra_params=extra_cfg,
                 )
                 effective_model = candidate_model
             except Exception as inner_exc:
                 msg = str(inner_exc).lower()
-                if ("404" in msg or "not found" in msg) and candidate_model != fallback_latest:
-                    resp = await client.aio.models.generate_content(
+                fallback_latest = self._fallback_gemini_alias(candidate_model)
+                if (
+                    candidate_model.lower().startswith("gemini-")
+                    and ("404" in msg or "not found" in msg)
+                    and candidate_model != fallback_latest
+                ):
+                    reply = await self._post_chat_completion(
                         model=fallback_latest,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(temperature=0.4),
+                        prompt=prompt,
+                        extra_params=extra_cfg,
                     )
                     effective_model = fallback_latest
                 else:
@@ -209,7 +316,7 @@ class GenAIGateway:
             return {
                 "ok": True,
                 "model": effective_model,
-                "sample_reply": (resp.text or "").strip(),
+                "sample_reply": reply,
                 "latency_ms": elapsed_ms,
                 "error": None,
             }
@@ -224,9 +331,8 @@ class GenAIGateway:
             }
 
     def active_models(self) -> dict[str, str]:
-        """Return the active Gemini model lineup configured for the Hive."""
+        """Return the active LLM model lineup configured for the Hive."""
         return {
             "queen_inspector": self.settings.genai_model_pro,
             "scout_external": self.settings.genai_model_flash,
         }
-
