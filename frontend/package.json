@@ -1,7 +1,7 @@
 {
   "name": "agents-swarm-hive-frontend",
   "private": true,
-  "version": "1.25.0-playground.5",
+  "version": "1.26.0-playground.1",
   "type": "module",
   "scripts": {
     "dev": "vite",

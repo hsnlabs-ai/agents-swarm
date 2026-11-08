@@ -48,12 +48,9 @@ version = sys.argv[2]
 # 1. VERSION
 (root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
 
-# 2. pyproject.toml files (root + standalone packages)
+# 2. pyproject.toml files (root only)
 pyproject_rels = (
     "pyproject.toml",
-    "packages/honeycomb-protocol/pyproject.toml",
-    "packages/swarm-self-healing/pyproject.toml",
-    "packages/stigmergy-mesh/pyproject.toml",
 )
 for rel in pyproject_rels:
     pyproject_path = root / rel
@@ -92,6 +89,15 @@ for lock_rel in ("frontend/package-lock.json", "whatsapp_bridge/package-lock.jso
         if isinstance(lock_data.get("packages"), dict) and "" in lock_data["packages"]:
             lock_data["packages"][""]["version"] = version
         lock_path.write_text(json.dumps(lock_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+# 6. VERSIONS.json (macro-feature manifest)
+versions_manifest_path = root / "VERSIONS.json"
+if versions_manifest_path.is_file():
+    v_data = json.loads(versions_manifest_path.read_text(encoding="utf-8"))
+    v_data["platform_version"] = version
+    versions_manifest_path.write_text(
+        json.dumps(v_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 print(f"✅ SemVer version synchronized to v{version} across all manifests.")
 PYEOF

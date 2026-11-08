@@ -1,0 +1,124 @@
+{
+  "platform_version": "1.26.0-playground.1",
+  "updated_at": "2026-11-08",
+  "modules": {
+    "garden_ui": {
+      "version": "1.2.0",
+      "label": "Garden Canvas & Field Journal",
+      "scopes": [
+        "garden",
+        "garden-ui",
+        "canvas",
+        "journal",
+        "ui"
+      ],
+      "paths": [
+        "frontend/src/components/HiveWorkspace.tsx",
+        "frontend/src/components/PixelHiveCanvas.tsx",
+        "frontend/src/components/ScoutProfileModal.tsx",
+        "agents_swarm/gardens/"
+      ],
+      "updated_at": "2026-11-08"
+    },
+    "scouts_studio": {
+      "version": "1.0.0",
+      "label": "Scout Runtime & LangGraph Studio",
+      "scopes": [
+        "scouts",
+        "studio",
+        "langgraph",
+        "persona"
+      ],
+      "paths": [
+        "agents_swarm/scouts/",
+        "frontend/src/components/ScoutLangGraphBlueprint.tsx",
+        "langgraph.json"
+      ],
+      "updated_at": "2026-11-08"
+    },
+    "queen": {
+      "version": "1.0.0",
+      "label": "Queen Orchestrator & Bandits",
+      "scopes": [
+        "queen",
+        "scheduler",
+        "bandit",
+        "genai"
+      ],
+      "paths": [
+        "agents_swarm/queen/",
+        "agents_swarm/genai_client.py"
+      ],
+      "updated_at": "2026-11-08"
+    },
+    "honeycomb": {
+      "version": "1.0.0",
+      "label": "Honeycomb Ledger & Stigmergy",
+      "scopes": [
+        "honeycomb",
+        "ledger",
+        "db",
+        "models",
+        "stigmergy"
+      ],
+      "paths": [
+        "agents_swarm/honeycomb/",
+        "agents_swarm/models.py",
+        "packages/honeycomb-protocol/",
+        "packages/stigmergy-mesh/"
+      ],
+      "updated_at": "2026-11-08"
+    },
+    "bridge": {
+      "version": "1.0.0",
+      "label": "WhatsApp Bridge & Incubator",
+      "scopes": [
+        "bridge",
+        "whatsapp",
+        "incubator",
+        "qr"
+      ],
+      "paths": [
+        "whatsapp_bridge/",
+        "agents_swarm/bridge/",
+        "agents_swarm/incubator/",
+        "packages/swarm-self-healing/"
+      ],
+      "updated_at": "2026-11-08"
+    },
+    "inspector": {
+      "version": "1.0.0",
+      "label": "Hive Inspector & Diagnostics",
+      "scopes": [
+        "inspector",
+        "audit",
+        "diagnostics",
+        "report"
+      ],
+      "paths": [
+        "agents_swarm/inspector/"
+      ],
+      "updated_at": "2026-11-08"
+    },
+    "platform": {
+      "version": "1.2.0",
+      "label": "Core Server, Settings & macOS App",
+      "scopes": [
+        "platform",
+        "server",
+        "settings",
+        "crypto",
+        "promote",
+        "release"
+      ],
+      "paths": [
+        "agents_swarm/server/",
+        "agents_swarm/config.py",
+        "agents_swarm/crypto.py",
+        "frontend/src/components/HiveSettingsView.tsx",
+        "scripts/"
+      ],
+      "updated_at": "2026-11-08"
+    }
+  }
+}
