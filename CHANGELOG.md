@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.27.0-playground.2] - 2026-11-08
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.2.0` -> `v1.2.1`)
+
+### Fixed (`fix`)
+- fix(ui): prevent sidebar brand version badge overflow and header collision
+
+---
+
 ## [1.27.0-playground.1] - 2026-11-08
 
 **Macro-Funcionalidades atualizadas**: `platform` (`v1.2.0` -> `v1.3.0`), `queen` (`v1.0.0` -> `v1.1.0`)
