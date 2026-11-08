@@ -104,12 +104,17 @@ function buildLocalQrSvgDataUrl(scoutId: string): string {
 }
 
 export interface HiveRuntimeSettings {
-  ai_provider: "gemini_studio" | "vertex_ai" | "local_simulation";
+  ai_provider:
+    | "gemini_studio"
+    | "openai"
+    | "anthropic"
+    | "ollama"
+    | "openai_compatible"
+    | "local_simulation";
   api_key: string;
   has_api_key: boolean;
   masked_api_key: string;
-  gcp_project_id: string;
-  gcp_location: string;
+  llm_base_url: string;
   primary_model: string;
   queen_model: string;
   warmup_model: string;
@@ -154,8 +159,7 @@ export const DEFAULT_RUNTIME_SETTINGS: HiveRuntimeSettings = {
   api_key: "",
   has_api_key: false,
   masked_api_key: "",
-  gcp_project_id: "",
-  gcp_location: "us-central1",
+  llm_base_url: "",
   primary_model: "gemini-flash-latest",
   queen_model: "gemini-pro-latest",
   warmup_model: "gemini-flash-lite-latest",
@@ -743,6 +747,7 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
         body: JSON.stringify({
           ai_provider: settings.ai_provider,
           api_key: settings.api_key,
+          llm_base_url: settings.llm_base_url,
           primary_model: settings.primary_model,
         }),
       });
@@ -1804,9 +1809,15 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
                     </label>
                     <p className="hf-settings-row-sub">
                       {settings.ai_provider === "gemini_studio"
-                        ? "Gemini models from Google AI Studio."
-                        : settings.ai_provider === "vertex_ai"
-                        ? "Google Cloud Vertex AI enterprise endpoint."
+                        ? "Gemini models via Google AI Studio OpenAI-compatible endpoint."
+                        : settings.ai_provider === "openai"
+                        ? "OpenAI official /v1/chat/completions API."
+                        : settings.ai_provider === "anthropic"
+                        ? "Anthropic Claude via OpenAI-compatible /v1/chat/completions API."
+                        : settings.ai_provider === "ollama"
+                        ? "Local Ollama server (http://127.0.0.1:11434/v1) without API key requirement."
+                        : settings.ai_provider === "openai_compatible"
+                        ? "Custom OpenAI-compatible endpoint (vLLM, LM Studio, OpenRouter, Groq)."
                         : "Deterministic local simulation without external API calls."}
                     </p>
                   </div>
@@ -1825,7 +1836,10 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
                         }
                       >
                         <option value="gemini_studio">Gemini (Google AI Studio)</option>
-                        <option value="vertex_ai">Google Cloud Vertex AI</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="anthropic">Anthropic Claude</option>
+                        <option value="ollama">Ollama (Local)</option>
+                        <option value="openai_compatible">OpenAI-Compatible (vLLM / Custom)</option>
                         <option value="local_simulation">Local Simulation (Offline)</option>
                       </select>
                       <span className="hf-settings-select-chevron" aria-hidden="true">
@@ -1843,137 +1857,112 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
                   </div>
                 </div>
 
-                {/* ROW 2: SERVICE KEY (API KEY) OR VERTEX PROJECT */}
-                {settings.ai_provider !== "vertex_ai" ? (
-                  <div className="hf-settings-row">
-                    <div className="hf-settings-row-info">
-                      <label
-                        htmlFor="settings-service-key"
-                        className="hf-settings-row-label"
+                {/* ROW 2: SERVICE KEY (API KEY) & OPTIONAL BASE URL */}
+                <div className="hf-settings-row">
+                  <div className="hf-settings-row-info">
+                    <label
+                      htmlFor="settings-service-key"
+                      className="hf-settings-row-label"
+                    >
+                      Service key (API Key)
+                    </label>
+                    <p className="hf-settings-row-sub">
+                      Paste your provider API key (`LLM_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY`), or leave blank for local Ollama.{" "}
+                      <a
+                        href="https://aistudio.google.com/app/apikey"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hf-settings-inline-link"
                       >
-                        Service key (API Key)
-                      </label>
-                      <p className="hf-settings-row-sub">
-                        Create a key on the provider website, then copy and paste it here.{" "}
-                        <a
-                          href="https://aistudio.google.com/app/apikey"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="hf-settings-inline-link"
+                        Get an API key
+                        <svg
+                          width="11"
+                          height="11"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          aria-hidden="true"
+                          style={{ marginLeft: 3 }}
                         >
-                          Get an API key
-                          <svg
-                            width="11"
-                            height="11"
-                            viewBox="0 0 12 12"
-                            fill="none"
-                            aria-hidden="true"
-                            style={{ marginLeft: 3 }}
-                          >
+                          <path
+                            d="M3.5 8.5L8.5 3.5M8.5 3.5H4.2M8.5 3.5V7.8"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </a>
+                    </p>
+                  </div>
+
+                  <div className="hf-settings-row-control is-wide is-stacked">
+                    <div className="hf-settings-key-field">
+                      <input
+                        id="settings-service-key"
+                        type={showApiKey ? "text" : "password"}
+                        className="hf-settings-input"
+                        value={settings.api_key}
+                        onChange={(e) => updateField("api_key", e.target.value)}
+                        placeholder={
+                          settings.has_api_key
+                            ? `Configured (${settings.masked_api_key}); leave blank to keep key`
+                            : "Paste API key or leave blank for local Ollama"
+                        }
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        className="hf-settings-eye-btn"
+                        onClick={() => setShowApiKey((prev) => !prev)}
+                        aria-pressed={showApiKey}
+                        aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                        title={showApiKey ? "Hide API key" : "Show API key"}
+                      >
+                        {showApiKey ? (
+                          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
                             <path
-                              d="M3.5 8.5L8.5 3.5M8.5 3.5H4.2M8.5 3.5V7.8"
+                              d="M2 9C3.8 5.4 6.4 3.8 9 3.8C11.6 3.8 14.2 5.4 16 9C14.2 12.6 11.6 14.2 9 14.2C6.4 14.2 3.8 12.6 2 9Z"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                            />
+                            <circle cx="9" cy="9" r="2.2" stroke="currentColor" strokeWidth="1.5" />
+                          </svg>
+                        ) : (
+                          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                            <path
+                              d="M2.5 2.5L15.5 15.5M6.8 6.9C6.3 7.4 6 8.2 6 9C6 10.7 7.3 12 9 12C9.8 12 10.6 11.7 11.1 11.2M4.3 4.6C3.3 5.6 2.5 7.1 2 9C3.8 12.6 6.4 14.2 9 14.2C10.5 14.2 11.9 13.7 13.2 12.6M9 3.8C11.6 3.8 14.2 5.4 16 9C15.6 9.9 15 10.7 14.4 11.4"
                               stroke="currentColor"
                               strokeWidth="1.5"
                               strokeLinecap="round"
-                              strokeLinejoin="round"
                             />
                           </svg>
-                        </a>
-                      </p>
+                        )}
+                      </button>
                     </div>
-
-                    <div className="hf-settings-row-control is-wide">
-                      <div className="hf-settings-key-field">
-                        <input
-                          id="settings-service-key"
-                          type={showApiKey ? "text" : "password"}
-                          className="hf-settings-input"
-                          value={settings.api_key}
-                          onChange={(e) => updateField("api_key", e.target.value)}
-                          placeholder={
-                            settings.has_api_key
-                              ? `Configured (${settings.masked_api_key}); leave blank to keep key`
-                              : "Configured; leave blank to keep current key"
-                          }
-                          autoComplete="off"
-                          autoCorrect="off"
-                          autoCapitalize="off"
-                          spellCheck={false}
-                        />
-                        <button
-                          type="button"
-                          className="hf-settings-eye-btn"
-                          onClick={() => setShowApiKey((prev) => !prev)}
-                          aria-pressed={showApiKey}
-                          aria-label={showApiKey ? "Hide API key" : "Show API key"}
-                          title={showApiKey ? "Hide API key" : "Show API key"}
-                        >
-                          {showApiKey ? (
-                            <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-                              <path
-                                d="M2 9C3.8 5.4 6.4 3.8 9 3.8C11.6 3.8 14.2 5.4 16 9C14.2 12.6 11.6 14.2 9 14.2C6.4 14.2 3.8 12.6 2 9Z"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                              />
-                              <circle cx="9" cy="9" r="2.2" stroke="currentColor" strokeWidth="1.5" />
-                            </svg>
-                          ) : (
-                            <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-                              <path
-                                d="M2.5 2.5L15.5 15.5M6.8 6.9C6.3 7.4 6 8.2 6 9C6 10.7 7.3 12 9 12C9.8 12 10.6 11.7 11.1 11.2M4.3 4.6C3.3 5.6 2.5 7.1 2 9C3.8 12.6 6.4 14.2 9 14.2C10.5 14.2 11.9 13.7 13.2 12.6M9 3.8C11.6 3.8 14.2 5.4 16 9C15.6 9.9 15 10.7 14.4 11.4"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="hf-settings-row">
-                    <div className="hf-settings-row-info">
-                      <label
-                        htmlFor="settings-gcp-project"
-                        className="hf-settings-row-label"
-                      >
-                        Google Cloud Project &amp; Location
-                      </label>
-                      <p className="hf-settings-row-sub">
-                        Project ID and region used by Vertex AI credentials.
-                      </p>
-                    </div>
-
-                    <div
-                      className="hf-settings-row-control is-wide"
-                      style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 8 }}
-                    >
+                    {(settings.ai_provider === "ollama" ||
+                      settings.ai_provider === "openai_compatible" ||
+                      Boolean(settings.llm_base_url)) && (
                       <input
-                        id="settings-gcp-project"
+                        id="settings-llm-base-url"
                         type="text"
                         className="hf-settings-input"
-                        value={settings.gcp_project_id}
-                        onChange={(e) => updateField("gcp_project_id", e.target.value)}
-                        placeholder="my-gcp-project-id"
+                        value={settings.llm_base_url}
+                        onChange={(e) => updateField("llm_base_url", e.target.value)}
+                        placeholder={
+                          settings.ai_provider === "ollama"
+                            ? "http://127.0.0.1:11434/v1"
+                            : "http://127.0.0.1:8000/v1"
+                        }
                         autoCorrect="off"
                         autoCapitalize="off"
                         spellCheck={false}
                       />
-                      <input
-                        id="settings-gcp-location"
-                        type="text"
-                        className="hf-settings-input"
-                        value={settings.gcp_location}
-                        onChange={(e) => updateField("gcp_location", e.target.value)}
-                        placeholder="us-central1"
-                        autoCorrect="off"
-                        autoCapitalize="off"
-                        spellCheck={false}
-                      />
-                    </div>
+                    )}
                   </div>
-                )}
+                </div>
 
                 {/* ROW 3: MODEL + TEST CONNECTION */}
                 <div className="hf-settings-row">
@@ -2014,6 +2003,24 @@ export const HiveSettingsView: React.FC<HiveSettingsViewProps> = ({
                         </option>
                         <option value="gemini-3.5-flash-lite">
                           gemini-3.5-flash-lite · High-Speed Warmup
+                        </option>
+                        <option value="gpt-4o-mini">
+                          gpt-4o-mini · OpenAI Fast Scout
+                        </option>
+                        <option value="gpt-4o">
+                          gpt-4o · OpenAI Deep Reasoning
+                        </option>
+                        <option value="claude-3-5-haiku-latest">
+                          claude-3-5-haiku-latest · Anthropic Fast Scout
+                        </option>
+                        <option value="claude-3-7-sonnet-latest">
+                          claude-3-7-sonnet-latest · Anthropic Deep Reasoning
+                        </option>
+                        <option value="llama3.2">
+                          llama3.2 · Ollama Local Model
+                        </option>
+                        <option value="qwen2.5:14b">
+                          qwen2.5:14b · Ollama / vLLM Local Model
                         </option>
                       </select>
                       <span className="hf-settings-select-chevron" aria-hidden="true">

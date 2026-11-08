@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,9 +37,14 @@ class HiveSettings(BaseSettings):
         env_file=os.environ.get("HIVE_ENV_FILE", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     # Core Security & Persistence
+    hive_edition: str = "playground"  # "alpha" | "playground"
+    auto_start_campaign_on_boot: bool = False
+    enable_marketplace_homologation: bool = False
+    enable_sandbox_p2p_warmup: bool = False
     hive_env_file: str = ".env"
     hive_master_key: str = "dev-default-32-byte-secret-passphrase-for-hive"
     hive_api_key: str = ""
@@ -56,15 +61,53 @@ class HiveSettings(BaseSettings):
     sqlite_wal_autocheckpoint_pages: int = 1000
     wal_checkpoint_interval_ticks: int = 5
 
-    # Gemini Enterprise Agent Platform & Unified google-genai SDK (v2.34.0)
-    ai_provider: str = "gemini_studio"  # "gemini_studio" | "vertex_ai" | "local_simulation"
-    gcp_project_id: str = ""
-    gcp_location: str = "us-central1"
-    genai_use_enterprise: bool = True
-    gemini_api_key: str = ""
-    genai_model_pro: str = "gemini-3.1-pro-preview"
-    genai_model_flash: str = "gemini-3.8-flash"
-    genai_model_flash_lite: str = "gemini-3.5-flash-lite"
+    # Agnostic OpenAI-Compatible Inference Layer (/v1/chat/completions via httpx)
+    ai_provider: str = Field(
+        default="gemini_studio",
+        validation_alias=AliasChoices("ai_provider", "AI_PROVIDER", "LLM_PROVIDER"),
+    )  # "gemini_studio" | "openai" | "anthropic" | "ollama" | "openai_compatible" | "local_simulation"
+    llm_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "llm_api_key",
+            "LLM_API_KEY",
+            "GEMINI_API_KEY",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+        ),
+    )
+    gemini_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "gemini_api_key",
+            "GEMINI_API_KEY",
+            "LLM_API_KEY",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+        ),
+    )
+    llm_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("llm_base_url", "LLM_BASE_URL", "OPENAI_BASE_URL"),
+    )
+    llm_model: str = Field(
+        default="",
+        validation_alias=AliasChoices("llm_model", "LLM_MODEL", "GENAI_MODEL_FLASH"),
+    )
+    genai_model_pro: str = Field(
+        default="gemini-3.1-pro-preview",
+        validation_alias=AliasChoices("genai_model_pro", "GENAI_MODEL_PRO", "LLM_MODEL_PRO"),
+    )
+    genai_model_flash: str = Field(
+        default="gemini-3.8-flash",
+        validation_alias=AliasChoices("genai_model_flash", "GENAI_MODEL_FLASH", "LLM_MODEL"),
+    )
+    genai_model_flash_lite: str = Field(
+        default="gemini-3.5-flash-lite",
+        validation_alias=AliasChoices(
+            "genai_model_flash_lite", "GENAI_MODEL_FLASH_LITE", "LLM_MODEL_LITE"
+        ),
+    )
     genai_model_tts: str = "gemini-3.8-flash-tts"
     genai_model_image: str = "gemini-3.1-flash-lite-image"
     embedding_provider: str = "local_sentence_transformers"
@@ -132,3 +175,55 @@ class HiveSettings(BaseSettings):
     dow_turns_per_hour: int = 60
     meta_cloud_api_mps_ceiling: int = 1000
     inferred_app_saturation_concurrency: int = 200
+
+    @model_validator(mode="after")
+    def _sync_llm_and_legacy_fields(self) -> "HiveSettings":
+        # If an earlier env alias was set to empty string "", fallback to the first non-empty provider key
+        if not self.llm_api_key and not self.gemini_api_key and self.ai_provider != "local_simulation":
+            for env_key in ("LLM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+                candidate = (os.environ.get(env_key) or "").strip()
+                if candidate:
+                    self.llm_api_key = candidate
+                    self.gemini_api_key = candidate
+                    break
+
+        # Bidirectional API key synchronization (LLM_API_KEY <-> GEMINI_API_KEY / OPENAI_API_KEY)
+        if self.llm_api_key and not self.gemini_api_key:
+            self.gemini_api_key = self.llm_api_key
+        elif self.gemini_api_key and not self.llm_api_key:
+            self.llm_api_key = self.gemini_api_key
+
+        # Auto-infer provider when AI_PROVIDER wasn't explicitly forced
+        explicit_provider = os.environ.get("AI_PROVIDER") or os.environ.get("LLM_PROVIDER")
+        if self.ai_provider == "gemini_studio" and not explicit_provider:
+            if "11434" in self.llm_base_url:
+                self.ai_provider = "ollama"
+            elif os.environ.get("OPENAI_API_KEY") and not os.environ.get("GEMINI_API_KEY"):
+                self.ai_provider = "openai"
+            elif os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("GEMINI_API_KEY"):
+                self.ai_provider = "anthropic"
+
+        # Bidirectional model synchronization (LLM_MODEL <-> GENAI_MODEL_FLASH)
+        if self.llm_model and self.genai_model_flash == "gemini-3.8-flash":
+            self.genai_model_flash = self.llm_model
+        elif not self.llm_model:
+            self.llm_model = self.genai_model_flash
+
+        # Adjust default model identifiers when switching to non-Gemini providers
+        if self.ai_provider not in {"gemini_studio", "gemini", "local_simulation"}:
+            default_by_provider = {
+                "openai": "gpt-4o-mini",
+                "anthropic": "claude-3-5-haiku-latest",
+                "ollama": "llama3.2",
+                "openai_compatible": "gpt-4o-mini",
+            }
+            provider_default = default_by_provider.get(self.ai_provider, "gpt-4o-mini")
+            if self.genai_model_flash in {"gemini-3.8-flash", "gemini-flash-latest"}:
+                self.genai_model_flash = provider_default
+                self.llm_model = provider_default
+            if self.genai_model_pro in {"gemini-3.1-pro-preview", "gemini-pro-latest"}:
+                self.genai_model_pro = self.genai_model_flash
+            if self.genai_model_flash_lite in {"gemini-3.5-flash-lite", "gemini-flash-lite-latest"}:
+                self.genai_model_flash_lite = self.genai_model_flash
+
+        return self

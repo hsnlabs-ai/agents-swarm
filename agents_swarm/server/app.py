@@ -108,8 +108,7 @@ class CreateGardenRequest(BaseModel):
 class HiveRuntimeSettingsPayload(BaseModel):
     ai_provider: str = "gemini_studio"
     api_key: str = ""
-    gcp_project_id: str = ""
-    gcp_location: str = "us-central1"
+    llm_base_url: str = ""
     primary_model: str = "gemini-flash-latest"
     queen_reasoning_enabled: bool = True
     multimodal_voice_image_enabled: bool = True
@@ -134,8 +133,7 @@ class HiveRuntimeSettingsResponse(BaseModel):
     ai_provider: str
     has_api_key: bool
     masked_api_key: str
-    gcp_project_id: str
-    gcp_location: str
+    llm_base_url: str
     primary_model: str
     queen_model: str
     warmup_model: str
@@ -162,6 +160,7 @@ class HiveRuntimeSettingsResponse(BaseModel):
 class ConnectionTestRequest(BaseModel):
     ai_provider: str = "gemini_studio"
     api_key: str = ""
+    llm_base_url: str = ""
     primary_model: str = "gemini-flash-latest"
 
 
@@ -3290,12 +3289,12 @@ def create_app(
         return await hive_ledger.get_hive_snapshot()
 
     def _invalidate_genai_clients() -> None:
-        hive_queen.genai._client = None
-        hive_scheduler.genai._client = None
+        hive_queen.genai.reset_client()
+        hive_scheduler.genai.reset_client()
         if getattr(hive_inspector, "genai", None) is not None:
-            hive_inspector.genai._client = None
+            hive_inspector.genai.reset_client()
         if scout_runtime.genai is not None:
-            scout_runtime.genai._client = None
+            scout_runtime.genai.reset_client()
 
     def _persist_env_file() -> None:
         if not is_standalone_server:
@@ -3307,12 +3306,13 @@ def create_app(
                 existing_lines = env_path.read_text(encoding="utf-8").splitlines()
             except Exception:
                 existing_lines = []
+        effective_key = cfg.llm_api_key or cfg.gemini_api_key
         updates = {
             "AI_PROVIDER": cfg.ai_provider,
-            "GEMINI_API_KEY": cfg.gemini_api_key,
-            "GCP_PROJECT_ID": cfg.gcp_project_id,
-            "GCP_LOCATION": cfg.gcp_location,
-            "GENAI_USE_ENTERPRISE": "true" if cfg.genai_use_enterprise else "false",
+            "LLM_API_KEY": effective_key,
+            "GEMINI_API_KEY": effective_key,
+            "LLM_BASE_URL": cfg.llm_base_url,
+            "LLM_MODEL": cfg.genai_model_flash,
             "GENAI_MODEL_FLASH": cfg.genai_model_flash,
             "GENAI_MODEL_PRO": cfg.genai_model_pro,
             "GENAI_THINKING_BUDGET_TOKENS": str(cfg.genai_thinking_budget_tokens),
@@ -3375,20 +3375,24 @@ def create_app(
             pass
 
     def _build_settings_response() -> HiveRuntimeSettingsResponse:
-        raw_key = cfg.gemini_api_key.strip()
+        raw_key = (cfg.llm_api_key or cfg.gemini_api_key).strip()
         has_key = bool(raw_key)
         masked = (
             f"{raw_key[:4]}••••••••••••{raw_key[-4:]}"
             if len(raw_key) >= 10
             else ("••••••••••••" if has_key else "")
         )
-        effective_provider = cfg.ai_provider
-        if effective_provider not in {"gemini_studio", "vertex_ai", "local_simulation"}:
-            effective_provider = (
-                "vertex_ai"
-                if (cfg.gcp_project_id and cfg.genai_use_enterprise)
-                else "gemini_studio"
-            )
+        allowed_providers = {
+            "gemini_studio",
+            "openai",
+            "anthropic",
+            "ollama",
+            "openai_compatible",
+            "local_simulation",
+        }
+        effective_provider = (
+            cfg.ai_provider if cfg.ai_provider in allowed_providers else "gemini_studio"
+        )
         effective_target_number = (
             cfg.target_whatsapp_number.strip()
             or cfg.lu_magalu_whatsapp_number.strip()
@@ -3397,8 +3401,7 @@ def create_app(
             ai_provider=effective_provider,
             has_api_key=has_key,
             masked_api_key=masked,
-            gcp_project_id=cfg.gcp_project_id,
-            gcp_location=cfg.gcp_location,
+            llm_base_url=cfg.llm_base_url,
             primary_model=cfg.genai_model_flash,
             queen_model=cfg.genai_model_pro,
             warmup_model=cfg.genai_model_flash_lite,
@@ -3433,16 +3436,18 @@ def create_app(
         cfg.ai_provider = body.ai_provider.strip() or "gemini_studio"
         if body.api_key.strip():
             cfg.gemini_api_key = body.api_key.strip()
+            cfg.llm_api_key = body.api_key.strip()
             if cfg.ai_provider == "local_simulation":
                 cfg.ai_provider = "gemini_studio"
-        cfg.gcp_project_id = body.gcp_project_id.strip()
-        cfg.gcp_location = body.gcp_location.strip() or "us-central1"
-        cfg.genai_use_enterprise = cfg.ai_provider == "vertex_ai"
+        cfg.llm_base_url = body.llm_base_url.strip()
 
         clean_model = GenAIGateway.resolve_model(
-            body.primary_model.strip(), fallback_alias="gemini-flash-latest"
+            body.primary_model.strip(),
+            fallback_alias="gemini-flash-latest",
+            provider=cfg.ai_provider,
         )
         cfg.genai_model_flash = clean_model
+        cfg.llm_model = clean_model
         if clean_model in {"gemini-3.1-pro-preview", "gemini-pro-latest"}:
             cfg.genai_model_pro = clean_model
         cfg.genai_thinking_budget_tokens = (
@@ -3513,28 +3518,38 @@ def create_app(
     async def post_test_connection(
         body: ConnectionTestRequest,
     ) -> ConnectionTestResponse:
-        effective_key = body.api_key.strip() or cfg.gemini_api_key.strip()
+        effective_key = (
+            body.api_key.strip()
+            or cfg.llm_api_key.strip()
+            or cfg.gemini_api_key.strip()
+        )
+        effective_base_url = (
+            body.llm_base_url.strip() or cfg.llm_base_url.strip()
+        )
+        provider = body.ai_provider.strip() or "gemini_studio"
         model_name = GenAIGateway.resolve_model(
             body.primary_model.strip() or cfg.genai_model_flash,
             fallback_alias="gemini-flash-latest",
+            provider=provider,
         )
-        provider = body.ai_provider.strip() or "gemini_studio"
-        if provider == "local_simulation" or (
-            not effective_key and not cfg.gcp_project_id
-        ):
+        keyless_allowed = provider in {"ollama", "openai_compatible"}
+        if provider == "local_simulation" or (not effective_key and not keyless_allowed):
             return ConnectionTestResponse(
                 ok=True,
                 mode="simulation",
                 model=model_name,
                 latency_ms=18,
-                message=f"Deterministic simulation ready ({model_name}). Paste a Gemini API key to switch to live cloud calls.",
+                message=f"Deterministic simulation ready ({model_name}). Provide an API key or select Ollama/OpenAI-Compatible to switch to live calls.",
             )
 
         temp_cfg = cfg.model_copy(
             update={
+                "llm_api_key": effective_key,
                 "gemini_api_key": effective_key,
+                "llm_base_url": effective_base_url,
+                "llm_model": model_name,
+                "genai_model_flash": model_name,
                 "ai_provider": provider,
-                "genai_use_enterprise": provider == "vertex_ai",
             }
         )
         verify = await GenAIGateway(temp_cfg).verify_connection(test_model=model_name)
@@ -3548,7 +3563,7 @@ def create_app(
                 mode="live",
                 model=resolved_model,
                 latency_ms=int(verify.get("latency_ms", 120)),
-                message=f"Verified live Gemini connection for {resolved_model}{snippet}",
+                message=f"Verified live LLM connection for {resolved_model}{snippet}",
             )
         err_msg = str(verify.get("error") or "Authentication failed.")
         return ConnectionTestResponse(
@@ -3560,7 +3575,10 @@ def create_app(
         )
 
     class OnboardingConfigPayload(BaseModel):
+        ai_provider: str | None = None
+        llm_api_key: str | None = None
         gemini_api_key: str | None = None
+        llm_base_url: str | None = None
         genai_model_flash: str | None = None
         genai_model_pro: str | None = None
         transport_mode: str | None = None
@@ -3611,8 +3629,10 @@ def create_app(
                     except Exception:
                         pass
 
-        raw_key = cfg.gemini_api_key.strip()
-        gemini_configured = bool(raw_key or cfg.gcp_project_id.strip())
+        raw_key = (cfg.llm_api_key or cfg.gemini_api_key).strip()
+        gemini_configured = bool(
+            raw_key or cfg.ai_provider in {"ollama", "openai_compatible"}
+        )
         masked_key = (
             f"{raw_key[:4]}••••••••••••{raw_key[-4:]}"
             if len(raw_key) >= 10
@@ -3923,18 +3943,32 @@ def create_app(
 
     @app.post("/api/onboarding/config")
     async def post_onboarding_config(body: OnboardingConfigPayload) -> dict[str, Any]:
-        if body.gemini_api_key is not None and body.gemini_api_key.strip():
-            cfg.gemini_api_key = body.gemini_api_key.strip()
-            cfg.genai_use_enterprise = False
+        if body.ai_provider is not None and body.ai_provider.strip():
+            cfg.ai_provider = body.ai_provider.strip()
+        incoming_key = (body.llm_api_key or body.gemini_api_key or "").strip()
+        if incoming_key:
+            cfg.gemini_api_key = incoming_key
+            cfg.llm_api_key = incoming_key
             if cfg.ai_provider == "local_simulation":
                 cfg.ai_provider = "gemini_studio"
+        if body.llm_base_url is not None:
+            try:
+                cfg.llm_base_url = _validate_safe_url(body.llm_base_url, allow_empty=True)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         if body.genai_model_flash is not None and body.genai_model_flash.strip():
-            cfg.genai_model_flash = GenAIGateway.resolve_model(
-                body.genai_model_flash.strip(), fallback_alias="gemini-flash-latest"
+            resolved_flash = GenAIGateway.resolve_model(
+                body.genai_model_flash.strip(),
+                fallback_alias="gemini-flash-latest",
+                provider=cfg.ai_provider,
             )
+            cfg.genai_model_flash = resolved_flash
+            cfg.llm_model = resolved_flash
         if body.genai_model_pro is not None and body.genai_model_pro.strip():
             cfg.genai_model_pro = GenAIGateway.resolve_model(
-                body.genai_model_pro.strip(), fallback_alias="gemini-pro-latest"
+                body.genai_model_pro.strip(),
+                fallback_alias="gemini-pro-latest",
+                provider=cfg.ai_provider,
             )
         if body.transport_mode is not None and body.transport_mode.strip():
             cfg.transport_mode = body.transport_mode.strip().upper()
