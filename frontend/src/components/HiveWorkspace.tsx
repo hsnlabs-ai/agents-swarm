@@ -1568,15 +1568,22 @@ export const HiveWorkspace: React.FC = () => {
                 className="hf-sidebar-brand-text"
                 style={{
                   display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 6,
+                  flexDirection: "column",
+                  alignItems: "flex-start",
+                  gap: 3,
                   flex: 1,
                   minWidth: 0,
                 }}
               >
-                <span className="hf-sidebar-brand-title">
+                <span
+                  className="hf-sidebar-brand-title"
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    maxWidth: "100%",
+                  }}
+                >
                   {isPlaygroundEdition ? "Swarm Playground" : "Swarm Alpha"}
                 </span>
                 <span
@@ -1592,7 +1599,7 @@ export const HiveWorkspace: React.FC = () => {
                     fontWeight: 700,
                     lineHeight: 1,
                     letterSpacing: "0.02em",
-                    padding: "3px 6px",
+                    padding: "2px 6px",
                     borderRadius: 999,
                     background: isPlaygroundEdition
                       ? "rgba(245, 158, 11, 0.14)"
@@ -1602,7 +1609,9 @@ export const HiveWorkspace: React.FC = () => {
                       ? "1px solid rgba(245, 158, 11, 0.32)"
                       : "1px solid rgba(16, 185, 129, 0.32)",
                     whiteSpace: "nowrap",
-                    flexShrink: 0,
+                    maxWidth: "100%",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
                   }}
                 >
                   v{appVersion}
