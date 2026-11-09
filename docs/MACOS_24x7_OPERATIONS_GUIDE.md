@@ -154,12 +154,10 @@ Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami B
   * Clicar no botão vermelho **X** da janela oculta o app suavemente para a Dock (`windowShouldClose:` → `orderOut:`) com `setReleasedWhenClosed:NO`, sem destruir a sessão do `WKWebView`.
   * Clicar novamente no ícone da abelha na Dock (ou usar `⌘0` em `Janela -> Mostrar Janela Principal`) executa `restoreAndFocusWindow`, desminimizando (`deminiaturize:`), desocultando (`unhide:`) e trazendo a janela imediatamente para o foco principal.
   * Proteção de instância única (`LSMultipleInstancesProhibited` + `NSRunningApplication`): impede a abertura de processos duplicados ou janelas fantasmas.
-* **Atalhos Rápidos na Barra Superior / Teclado**:
-  * `⌘1` — **Colmeia 24/7 (`:5173`)**: Workspace principal de produção.
-  * `⌘2` — **Ambiente Dev (`:5174`)**: Ambiente de rascunho/testes.
-  * `⌘3` — **WhatsApp QR (`:3001/qr`)**: Painel direto da frota Multi-Device para leitura de QR Code.
-  * `⌘R` — **Recarregar**: Atualiza a view atual.
-  * `⌘G` — **Abrir no Chrome**: Abre a URL atual diretamente no Google Chrome.
+* **Atalhos e Menu Superior**:
+  * `⌘R` — **Recarregar**: Atualiza a página atual (`Visualizar -> Recarregar Página`).
+  * `⌘G` — **Abrir no Chrome**: Abre a URL atual diretamente no Google Chrome (`Visualizar -> Abrir no Google Chrome`).
+  * `⌘0` — **Mostrar Janela Principal**: Traz o aplicativo de volta ao foco a partir da Dock.
 
 ### 7.2. Promoção Automática para o Stable (`promote.sh` + `auto_commit_release.sh`)
 Toda versão lançada com [`./scripts/auto_commit_release.sh`](../scripts/auto_commit_release.sh) (quando `~/Apps/agents-swarm-stable` está presente) ou promovida manualmente com [`./scripts/promote.sh`](../scripts/promote.sh) valida a suíte `pytest`, cria snapshot atômico no Cofre (`~/.agents-swarm/backups/`), compila o bundle de produção em `~/Apps/agents-swarm-stable/frontend/dist` e reinicia os serviços `:8090` e `:5173` sem derrubar as sessões ativas do WhatsApp Bridge (`:3001`).
