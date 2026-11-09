@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.8.0-alpha.5] - 2026-11-08
+
+### Documentation (`docs`)
+- docs(operacao): document architecture and production testing plan
+
+---
+
 ## [2.8.0-alpha.4] - 2026-11-08
 
 **Macro-Funcionalidades atualizadas**: `scouts_studio` (`v1.0.1` -> `v1.0.2`)
