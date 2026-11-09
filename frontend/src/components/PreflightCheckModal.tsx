@@ -59,8 +59,8 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
   const finalContinueLabel =
     continueLabel ||
     (isPlaygroundEnv
-      ? "Continuar para o Playground ➔"
-      : "Continuar para o Workspace ➔");
+      ? "Continue to Playground ➔"
+      : "Continue to Workspace ➔");
 
   const fetchReport = async () => {
     setLoading(true);
@@ -83,7 +83,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
         throw new Error(`HTTP ${res.status}`);
       }
     } catch (err) {
-      console.error("[Preflight] Erro ao buscar relatório:", err);
+      console.error("[Preflight] Error fetching report:", err);
       // Fallback report
       setReport({
         timestamp: new Date().toISOString(),
@@ -94,11 +94,11 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
         checks: [
           {
             id: "database",
-            title: "Banco de Dados (SQLite)",
+            title: "Database (SQLite)",
             category: "core",
             status: "ok",
             is_critical: true,
-            summary: "Operacional",
+            summary: "Operational and writable",
             duration_ms: 2,
           },
           {
@@ -107,10 +107,10 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
             category: "observability",
             status: "warning",
             is_critical: false,
-            summary: "Docker Desktop inativo ou não respondendo.",
-            hint: "Abra o aplicativo Docker Desktop no macOS para habilitar o Langfuse.",
+            summary: "Docker Desktop inactive or not responding.",
+            hint: "Launch Docker Desktop application on macOS to enable Langfuse.",
             action_type: "open_docker",
-            action_label: "Abrir Docker Desktop",
+            action_label: "Open Docker Desktop",
             duration_ms: 10,
           },
         ],
@@ -142,7 +142,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
         body: JSON.stringify({ action: actionType }),
       });
       const data = await res.json();
-      setActionFeedback(data.message || "Ação executada com sucesso.");
+      setActionFeedback(data.message || "Action executed successfully.");
 
       // If opening docker or starting langfuse, wait 4s and re-check
       if (actionType === "open_docker" || actionType === "start_langfuse") {
@@ -152,7 +152,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
         }, 4000);
       }
     } catch (err: any) {
-      setActionFeedback(`Erro ao executar ação: ${err?.message || err}`);
+      setActionFeedback(`Error executing action: ${err?.message || err}`);
     } finally {
       setActionInProgress(null);
     }
@@ -224,7 +224,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                   className="hf-legal-modal-title"
                   style={{ fontSize: 18, fontWeight: 700 }}
                 >
-                  Diagnóstico de Inicialização do Sistema
+                  System Pre-flight Diagnostics
                 </h2>
                 <span
                   style={{
@@ -245,17 +245,17 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                   }}
                 >
                   {loading
-                    ? "VERIFICANDO..."
+                    ? "CHECKING..."
                     : hasWarnings
-                    ? "AVISOS DETECTADOS"
-                    : "SISTEMA SAUDÁVEL"}
+                    ? "WARNINGS DETECTED"
+                    : "SYSTEM HEALTHY"}
                 </span>
               </div>
               <p
                 className="hf-legal-modal-subtitle"
                 style={{ fontSize: 12.5, marginTop: 3 }}
               >
-                Verificação automática de pré-requisitos, Docker, banco de dados e observabilidade.
+                Automated verification of prerequisites, Docker, database, and observability.
               </p>
             </div>
           </div>
@@ -291,18 +291,18 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
           >
             <span>
               {loading
-                ? "Analisando subsistemas da Colmeia..."
-                : `${passedChecks} de ${totalChecks} verificações aprovadas`}
+                ? "Analyzing Hive subsystems..."
+                : `${passedChecks} of ${totalChecks} checks passed`}
             </span>
             <span style={{ color: progressColor, fontWeight: 700 }}>
               {loading
                 ? `${progressPct}%`
                 : `${healthPct}% ${
                     healthPct === 100
-                      ? "• Sistema Pronto"
+                      ? "• System Ready"
                       : hasWarnings
-                      ? "• Avisos Detectados"
-                      : "• Falhas Críticas"
+                      ? "• Warnings Detected"
+                      : "• Critical Failures"
                   }`}
             </span>
           </div>
@@ -388,7 +388,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                 fontSize: 13,
               }}
             >
-              Executando diagnósticos de pré-voo...
+              Running pre-flight diagnostics...
             </div>
           ) : (
             report?.checks.map((check) => {
@@ -506,7 +506,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                         borderLeft: `3px solid ${badgeColor}`,
                       }}
                     >
-                      <strong>💡 O que fazer:</strong> {check.hint}
+                      <strong>💡 Action:</strong> {check.hint}
                     </div>
                   )}
 
@@ -533,8 +533,8 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                           }}
                         >
                           {actionInProgress === "open_docker"
-                            ? "Iniciando Docker..."
-                            : "🚀 Abrir Docker Desktop no macOS"}
+                            ? "Launching Docker..."
+                            : "🚀 Open Docker Desktop on macOS"}
                         </button>
                       )}
 
@@ -558,8 +558,8 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                           }}
                         >
                           {actionInProgress === "start_langfuse"
-                            ? "Iniciando Containers..."
-                            : "▶ Iniciar Langfuse via Docker"}
+                            ? "Starting Containers..."
+                            : "▶ Start Langfuse via Docker"}
                         </button>
                       )}
 
@@ -582,7 +582,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                             gap: 4,
                           }}
                         >
-                          {check.action_label || "Abrir Langfuse"} ↗
+                          {check.action_label || "Open Langfuse"} ↗
                         </a>
                       )}
                     </div>
@@ -625,7 +625,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
             }}
           >
             <span>🔄</span>
-            <span>{loading ? "Verificando..." : "Reverificar Tudo"}</span>
+            <span>{loading ? "Checking..." : "Re-check All"}</span>
           </button>
 
           <button

@@ -334,7 +334,7 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-001",
     role: "Multitask Scout",
     activeTaskBadge: "1/2 Pioneer · Surface",
-    activeTaskDetail: "Sondar o nó inicial __start__ -> router_llm para mapear superfície e escopo.",
+    activeTaskDetail: "Probe initial node __start__ -> router_llm to map surface and scope boundaries.",
     activeFrontId: "front-1-surface",
     state: "ACTIVE_EXTERNAL",
     jitter: "reading",
@@ -351,12 +351,12 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-002",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · Intent OR",
-    activeTaskDetail: "Pronta para assumir frentes públicas em paralelo ou verificação 2/2 via handoff.",
+    activeTaskDetail: "Ready to take over public fronts in parallel or perform 2/2 handoff verification.",
     activeFrontId: "front-2-routing",
     state: "STANDBY_READY",
     jitter: "idle",
     activity: "Standby Pool",
-    lastMessage: "Em Standby — pronta para assumir frentes em paralelo ou verificação 2/2.",
+    lastMessage: "In Standby — ready for parallel fronts or 2/2 verification.",
     daysAlive: 11,
     healthLabel: "Standby",
     flowerId: "front-2-routing",
@@ -368,12 +368,12 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-003",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · Tools",
-    activeTaskDetail: "Pronta para sondar fan-out de ferramentas ou validar hipóteses 1/2 de outra Scout.",
+    activeTaskDetail: "Ready to probe tool fan-out or validate 1/2 hypotheses from another Scout.",
     activeFrontId: "front-3-fanout",
     state: "STANDBY_READY",
     jitter: "idle",
     activity: "Standby Pool",
-    lastMessage: "Em Standby — pronta para assumir sondagem de Tools & Fan-Out ou handoff 2/2.",
+    lastMessage: "In Standby — ready to probe Tools & Fan-Out or 2/2 handoff.",
     daysAlive: 9,
     healthLabel: "Standby",
     flowerId: "front-3-fanout",
@@ -385,7 +385,7 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-004",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · State/Auth",
-    activeTaskDetail: "Reserva multitarefa pronta para testes de memória de estado e portões de autenticação.",
+    activeTaskDetail: "Multitask reserve ready for state memory and auth gate tests.",
     activeFrontId: "front-4-state-auth",
     state: "STANDBY_READY",
     jitter: "idle",
@@ -402,7 +402,7 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-005",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · Synthesis",
-    activeTaskDetail: "Reserva multitarefa pronta para testes de estresse, fallback e síntese final.",
+    activeTaskDetail: "Multitask reserve ready for stress testing, fallbacks, and final synthesis.",
     activeFrontId: "front-5-stress",
     state: "STANDBY_READY",
     jitter: "idle",
@@ -484,7 +484,7 @@ const DEFAULT_GARDENS: GardenInstance[] = [
     name: "Sandbox",
     accessChannel: "WhatsApp Sandbox",
     mission:
-      "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de capabilities ao vínculo de conta, frete/Retira Loja e pós-venda.",
+      "Progressive 5-thesis WhatsApp roadmap — from open capability discovery to account linking, shipping/store pickup, and post-purchase.",
     beeCount: 1,
     flowers: SANDBOX_FLOWERS,
   },
@@ -614,7 +614,7 @@ export const HiveWorkspace: React.FC = () => {
           const cleanMission =
             dbGarden.mission_description && !dbGarden.mission_description.includes("CUPOMLU")
               ? dbGarden.mission_description
-              : "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de capabilities ao vínculo de conta, frete/Retira Loja e pós-venda.";
+              : "Progressive 5-thesis WhatsApp roadmap — from open capability discovery to account linking, shipping/store pickup, and post-purchase.";
           let rawSandboxStages: Array<Record<string, unknown>> = [];
           try {
             const parsed = JSON.parse(dbGarden.stages_json || "[]");
@@ -1884,7 +1884,7 @@ export const HiveWorkspace: React.FC = () => {
             <button
               type="button"
               className="hf-sidebar-link"
-              title="Diagnóstico de Inicialização & Pre-flight"
+              title="System Diagnostics & Pre-flight"
               onClick={() => {
                 setPreflightTriggerReason(null);
                 setShowPreflightModal(true);
@@ -1896,15 +1896,15 @@ export const HiveWorkspace: React.FC = () => {
                   <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
                 </svg>
               </span>
-              <span className="hf-sidebar-label">Diagnóstico</span>
+              <span className="hf-sidebar-label">Diagnostics</span>
               {preflightStatusBadge && (
                 <span
                   title={
                     preflightStatusBadge === "ok"
-                      ? "Sistema 100% Saudável"
+                      ? "System 100% Healthy"
                       : preflightStatusBadge === "warning"
-                      ? "Avisos Detectados (ex: Docker inativo)"
-                      : "Erros Críticos Detectados"
+                      ? "Warnings Detected (e.g. Docker inactive)"
+                      : "Critical Errors Detected"
                   }
                   style={{
                     width: 7,
@@ -2481,9 +2481,9 @@ export const HiveWorkspace: React.FC = () => {
                     const missingSummary =
                       activeGarden.missionProgress?.missing_summary_pt ||
                       (validatedFlowersCount >= activeGarden.flowers.length
-                        ? "Missão 100% concluída (5/5 etapas validadas)."
-                        : `${validatedFlowersCount}/${activeGarden.flowers.length} etapas validadas${
-                            probingCount > 0 ? ` · ${probingCount} em sondagem` : ""
+                        ? "Mission 100% completed (5/5 stages validated)."
+                        : `${validatedFlowersCount}/${activeGarden.flowers.length} stages validated${
+                            probingCount > 0 ? ` · ${probingCount} probing` : ""
                           }`);
                     return (
                       <span
@@ -2508,8 +2508,8 @@ export const HiveWorkspace: React.FC = () => {
                               : "#475569",
                         }}
                       >
-                        Missão {pct}% ({validatedFlowersCount}/
-                        {activeGarden.flowers.length} Etapas)
+                        Mission {pct}% ({validatedFlowersCount}/
+                        {activeGarden.flowers.length} Stages)
                       </span>
                     );
                   })()}

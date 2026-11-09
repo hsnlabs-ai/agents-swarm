@@ -25,7 +25,7 @@ async def test_check_database_valid(tmp_path):
     assert item.id == "database"
     assert item.status == "ok"
     assert item.is_critical is True
-    assert "Operacional" in item.summary
+    assert "Operational" in item.summary
 
 
 @pytest.mark.asyncio
@@ -52,7 +52,7 @@ async def test_check_langfuse_docker_offline():
     assert item.id == "langfuse"
     assert item.status == "warning"
     assert item.action_type == "open_docker"
-    assert "requer Docker" in item.summary
+    assert "Docker" in item.summary
 
 
 @pytest.mark.asyncio
@@ -61,7 +61,7 @@ async def test_check_whatsapp_bridge():
     item = await check_whatsapp_bridge(settings)
     assert item.id == "whatsapp_bridge"
     assert item.status == "info"
-    assert "Simulado" in item.summary
+    assert "Simulated" in item.summary
 
 
 @pytest.mark.asyncio
@@ -77,7 +77,7 @@ async def test_run_full_preflight():
 async def test_execute_preflight_action_unknown():
     res = await execute_preflight_action("unknown_action_xyz")
     assert res["ok"] is False
-    assert "Ação desconhecida" in res["message"]
+    assert "Unknown action" in res["message"]
 
 
 @pytest.mark.asyncio

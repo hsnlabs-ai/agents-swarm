@@ -26,7 +26,7 @@ export function handleLangfuseLinkClick(
   if (dockerRunning === "false") {
     e.preventDefault();
     triggerPreflightModal(
-      "O Langfuse não pôde ser aberto porque o Docker Desktop está inativo. Inicie o Docker para acessar a interface de observabilidade."
+      "Langfuse could not be opened because Docker Desktop is inactive. Start Docker Desktop to access the observability UI."
     );
     return false;
   }
