@@ -1598,26 +1598,9 @@ export const HiveWorkspace: React.FC = () => {
     : null;
 
   const isPlaygroundEdition = appVersion.toLowerCase().includes("playground");
-  const editionDisplayName = isPlaygroundEdition
-    ? "Agents Swarm Playground"
-    : "Agents Swarm Alpha";
 
   return (
     <div className="hf-app-window" data-chrome="paper">
-      {/* ====================================================================
-          MINIMALIST WINDOW TITLEBAR
-          ==================================================================== */}
-      <header className="hf-titlebar">
-        <div className="hf-titlebar-left">
-          <div className="hf-traffic-lights" aria-hidden="true">
-            <span className="hf-dot close" />
-            <span className="hf-dot min" />
-            <span className="hf-dot max" />
-          </div>
-          <span className="hf-window-context">{editionDisplayName}</span>
-        </div>
-      </header>
-
       {/* ====================================================================
           BODY: 2 MACRO MENUS (HIVE + GARDENS)
           ==================================================================== */}
