@@ -32,6 +32,7 @@ interface PreflightCheckModalProps {
   onClose: () => void;
   triggerReason?: string | null;
   onRefreshParent?: () => void;
+  continueLabel?: string;
 }
 
 export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
@@ -39,12 +40,27 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
   onClose,
   triggerReason,
   onRefreshParent,
+  continueLabel,
 }) => {
   const [report, setReport] = useState<PreflightReport | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [progressPct, setProgressPct] = useState<number>(10);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+
+  // Auto-detect environment label if not provided
+  const isPlaygroundEnv =
+    typeof window !== "undefined" &&
+    (window.location.port === "5174" ||
+      window.location.port === "8091" ||
+      window.location.pathname.includes("playground") ||
+      document.title.toLowerCase().includes("playground"));
+
+  const finalContinueLabel =
+    continueLabel ||
+    (isPlaygroundEnv
+      ? "Continuar para o Playground ➔"
+      : "Continuar para o Workspace ➔");
 
   const fetchReport = async () => {
     setLoading(true);
@@ -145,6 +161,11 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
   const isHealthy = report ? report.healthy : true;
   const hasWarnings = report ? report.has_warnings : false;
 
+  const totalChecks = report?.total_count || (report?.checks?.length ?? 5);
+  const passedChecks = report?.passed_count ?? 0;
+  const healthPct = totalChecks > 0 ? Math.round((passedChecks / totalChecks) * 100) : 100;
+  const displayedPct = loading ? progressPct : healthPct;
+
   const progressColor = loading
     ? "#3B82F6"
     : !isHealthy
@@ -203,7 +224,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                   className="hf-legal-modal-title"
                   style={{ fontSize: 18, fontWeight: 700 }}
                 >
-                  Pre-flight System Diagnostics
+                  Diagnóstico de Inicialização do Sistema
                 </h2>
                 <span
                   style={{
@@ -252,7 +273,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
         {/* PROGRESS BAR SECTION */}
         <div
           style={{
-            padding: "16px 24px 12px 24px",
+            padding: "14px 24px 12px 24px",
             background: "rgba(0,0,0,0.02)",
             borderBottom: "1px solid var(--line)",
           }}
@@ -271,10 +292,18 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
             <span>
               {loading
                 ? "Analisando subsistemas da Colmeia..."
-                : `${report?.passed_count ?? 0} de ${report?.total_count ?? 0} verificações aprovadas`}
+                : `${passedChecks} de ${totalChecks} verificações aprovadas`}
             </span>
             <span style={{ color: progressColor, fontWeight: 700 }}>
-              {progressPct}%
+              {loading
+                ? `${progressPct}%`
+                : `${healthPct}% ${
+                    healthPct === 100
+                      ? "• Sistema Pronto"
+                      : hasWarnings
+                      ? "• Avisos Detectados"
+                      : "• Falhas Críticas"
+                  }`}
             </span>
           </div>
 
@@ -289,7 +318,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
           >
             <div
               style={{
-                width: `${progressPct}%`,
+                width: `${displayedPct}%`,
                 height: "100%",
                 background: progressColor,
                 borderRadius: 999,
@@ -341,12 +370,13 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
         <div
           className="hf-legal-modal-body"
           style={{
-            padding: "18px 24px",
+            padding: "14px 24px",
             display: "flex",
             flexDirection: "column",
-            gap: 12,
-            maxHeight: "52vh",
+            gap: 8,
+            maxHeight: "65vh",
             overflowY: "auto",
+            scrollbarWidth: "thin",
           }}
         >
           {loading && !report ? (
@@ -388,8 +418,8 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                 <div
                   key={check.id}
                   style={{
-                    padding: "14px 16px",
-                    borderRadius: 12,
+                    padding: "10px 14px",
+                    borderRadius: 10,
                     background: "var(--raised)",
                     border: `1px solid ${
                       isWarning
@@ -400,7 +430,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                     }`,
                     display: "flex",
                     flexDirection: "column",
-                    gap: 6,
+                    gap: 4,
                   }}
                 >
                   <div
@@ -431,7 +461,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                       </span>
                       <span
                         style={{
-                          fontSize: 13.5,
+                          fontSize: 13,
                           fontWeight: 700,
                           color: "var(--ink)",
                         }}
@@ -456,9 +486,9 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                   <p
                     style={{
                       margin: "0 0 0 32px",
-                      fontSize: 12.5,
+                      fontSize: 12,
                       color: isWarning ? "#B45309" : isError ? "#B91C1C" : "var(--ink2)",
-                      lineHeight: 1.4,
+                      lineHeight: 1.35,
                     }}
                   >
                     {check.summary}
@@ -467,11 +497,11 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
                   {check.hint && (
                     <div
                       style={{
-                        margin: "4px 0 0 32px",
-                        fontSize: 11.5,
+                        margin: "3px 0 0 32px",
+                        fontSize: 11,
                         color: "var(--ink2)",
                         background: "rgba(0,0,0,0.03)",
-                        padding: "6px 10px",
+                        padding: "5px 9px",
                         borderRadius: 6,
                         borderLeft: `3px solid ${badgeColor}`,
                       }}
@@ -482,7 +512,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
 
                   {/* ACTION BUTTON */}
                   {check.action_type && (
-                    <div style={{ margin: "6px 0 0 32px" }}>
+                    <div style={{ margin: "4px 0 0 32px" }}>
                       {check.action_type === "open_docker" && (
                         <button
                           type="button"
@@ -613,7 +643,7 @@ export const PreflightCheckModal: React.FC<PreflightCheckModalProps> = ({
               cursor: "pointer",
             }}
           >
-            Continuar para o Playground ➔
+            {finalContinueLabel}
           </button>
         </div>
       </div>
