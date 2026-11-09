@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.11.0-alpha.9] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.5.2` -> `v1.5.3`)
+
+### Fixed (`fix`)
+- fix(config): ensure model sync works with empty env vars in clean CI
+
+---
+
 ## [2.11.0-alpha.8] - 2026-11-09
 
 **Macro-Funcionalidades atualizadas**: `platform` (`v1.5.1` -> `v1.5.2`), `scouts_studio` (`v1.1.0` -> `v1.1.1`)

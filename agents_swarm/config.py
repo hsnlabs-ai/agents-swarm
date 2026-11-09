@@ -230,10 +230,13 @@ class HiveSettings(BaseSettings):
                 self.ai_provider = "anthropic"
 
         # Bidirectional model synchronization (LLM_MODEL <-> GENAI_MODEL_FLASH)
-        if self.llm_model and self.genai_model_flash == "gemini-3.8-flash":
+        if self.llm_model and (
+            not self.genai_model_flash
+            or self.genai_model_flash in {"gemini-3.8-flash", "gemini-flash-latest"}
+        ):
             self.genai_model_flash = self.llm_model
         elif not self.llm_model:
-            self.llm_model = self.genai_model_flash
+            self.llm_model = self.genai_model_flash or "gemini-3.8-flash"
 
         # Adjust default model identifiers when switching to non-Gemini providers
         if self.ai_provider not in {"gemini_studio", "gemini", "local_simulation"}:
@@ -244,12 +247,21 @@ class HiveSettings(BaseSettings):
                 "openai_compatible": "gpt-4o-mini",
             }
             provider_default = default_by_provider.get(self.ai_provider, "gpt-4o-mini")
-            if self.genai_model_flash in {"gemini-3.8-flash", "gemini-flash-latest"}:
+            if not self.genai_model_flash or self.genai_model_flash in {
+                "gemini-3.8-flash",
+                "gemini-flash-latest",
+            }:
                 self.genai_model_flash = provider_default
                 self.llm_model = provider_default
-            if self.genai_model_pro in {"gemini-3.1-pro-preview", "gemini-pro-latest"}:
+            if not self.genai_model_pro or self.genai_model_pro in {
+                "gemini-3.1-pro-preview",
+                "gemini-pro-latest",
+            }:
                 self.genai_model_pro = self.genai_model_flash
-            if self.genai_model_flash_lite in {"gemini-3.5-flash-lite", "gemini-flash-lite-latest"}:
+            if not self.genai_model_flash_lite or self.genai_model_flash_lite in {
+                "gemini-3.5-flash-lite",
+                "gemini-flash-lite-latest",
+            }:
                 self.genai_model_flash_lite = self.genai_model_flash
 
         return self
