@@ -1861,80 +1861,80 @@ export const HiveWorkspace: React.FC = () => {
                 </div>
               </div>
             </nav>
-          </div>
 
-          <div className="hf-sidebar-bottom" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <button
-              type="button"
-              className="hf-sidebar-link"
-              title="System Diagnostics & Pre-flight"
-              onClick={() => {
-                setPreflightTriggerReason(null);
-                setShowPreflightModal(true);
-              }}
-              style={{ position: "relative" }}
-            >
-              <span className="hf-sidebar-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
-                </svg>
-              </span>
-              <span className="hf-sidebar-label">Diagnostics</span>
-              {preflightStatusBadge && (
-                <span
-                  title={
-                    preflightStatusBadge === "ok"
-                      ? "System 100% Healthy"
-                      : preflightStatusBadge === "warning"
-                      ? "Warnings Detected (e.g. Docker inactive)"
-                      : "Critical Errors Detected"
-                  }
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: "50%",
-                    backgroundColor:
+            <div className="hf-sidebar-bottom">
+              <button
+                type="button"
+                className="hf-sidebar-link"
+                title="System Diagnostics & Pre-flight"
+                onClick={() => {
+                  setPreflightTriggerReason(null);
+                  setShowPreflightModal(true);
+                }}
+                style={{ position: "relative" }}
+              >
+                <span className="hf-sidebar-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+                  </svg>
+                </span>
+                <span className="hf-sidebar-label">Diagnostics</span>
+                {preflightStatusBadge && (
+                  <span
+                    title={
                       preflightStatusBadge === "ok"
-                        ? "#10B981"
+                        ? "System 100% Healthy"
                         : preflightStatusBadge === "warning"
-                        ? "#F59E0B"
-                        : "#EF4444",
-                    marginLeft: "auto",
-                    boxShadow:
-                      preflightStatusBadge === "warning"
-                        ? "0 0 6px rgba(245, 158, 11, 0.6)"
-                        : undefined,
-                  }}
-                />
-              )}
-            </button>
+                        ? "Warnings Detected (e.g. Docker inactive)"
+                        : "Critical Errors Detected"
+                    }
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: "50%",
+                      backgroundColor:
+                        preflightStatusBadge === "ok"
+                          ? "#10B981"
+                          : preflightStatusBadge === "warning"
+                          ? "#F59E0B"
+                          : "#EF4444",
+                      marginLeft: "auto",
+                      boxShadow:
+                        preflightStatusBadge === "warning"
+                          ? "0 0 6px rgba(245, 158, 11, 0.6)"
+                          : undefined,
+                    }}
+                  />
+                )}
+              </button>
 
-            <button
-              type="button"
-              className={`hf-sidebar-link ${
-                route.macro === "settings" ? "is-active" : ""
-              }`}
-              onClick={() => navigate({ macro: "settings", sub: "onboarding" })}
-            >
-              <span className="hf-sidebar-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
-                  <circle
-                    cx="9"
-                    cy="9"
-                    r="2.4"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                  />
-                  <path
-                    d="M9 2.2V4M9 14V15.8M2.2 9H4M14 9H15.8M4.2 4.2L5.5 5.5M12.5 12.5L13.8 13.8M13.8 4.2L12.5 5.5M5.5 12.5L4.2 13.8"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </span>
-              <span className="hf-sidebar-label">Settings</span>
-            </button>
+              <button
+                type="button"
+                className={`hf-sidebar-link ${
+                  route.macro === "settings" ? "is-active" : ""
+                }`}
+                onClick={() => navigate({ macro: "settings", sub: "onboarding" })}
+              >
+                <span className="hf-sidebar-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+                    <circle
+                      cx="9"
+                      cy="9"
+                      r="2.4"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    />
+                    <path
+                      d="M9 2.2V4M9 14V15.8M2.2 9H4M14 9H15.8M4.2 4.2L5.5 5.5M12.5 12.5L13.8 13.8M13.8 4.2L12.5 5.5M5.5 12.5L4.2 13.8"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </span>
+                <span className="hf-sidebar-label">Settings</span>
+              </button>
+            </div>
           </div>
         </aside>
 

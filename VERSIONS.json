@@ -1,9 +1,9 @@
 {
-  "platform_version": "2.11.0-alpha.3",
+  "platform_version": "2.11.0-alpha.4",
   "updated_at": "2026-11-09",
   "modules": {
     "garden_ui": {
-      "version": "1.4.2",
+      "version": "1.4.3",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
