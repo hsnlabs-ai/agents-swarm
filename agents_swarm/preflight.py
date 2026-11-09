@@ -69,25 +69,25 @@ async def check_database(settings: HiveSettings) -> PreflightCheckItem:
         duration = round((time.monotonic() - t0) * 1000, 1)
         return PreflightCheckItem(
             id="database",
-            title="Banco de Dados (SQLite Honeycomb)",
+            title="Database (SQLite Honeycomb)",
             category="core",
             status="ok",
             is_critical=True,
-            summary="Operacional e gravável",
-            details=f"Arquivo: {db_path}",
+            summary="Operational and writable",
+            details=f"File: {db_path}",
             duration_ms=duration,
         )
     except Exception as exc:
         duration = round((time.monotonic() - t0) * 1000, 1)
         return PreflightCheckItem(
             id="database",
-            title="Banco de Dados (SQLite Honeycomb)",
+            title="Database (SQLite Honeycomb)",
             category="core",
             status="error",
             is_critical=True,
-            summary="Falha ao acessar banco de dados local",
+            summary="Failed to access local database",
             details=str(exc),
-            hint=f"Verifique as permissões de escrita na pasta {os.path.dirname(os.path.abspath(db_path))}",
+            hint=f"Check write permissions on folder {os.path.dirname(os.path.abspath(db_path))}",
             duration_ms=duration,
         )
 
@@ -99,31 +99,31 @@ async def check_environment(settings: HiveSettings) -> PreflightCheckItem:
     openai_key = getattr(settings, "openai_api_key", None) or os.getenv("OPENAI_API_KEY", "")
 
     has_key = bool(gemini_key.strip() or openai_key.strip())
-    masked = f"{gemini_key[:4]}...{gemini_key[-4:]}" if len(gemini_key) > 8 else "configurada"
+    masked = f"{gemini_key[:4]}...{gemini_key[-4:]}" if len(gemini_key) > 8 else "configured"
     duration = round((time.monotonic() - t0) * 1000, 1)
 
     if has_key:
         return PreflightCheckItem(
             id="credentials",
-            title="Credenciais de IA (.env)",
+            title="AI Credentials (.env)",
             category="core",
             status="ok",
             is_critical=False,
-            summary=f"Chave de API ativa ({provider}: {masked})",
-            details="Variáveis de ambiente validadas com sucesso.",
+            summary=f"Active API key ({provider}: {masked})",
+            details="Environment variables validated successfully.",
             duration_ms=duration,
         )
     else:
         return PreflightCheckItem(
             id="credentials",
-            title="Credenciais de IA (.env)",
+            title="AI Credentials (.env)",
             category="core",
             status="warning",
             is_critical=False,
-            summary="Nenhuma chave de IA detectada (modo Simulado ativo)",
-            hint="Adicione GEMINI_API_KEY no arquivo .env ou configure nas Configurações da Colmeia.",
+            summary="No AI API key detected (Simulated mode active)",
+            hint="Add GEMINI_API_KEY to your .env file or configure under Hive Settings.",
             action_type="open_settings",
-            action_label="Abrir Configurações",
+            action_label="Open Settings",
             duration_ms=duration,
         )
 
@@ -143,8 +143,8 @@ async def check_docker() -> tuple[PreflightCheckItem, bool]:
                 category="observability",
                 status="warning",
                 is_critical=False,
-                summary="Docker não está instalado no sistema.",
-                hint="Instale o Docker Desktop (ou OrbStack) para executar o Langfuse localmente.",
+                summary="Docker is not installed on this system.",
+                hint="Install Docker Desktop (or OrbStack) to run Langfuse locally.",
                 duration_ms=duration,
             ),
             False,
@@ -163,7 +163,7 @@ async def check_docker() -> tuple[PreflightCheckItem, bool]:
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=2.0)
             if proc.returncode == 0:
-                version = stdout.decode().strip() or "ativo"
+                version = stdout.decode().strip() or "active"
                 duration = round((time.monotonic() - t0) * 1000, 1)
                 return (
                     PreflightCheckItem(
@@ -172,8 +172,8 @@ async def check_docker() -> tuple[PreflightCheckItem, bool]:
                         category="observability",
                         status="ok",
                         is_critical=False,
-                        summary=f"Docker Desktop operacional (v{version})",
-                        details="Daemon do Docker respondendo a comandos da API.",
+                        summary=f"Docker Desktop operational (v{version})",
+                        details="Docker daemon responding to API commands.",
                         duration_ms=duration,
                     ),
                     True,
@@ -186,9 +186,9 @@ async def check_docker() -> tuple[PreflightCheckItem, bool]:
 
     duration = round((time.monotonic() - t0) * 1000, 1)
     hint_msg = (
-        "O aplicativo Docker Desktop está fechado. Abra-o no macOS para habilitar o Langfuse."
+        "Docker Desktop application is closed. Launch it on macOS to enable Langfuse."
         if mac_app_exists
-        else "Inicie o daemon do Docker para usar containers locais."
+        else "Start Docker daemon to use local containers."
     )
     return (
         PreflightCheckItem(
@@ -197,10 +197,10 @@ async def check_docker() -> tuple[PreflightCheckItem, bool]:
             category="observability",
             status="warning",
             is_critical=False,
-            summary="Docker Desktop inativo no computador.",
+            summary="Docker Desktop inactive on host machine.",
             hint=hint_msg,
             action_type="open_docker" if mac_app_exists else None,
-            action_label="Abrir Docker Desktop" if mac_app_exists else None,
+            action_label="Open Docker Desktop" if mac_app_exists else None,
             duration_ms=duration,
         ),
         False,
@@ -219,11 +219,11 @@ async def check_langfuse(docker_running: bool, settings: HiveSettings) -> Prefli
             category="observability",
             status="warning",
             is_critical=False,
-            summary="Indisponível (requer Docker ativo).",
-            hint="O Langfuse roda em um container Docker local. Inicie o Docker Desktop primeiro.",
+            summary="Unavailable (requires active Docker engine).",
+            hint="Langfuse runs inside a local Docker container. Start Docker Desktop first.",
             action_type="open_docker",
-            action_label="Abrir Docker Desktop",
-            details="Host configurado: " + host,
+            action_label="Open Docker Desktop",
+            details="Configured host: " + host,
             duration_ms=duration,
         )
 
@@ -239,10 +239,10 @@ async def check_langfuse(docker_running: bool, settings: HiveSettings) -> Prefli
                     category="observability",
                     status="ok",
                     is_critical=False,
-                    summary="Operacional e pronto para rastreamento.",
+                    summary="Operational and ready for tracing.",
                     details=f"URL: {host}",
                     action_type="open_url",
-                    action_label="Abrir Langfuse UI",
+                    action_label="Open Langfuse UI",
                     action_payload=host,
                     duration_ms=duration,
                 )
@@ -256,12 +256,12 @@ async def check_langfuse(docker_running: bool, settings: HiveSettings) -> Prefli
         category="observability",
         status="warning",
         is_critical=False,
-        summary="Container do Langfuse está parado.",
-        hint="O Docker está rodando, mas o container do Langfuse na porta :3030 não foi iniciado.",
+        summary="Langfuse container is stopped.",
+        hint="Docker is running, but Langfuse container on port :3030 has not been started.",
         action_type="start_langfuse",
-        action_label="Iniciar Langfuse (Docker)",
+        action_label="Start Langfuse (Docker)",
         action_payload="docker compose -f docker-compose.langfuse.yml up -d",
-        details="Host configurado: " + host,
+        details="Configured host: " + host,
         duration_ms=duration,
     )
 
@@ -282,7 +282,7 @@ async def check_whatsapp_bridge(settings: HiveSettings) -> PreflightCheckItem:
                     category="network",
                     status="ok",
                     is_critical=False,
-                    summary=f"Conectado ({connected} sessões ativas)",
+                    summary=f"Connected ({connected} active sessions)",
                     details=f"URL: {bridge_url}",
                     duration_ms=duration,
                 )
@@ -296,8 +296,8 @@ async def check_whatsapp_bridge(settings: HiveSettings) -> PreflightCheckItem:
         category="network",
         status="info",
         is_critical=False,
-        summary="Bridge local não detectado (modo Simulado ativo).",
-        hint="Necessário apenas para testes com WhatsApp real via Baileys/WAHA.",
+        summary="Local bridge not detected (Simulated mode active).",
+        hint="Only required for real WhatsApp testing via Baileys/WAHA.",
         details=f"URL: {bridge_url}",
         duration_ms=duration,
     )
@@ -348,16 +348,16 @@ async def execute_preflight_action(action: str, root_dir: str | None = None) -> 
                 subprocess.Popen(["open", "-a", "Docker"])
                 return {
                     "ok": True,
-                    "message": "Comando enviado: Docker Desktop está sendo inicializado no macOS.",
+                    "message": "Command dispatched: Docker Desktop is launching on macOS.",
                 }
             except Exception as e:
-                return {"ok": False, "message": f"Erro ao abrir Docker Desktop: {e}"}
-        return {"ok": False, "message": "Abertura automática de app suportada no macOS."}
+                return {"ok": False, "message": f"Error launching Docker Desktop: {e}"}
+        return {"ok": False, "message": "Automated app launch supported on macOS."}
 
     elif action == "start_langfuse":
         compose_file = os.path.join(root_dir, "docker-compose.langfuse.yml")
         if not os.path.exists(compose_file):
-            return {"ok": False, "message": f"Arquivo não encontrado: {compose_file}"}
+            return {"ok": False, "message": f"File not found: {compose_file}"}
 
         docker_bin = shutil.which("docker") or "docker"
         try:
@@ -375,18 +375,18 @@ async def execute_preflight_action(action: str, root_dir: str | None = None) -> 
             if proc.returncode == 0:
                 return {
                     "ok": True,
-                    "message": "Containers do Langfuse iniciados com sucesso na porta :3030.",
+                    "message": "Langfuse containers started successfully on port :3030.",
                 }
             return {
                 "ok": False,
-                "message": f"Falha ao iniciar Langfuse: {stderr.decode().strip()}",
+                "message": f"Failed to start Langfuse: {stderr.decode().strip()}",
             }
         except asyncio.TimeoutError:
-            return {"ok": False, "message": "Timeout ao executar docker compose."}
+            return {"ok": False, "message": "Timeout executing docker compose."}
         except Exception as e:
-            return {"ok": False, "message": f"Erro ao iniciar Langfuse: {e}"}
+            return {"ok": False, "message": f"Error starting Langfuse: {e}"}
 
-    return {"ok": False, "message": f"Ação desconhecida: {action}"}
+    return {"ok": False, "message": f"Unknown action: {action}"}
 
 
 def print_cli_report(report: PreflightReport) -> None:
@@ -407,26 +407,26 @@ def print_cli_report(report: PreflightReport) -> None:
         if c.status == "ok":
             icon = f"{green}✔ OK     {reset}"
         elif c.status == "warning":
-            icon = f"{yellow}▲ AVISO  {reset}"
+            icon = f"{yellow}▲ WARNING{reset}"
         elif c.status == "info":
             icon = f"{cyan}ℹ INFO   {reset}"
         else:
-            icon = f"{red}✖ ERRO   {reset}"
+            icon = f"{red}✖ ERROR  {reset}"
 
         time_str = f"{dim}({c.duration_ms:.0f}ms){reset}" if c.duration_ms else ""
         print(f" {bold}[{i}/{report.total_count}]{reset} {icon} {bold}{c.title:<35}{reset} {time_str}")
         print(f"       {dim}↳ {c.summary}{reset}")
         if c.hint:
-            print(f"       {yellow}💡 Sugestão: {c.hint}{reset}")
+            print(f"       {yellow}💡 Suggestion: {c.hint}{reset}")
 
     print(f"\n{dim}{'─' * 70}{reset}")
     if report.healthy and not report.has_warnings:
-        print(f" {green}{bold}✔ Todos os subsistemas operacionais ({report.passed_count}/{report.total_count}). Inicializando...{reset}\n")
+        print(f" {green}{bold}✔ All subsystems operational ({report.passed_count}/{report.total_count}). Initializing...{reset}\n")
     elif report.healthy:
-        print(f" {yellow}{bold}▲ Inicialização liberada com avisos ({report.passed_count}/{report.total_count} perfeitos).{reset}")
-        print(f"   {dim}Os avisos acima não impedem a execução geral do Swarm.{reset}\n")
+        print(f" {yellow}{bold}▲ Startup allowed with warnings ({report.passed_count}/{report.total_count} passed).{reset}")
+        print(f"   {dim}The warnings above do not block general Swarm execution.{reset}\n")
     else:
-        print(f" {red}{bold}✖ Falhas críticas detectadas. Corrija os erros acima para continuar.{reset}\n")
+        print(f" {red}{bold}✖ Critical failures detected. Resolve errors above to continue.{reset}\n")
 
 
 if __name__ == "__main__":

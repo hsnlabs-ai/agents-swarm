@@ -1,9 +1,9 @@
 {
-  "platform_version": "1.29.0-playground.2",
+  "platform_version": "1.30.0-playground.1",
   "updated_at": "2026-11-09",
   "modules": {
     "garden_ui": {
-      "version": "1.4.1",
+      "version": "1.5.0",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-08"
     },
     "platform": {
-      "version": "1.5.0",
+      "version": "1.6.0",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",
