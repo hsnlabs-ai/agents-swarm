@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agents-swarm"
-version = "1.30.0-playground.1"
+version = "1.30.0-playground.2"
 description = "Autonomous Agents Swarm for surface agentic-observability and behavioral diagnosis."
 readme = "README.md"
 requires-python = ">=3.11"

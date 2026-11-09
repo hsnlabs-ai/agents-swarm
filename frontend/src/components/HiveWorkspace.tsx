@@ -2063,24 +2063,8 @@ export const HiveWorkspace: React.FC = () => {
       null
     : null;
 
-  const editionDisplayName = "Agents Swarm Playground";
-
   return (
     <div className="hf-app-window" data-chrome="paper">
-      {/* ====================================================================
-          MINIMALIST WINDOW TITLEBAR
-          ==================================================================== */}
-      <header className="hf-titlebar">
-        <div className="hf-titlebar-left">
-          <div className="hf-traffic-lights" aria-hidden="true">
-            <span className="hf-dot close" />
-            <span className="hf-dot min" />
-            <span className="hf-dot max" />
-          </div>
-          <span className="hf-window-context">{editionDisplayName}</span>
-        </div>
-      </header>
-
       {/* ====================================================================
           BODY: 2 MACRO MENUS (HIVE + GARDENS)
           ==================================================================== */}

@@ -1132,21 +1132,49 @@ export const SpatialCanvasPreview: React.FC<{
   return (
     <div className="hf-app-window" data-chrome="paper">
       {/* BARRA DE TOPO DO MODO DE DESIGN */}
-      <header className="hf-titlebar">
-        <div className="hf-titlebar-left">
-          <div className="hf-traffic-lights" aria-hidden="true">
-            <span className="hf-dot close" />
-            <span className="hf-dot min" />
-            <span className="hf-dot max" />
-          </div>
-          <span className="hf-window-context">
+      <header
+        style={{
+          height: 42,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "0 18px",
+          borderBottom: "1px solid var(--line)",
+          background: "var(--card)",
+          userSelect: "none",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--ink2)" }}>
             Modo Design · Protótipo Espacial Pixel Art (SpatialCanvasPreview)
           </span>
         </div>
 
-        <div className="hf-titlebar-right" style={{ display: "flex", gap: 10 }}>
-          <span className="hf-status-badge">
-            <span className="hf-live-dot" />9 agentes simulados · Canvas 2D 60fps
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              fontSize: 12,
+              fontWeight: 500,
+              color: "var(--ink2)",
+              background: "var(--paper)",
+              padding: "4px 12px",
+              borderRadius: 999,
+              boxShadow: "inset 0 0 0 1px var(--line)",
+            }}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 999,
+                background: "var(--agent)",
+                display: "inline-block",
+              }}
+            />
+            9 agentes simulados · Canvas 2D 60fps
           </span>
           {onBackToProduction && (
             <button

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.30.0-playground.2] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.5.0` -> `v1.5.1`)
+
+### Fixed (`fix`)
+- fix(ui): remove duplicate mockup macbook titlebar and traffic lights
+
+---
+
 ## [1.30.0-playground.1] - 2026-11-09
 
 **Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.4.1` -> `v1.5.0`), `platform` (`v1.5.0` -> `v1.6.0`)
