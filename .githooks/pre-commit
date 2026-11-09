@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Agents Swarm — Pre-Commit Deterministic CI Parity Guardrail
+#
+# Validates code quality and CI parity locally BEFORE any commit can be created:
+# 1. Dependency resolution against PyPI (uv pip compile)
+# 2. Ruff linter & import sorting (ruff check)
+# 3. Offline pytest suite (pytest -q)
+# ==============================================================================
+set -euo pipefail
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+
+ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$ROOT_DIR"
+
+echo "🛡️  [Pre-Commit Gate] Verificando integridade e paridade com CI..."
+
+# 1. Check Python dependencies resolution via uv
+if command -v uv >/dev/null 2>&1; then
+  echo "📦 [1/3] Validando resolução de dependências com uv..."
+  TMP_REQS="$(mktemp /tmp/swarm_precommit_reqs.XXXXXX)"
+  if ! uv pip compile pyproject.toml --extra dev -o "$TMP_REQS" -q 2>&1; then
+    rm -f "$TMP_REQS"
+    echo "❌ [FALHA] pyproject.toml contém dependências inválidas ou não encontradas no registry PyPI!" >&2
+    echo "💡 Corrija as dependências antes de commitar." >&2
+    exit 1
+  fi
+  rm -f "$TMP_REQS"
+
+  # 2. Ruff Linter & Formatting
+  echo "🔍 [2/3] Verificando lint e ordenação de imports (Ruff)..."
+  if ! uv run ruff check agents_swarm tests; then
+    echo "❌ [FALHA] Ruff encontrou violações de lint ou imports desordenados!" >&2
+    echo "💡 Execute 'uv run ruff check --fix agents_swarm tests' para corrigir automaticamente." >&2
+    exit 1
+  fi
+
+  # 3. Pytest suite
+  echo "🧪 [3/3] Executando suíte de testes (Pytest)..."
+  if ! AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED uv run pytest -q; then
+    echo "❌ [FALHA] A suíte de testes quebrou! Abortando commit." >&2
+    exit 1
+  fi
+else
+  echo "⚠️  [AVISO] uv não encontrado no PATH. Pulando checagem estrita de pré-commit."
+fi
+
+echo "✅ [Pre-Commit Gate] Todas as verificações passaram com sucesso!"
+exit 0
