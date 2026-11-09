@@ -1,208 +1,158 @@
 # Arquitetura e fluxos do Agents Swarm
 
-Referência para desenvolvimento e operação, baseada no código da versão `2.12.0-alpha.2` (`4df0f879`). O Agents Swarm conduz sondagens conversacionais, registra as interações por alvo e usa as respostas observadas para inferir capacidades, rotas e barreiras do agente investigado.
+Referência da linha Alpha baseada no código de `2.12.0-alpha.3` (`ccaa077`). O Agents Swarm organiza sondagens de agentes conversacionais por **Garden**. Cada Garden associa um alvo a frentes de investigação, chamadas de **Flores** na interface. A **Queen** coordena missões e campanhas, as **Scouts** executam sondagens e o **Inspector** infere um grafo do alvo a partir dos turnos observados.
 
-## 1. Arquitetura
+## 1. Topologia e fronteiras
 
 ```mermaid
 flowchart LR
-    operator["Operador no navegador ou app macOS"]
-    target["Agente alvo no WhatsApp"]
-    provider["Provedor de LLM"]
+    operator["Operador local"]
+    whatsapp["Alvo no WhatsApp"]
+    model["Provedor de LLM"]
 
     subgraph stable["Stable macOS · LaunchAgents"]
-        ui["React / Vite preview · :5173"]
-        api["FastAPI / Uvicorn · :8090"]
-        preflight["Preflight · Diagnostics"]
-        queen["Queen · missões e campanhas"]
-        scout["Scout Runtime · LangGraph"]
-        inspector["Inspector · diagnóstico"]
-        llm["Gateway LLM · API compatível com OpenAI"]
+        ui["React e Vite preview · :5173"]
+        api["FastAPI · :8090"]
+        queen["Queen"]
+        scout["Scout · LangGraph"]
+        inspector["Inspector"]
         transport["Transporte híbrido"]
-        simulated["Simulador local"]
-        bridge["Bridge Node.js / Baileys · :3001"]
+        bridge["Bridge Baileys · :3001"]
+        sim["Simulador local"]
     end
 
-    subgraph vault["Cofre Stable · ~/.agents-swarm/"]
-        settings[".env"]
-        ledger[("Honeycomb · SQLite WAL")]
-        sessions[("Sessões WhatsApp")]
+    subgraph vault["Cofre · ~/.agents-swarm"]
+        config[".env"]
+        db[("Honeycomb · SQLite WAL")]
+        sessions[("Credenciais de sessões")]
     end
 
     subgraph dev["Desenvolvimento"]
         devui["Vite · :5174"]
-        devapi["FastAPI com reload · :8091"]
+        devapi["FastAPI · :8091"]
         devdb[("SQLite Dev")]
     end
 
-    subgraph telemetry["Compose de observabilidade"]
-        langfuse["Langfuse · :3030"]
-        traces[("PostgreSQL · traces")]
-    end
-
+    lf["Langfuse opcional · :3030"]
     operator --> ui
-    ui <-->|"REST, WebSocket e Studio"| api
-    api --> preflight
-    preflight --> ledger
-    preflight --> bridge
-    preflight -.->|"Verifica disponibilidade"| langfuse
+    ui <-->|"REST e WebSocket"| api
     api --> queen --> scout
-    api -->|"Sondagem manual"| transport
+    api -->|Manual| transport
     scout --> transport
-    queen --> llm
-    scout --> llm --> provider
-    api -.->|"Trace da sondagem manual"| langfuse
-    scout -.->|"Trace do turno"| langfuse
-    llm -.->|"Geração e tokens"| langfuse
-    langfuse --> traces
-    transport --> simulated
-    transport -->|"API compatível com WAHA"| bridge
-    bridge <--> target
+    scout -->|"Gateway LLM"| model
+    transport --> sim
+    transport --> bridge <--> whatsapp
     bridge <--> sessions
-    settings --> api
-    api <--> ledger
-    scout --> ledger
-    queen --> inspector
-    api --> inspector <--> ledger
+    api --> inspector <--> db
+    api <--> db
+    scout --> db
+    config --> api
+    api -.->|Telemetria| lf
+    scout -.->|Telemetria| lf
     devui <--> devapi <--> devdb
-    devapi -.->|"Pode compartilhar o bridge Stable"| bridge
-    settings -.->|"Configuração compartilhada por start_dev.sh"| devapi
+    devapi -.->|Bridge compartilhado| bridge
+    config -.-> devapi
 ```
 
-- **Interface e API.** A SPA usa as rotas `/gardens/{garden_id}` e `/settings/{aba}`. No macOS, o Vite serve o build e encaminha `/api`, `/ws/hive`, `/studio` e `/assets` ao FastAPI. O FastAPI também pode servir o build diretamente, com fallback da SPA para rotas de navegação e erro JSON para caminhos desconhecidos sob `/api` e `/ws`. [Rotas da interface](../frontend/src/utils/routing.ts), [proxy Vite](../frontend/vite.config.ts), [servidor FastAPI](../agents_swarm/server/app.py).
-- **Estado.** O Honeycomb mantém Gardens, Scouts, missões, turnos, tarefas, chaves de idempotência, histórico e grafo inferido. O ledger usa WAL e serializa as escritas na aplicação. Na Stable, o banco fica em `~/.agents-swarm/data/honeycomb.sqlite3`. O cofre também guarda `.env`, sessões, logs e backups. O Dev tem banco próprio, mas `start_dev.sh` aponta para o `.env` do cofre e para o bridge `:3001`. Use configuração simulada ou um bridge separado quando precisar isolar os envios. [Esquema SQLite](../agents_swarm/honeycomb/schema.sql), [protocolo Honeycomb](honeycomb/SPECIFICATION.md), [launcher Dev](../scripts/start_dev.sh).
-- **Integrações.** O gateway usa HTTP compatível com OpenAI para chamadas de modelo e admite configuração local ou fallback. O Inspector agrupa turnos por latência e evidência, estima dimensões diagnósticas e grava o grafo inferido do alvo. [Gateway](../agents_swarm/genai_client.py), [Inspector](../agents_swarm/inspector/analyzer.py).
-- **Telemetria.** O Langfuse roda em um Compose independente, com PostgreSQL e porta `:3030` no host. Com a captura ativa, o Swarm tenta enviar traces de turnos e gerações sem bloquear a operação se a telemetria falhar. O Honeycomb guarda `trace_id` e `trace_url` no turno. A URL pode existir mesmo que a ingestão falhe ou esteja desabilitada. Os traces podem ser marcados como públicos e conter entradas e respostas. [Observabilidade](../agents_swarm/observability.py), [Compose do Langfuse](../docker-compose.langfuse.yml), [operação do Langfuse](MACOS_24x7_OPERATIONS_GUIDE.md#8-diagnostics-e-langfuse).
-- **Studio e Docker.** O Studio pode iniciar um daemon LangGraph local em `:2024` e abrir a interface embutida em `/studio/thread`. Seu runtime usa transporte simulado. No Compose, o FastAPI serve a SPA e a API em `:8090`, o bridge roda em `:3001` e os dados e sessões usam volumes. O build do backend está pendente neste checkout porque o Dockerfile copia e instala pacotes de um diretório `packages/` ausente. [Entrada do Studio](../agents_swarm/scouts/studio_entry.py), [Compose](../docker-compose.yml), [Dockerfile](../Dockerfile).
+| Ambiente | Papel e estado |
+| --- | --- |
+| Stable macOS | O aplicativo Alpha abre a SPA em `:5173`. O Vite encaminha `/api`, `/ws/hive`, `/studio` e `/assets` ao FastAPI. Os LaunchAgents usam código em `~/Apps/agents-swarm-stable`. O banco, a configuração e as sessões ficam no cofre externo. |
+| Dev | O launcher usa `:5174` e `:8091` com um banco próprio. Ele aponta para o bridge `:3001` e para o `.env` do cofre. Ensaios que exigem isolamento de envio precisam de configuração e bridge próprios ou transporte simulado. |
+| Docker Compose principal | O FastAPI serve a SPA e a API em `:8090`, com bridge em `:3001` e volumes próprios. O Dockerfile atual copia o diretório ausente `packages/`, o que bloqueia um build limpo do backend. |
+| Studio e Langfuse | O Studio pode abrir o daemon local em `:2024` e usa transporte simulado. O Langfuse tem Compose separado, publica `:3030` e usa PostgreSQL para telemetria. |
 
-## 2. Diagnostics, onboarding e sincronização
+A topologia do piloto é a Stable local. Na revisão, o Docker ativo informou `2.0.0-alpha.4` pela API, enquanto o código em análise é da linha `2.12.0`. A presença do container em `:8090` evidencia ocupação da porta, mas é uma execução de outra versão. [Proxy Vite](../frontend/vite.config.ts), [launcher Dev](../scripts/start_dev.sh), [Compose principal](../docker-compose.yml), [Dockerfile](../Dockerfile), [entrada do Studio](../agents_swarm/scouts/studio_entry.py), [Compose do Langfuse](../docker-compose.langfuse.yml).
+
+## 2. Inicialização, configuração e pareamento
 
 ```mermaid
 sequenceDiagram
     actor Op as Operador
-    participant UI as Interface React
+    participant UI as Interface
     participant API as FastAPI
+    participant DB as Honeycomb
     participant Bridge as Bridge Baileys
     participant WA as WhatsApp
-    participant Vault as Sessões no cofre
-    participant DB as Honeycomb
 
-    opt Abertura do workspace ou do Diagnostics
-        UI->>API: GET /api/v1/system/preflight
-        API->>DB: Abre SQLite e executa SELECT 1
-        API->>Bridge: Consulta /health
-        Note over UI,API: Também verifica credenciais, Docker e Langfuse
-        API-->>UI: Estado por dependência
+    API->>DB: Inicializa o esquema e restaura configurações salvas
+    opt Standalone detecta sinais de calibração legada
+        API->>DB: Executa reset e recria o Garden base
     end
-    opt Inicialização do bridge
-        Bridge->>Vault: Procura sessões com creds.json
-        Bridge->>WA: Tenta restabelecer sessões salvas
-    end
-    Op->>UI: Seleciona a Scout e solicita conexão
-    UI->>API: POST de conexão da Scout
-    API->>Bridge: Inicia ou consulta a sessão vinculada
-    alt Sessão já conectada
-        Bridge-->>API: WORKING
-    else Sessão exige pareamento
-        Bridge-->>API: SCAN_QR_CODE e QR
-        API-->>UI: QR_READY e QR
-        Op->>WA: Escaneia o QR com a conta da Scout
-        WA-->>Bridge: Confirma a conexão
-        Bridge->>Vault: Persiste as credenciais da sessão
-        UI->>API: GET de status da Scout
-        API->>Bridge: Consulta a sessão
-        Bridge-->>API: WORKING
-    end
-    API->>DB: Atualiza o vínculo Scout e sessão
-    API-->>UI: CONNECTED
+    API->>Bridge: Reconcilia o estado quando aplicável
+    Bridge->>WA: Tenta restaurar as sessões salvas no boot
     UI->>API: Abre /ws/hive
-    API->>DB: Lê o snapshot
     API-->>UI: SNAPSHOT_SYNC e eventos do ledger
+    UI->>API: GET /api/v1/system/preflight
+    API-->>UI: Resultado individual dos checks
+    opt Pareamento de uma Scout pelo operador
+        Op->>UI: Solicita conexão da Scout
+        UI->>API: POST de conexão da Scout
+        API->>Bridge: Resolve a sessão e inicia o pareamento
+        Bridge-->>API: QR ou estado da sessão
+        API-->>UI: QR da sessão a parear
+        Op->>WA: Escaneia o QR em Linked Devices
+        WA-->>Bridge: Confirma conexão e atualiza credenciais
+        UI->>API: Consulta o estado da Scout
+        API->>DB: Reconcilia Scout e sessão
+    end
 ```
 
-O menu **Diagnostics** exibe o resultado dos cinco checks. A interface também pode abrir o painel ao detectar um alerta na primeira consulta da sessão. O relatório considera crítico o erro do SQLite. Alertas de credenciais ou Langfuse e a ausência do bridge podem coexistir com `healthy: true`. As ações do painel para abrir o Docker ou subir o Langfuse são chamadas separadas. [Verificações de preflight](../agents_swarm/preflight.py), [painel Diagnostics](../frontend/src/components/PreflightCheckModal.tsx).
+- **Configuração efetiva.** O backend carrega o ambiente do processo e o arquivo apontado por `HIVE_ENV_FILE`, cujo padrão é `.env`. Depois restaura campos de `hive_config.settings_json`, como provedor, modelo, bridge e destino. A reconciliação de uma sessão conectada também pode alterar o modo de transporte em memória. Conferir o estado efetivo é parte da verificação de cada ambiente. [Configuração](../agents_swarm/config.py), [inicialização e settings](../agents_swarm/server/app.py).
+- **Estado no boot.** No servidor standalone, os critérios atuais de calibração incluem contagem acima de dez Scouts e marcas legadas em personas ou turnos. Ao acioná-los, o reset apaga tabelas de Gardens, missões, turnos e outros registros, antes de recriar o estado base. O procedimento precisa ser corrigido antes de carregar dados persistidos do piloto. [Inicialização](../agents_swarm/server/app.py), [reset do Honeycomb](../agents_swarm/honeycomb/ledger.py).
+- **Diagnostics.** O painel consulta SQLite, presença de credenciais, Docker, Langfuse e bridge. `healthy` depende de erro crítico no banco. A sessão dedicada, a chamada ao provedor e a recepção de traces precisam de evidências próprias. Ações como iniciar o Langfuse usam uma rota administrativa separada. [Preflight](../agents_swarm/preflight.py), [onboarding](../SETUP_ONBOARDING_GUIDE.md).
 
-Os endpoints de conexão e consulta são `POST /api/onboarding/whatsapp/{scout_id}/connect` e `GET /api/onboarding/whatsapp/{scout_id}/status`. A UI pode abrir o WebSocket antes do pareamento. Ela também carrega `/api/hive/snapshot` e reconecta o WebSocket após uma queda. As rotas de status e snapshot podem reconciliar o estado local com as sessões do bridge. [Onboarding no FastAPI](../agents_swarm/server/app.py), [bridge e restauração](../whatsapp_bridge/server.mjs), [hook da interface](../frontend/src/hooks/useHiveSocket.ts).
-
-## 3. Sondagem, evidência e diagnóstico
+## 3. Sondagem e evidência persistida
 
 ```mermaid
 sequenceDiagram
-    actor Op as Operador ou cliente da API
+    actor Op as Operador
     participant API as FastAPI
-    participant Queen as Queen
-    participant Scout as Scout LangGraph
-    participant T as Transporte híbrido
-    participant LF as Langfuse
+    participant Run as Handler manual ou Scout
+    participant T as Transporte
     participant DB as Honeycomb
     participant I as Inspector
-    participant UI as Interface React
+    participant UI as Interface
 
-    alt Sondagem manual de uma frente
-        Op->>API: POST stage-probe ou test-target
-        API->>DB: Resolve Garden, Scout e tarefa
-        API->>T: Envia a mensagem da sondagem
-        T-->>API: Resposta real, timeout ou simulação
-        opt Telemetria ativa
-            API--)LF: Enfileira trace com estimativa de tokens
-        end
-        API->>DB: Grava turno com trace_id e atualiza a frente
-        API->>I: Atualiza o diagnóstico do Garden
-    else Campanha ou passo da Queen
-        Op->>API: POST campaign/start ou campaign/step
-        API->>Queen: Inicia campanha ou despacha um passo
-        Queen->>DB: Seleciona a Scout e registra a missão
-        Queen->>Scout: Executa um turno do grafo
-        opt Telemetria ativa
-            Scout--)LF: Inicia trace do turno e registra spans ao longo da execução
-        end
-        Scout->>DB: Reivindica tarefa e verifica idempotência
-        opt Turno elegível para envio
-            Scout->>T: Despacha a sonda
-            T-->>Scout: Resposta real, timeout ou simulação
-            Scout->>Scout: Classifica a evidência e avalia o objetivo
-            Scout->>DB: Grava turno com trace_id e atualiza o Garden
-        end
-        Queen->>I: Solicita o diagnóstico após a missão
+    Op->>API: Solicita sondagem ou campanha
+    alt Sondagem manual
+        API->>Run: Resolve Garden, frente, Scout e tarefa
+    else Campanha
+        API->>Run: Queen cria missão e executa turno LangGraph
     end
+    Run->>T: Tenta despachar a sondagem
+    alt Caminho real
+        T-->>Run: Resposta do chat ou marcador de espera
+    else Caminho simulado
+        T-->>Run: Resposta gerada localmente
+    end
+    Run->>DB: Persiste o turno e atualiza a evidência da frente
+    Note over Run,DB: O turno pode guardar trace_id e trace_url
+    Run->>I: Solicita diagnóstico a partir dos turnos
     I->>DB: Grava nós e arestas inferidos
-    DB-->>API: Eventos do ledger
-    API-->>UI: Eventos via WebSocket e snapshots em novas consultas
+    DB-->>API: Publica eventos e disponibiliza snapshot
+    API-->>UI: Entrega eventos e consultas de estado
 ```
 
-- **Sondagem manual.** `POST /api/gardens/{garden_id}/stage-probe` e `POST /api/onboarding/test-target` compartilham o handler legado de `/api/onboarding/test-lu`. O handler seleciona a frente e a Scout, despacha pelo transporte e classifica a resposta antes de aplicar a evidência à frente. A missão e o turno são gravados antes da classificação. [Rotas de sondagem](../agents_swarm/server/app.py).
-- **Contagem de tokens.** Nas chamadas de geração, o gateway registra os tokens de entrada, saída e total reportados em `usage` pelo provedor, quando disponíveis. A sondagem manual calcula estimativas pelo comprimento da mensagem e da resposta e pode enviá-las no evento `probe:*`. Para auditoria de consumo do provedor, use as medições do gateway. [Gateway](../agents_swarm/genai_client.py), [sondagem manual](../agents_swarm/server/app.py).
-- **Campanha.** `POST /api/queen/campaign/start` inicia ondas sequenciais. `POST /api/queen/campaign/step` pede uma missão de um turno do grafo. O grafo pode encerrar cedo por idempotência e pode interagir com um menu nativo, portanto o orçamento de turnos difere de um limite de mensagens no bridge. Nesta revisão, a Queen tenta aguardar o cálculo de progresso passando o ID do alvo, enquanto o ledger espera um `GardenRecord` e retorna o resultado de forma síncrona. Essa incompatibilidade pode interromper a campanha após o despacho. [Queen](../agents_swarm/queen/controller.py), [grafo da Scout](../agents_swarm/scouts/graph.py), [ledger](../agents_swarm/honeycomb/ledger.py).
-- **Transporte e evidência.** No caminho real, o bridge envia pelo WhatsApp e o backend busca novas mensagens do chat em uma janela de até 26 segundos. O transporte admite simulação e pode devolver um marcador de entrega sem resposta. Confirme o conteúdo e a origem da resposta antes de contabilizar o turno como evidência. O WebSocket encaminha eventos do ledger, enquanto a UI também consulta snapshots para atualizar a visão completa. [Transporte](../agents_swarm/bridge/whatsapp_client.py), [critérios para testar a Stable](PLANO_DE_MELHORIAS_EM_PRODUCAO.md).
+- **Entradas.** A sondagem manual usa `POST /api/gardens/{garden_id}/stage-probe` ou os aliases de onboarding. A Queen usa `campaign/start` ou `campaign/step` e delega ao LangGraph. A seleção manual atual pode recorrer a outra Scout ou sessão e admitir fallback simulado. Em modo real, um alias como `sandbox` pode resolver para o número configurado. [Rotas](../agents_swarm/server/app.py), [Queen](../agents_swarm/queen/controller.py), [transporte](../agents_swarm/bridge/whatsapp_client.py).
+- **Resposta.** O caminho real envia pelo bridge e procura respostas novas do chat, com janela nominal de 26 segundos. Marcadores de entrega ou espera podem chegar ao ledger sem resposta do alvo. O Inspector usa os turnos para inferir estados. A comprovação de entrega para o piloto exige correlação com o bridge e com a resposta do alvo controlado. [Transporte](../agents_swarm/bridge/whatsapp_client.py), [Inspector](../agents_swarm/inspector/analyzer.py).
+- **Traces.** Quando ativa, a telemetria tenta enviar dados sem interromper o fluxo em caso de falha. O gateway registra tokens reportados pelo provedor quando disponíveis. A sondagem manual estima tokens pelo comprimento das mensagens. Um `trace_id` ou link persistido pode existir mesmo sem ingestão. O código marca traces como públicos e pode incluir prompts e respostas. [Gateway](../agents_swarm/genai_client.py), [telemetria](../agents_swarm/observability.py).
+- **Acesso.** `HIVE_API_KEY` protege as rotas HTTP sob `/api/` quando configurada, com exceções para saúde e versão. O WebSocket atual aceita a conexão e envia o snapshot sem validar a chave ou a origem. O bridge aplica sua própria chave opcional após as rotas públicas de painel e saúde. A rota de saúde do bridge pode incluir números e QR de sessões. O plano trata a divergência da política de segurança e o acesso às ações administrativas como pré-requisitos do piloto. [FastAPI](../agents_swarm/server/app.py), [bridge](../whatsapp_bridge/server.mjs), [política de segurança](../SECURITY.md), [plano pré-produção](PLANO_DE_MELHORIAS_EM_PRODUCAO.md).
 
-## 4. Promoção e rollback da Stable
+## 4. Promoção e recuperação atuais
 
 ```mermaid
 flowchart TD
-    gate["Pré-commit · resolver dependências, Ruff e pytest simulado"] --> gateok{"Verificações aprovadas?"}
-    gateok -->|Não| stop["Corrigir antes do commit"]
-    gateok -->|Sim| release["Release · versão, changelog, commit e tag"]
-    release --> tests["Executar pytest no Dev"]
-    tests --> testok{"Suíte aprovada?"}
-    testok -->|Não| abort["Abortar antes de sincronizar a Stable"]
-    testok -->|Sim| backup["Backup SQLite e cópia das sessões existentes"]
-    backup --> previous["Copiar versão Stable para o diretório de rollback"]
-    previous --> sync["Sincronizar código e compilar frontend/dist"]
-    sync --> restart["Reiniciar backend e frontend via launchd"]
-    restart --> check{"GET :8090/api/onboarding/status respondeu com sucesso?"}
-    check -->|Sim| done["Concluir a promoção"]
-    check -->|Não| rollback["Restaurar a cópia do aplicativo e reiniciar backend e frontend"]
+    gate["Release · dependências, Ruff e pytest"] --> release["Sincronizar versão, changelog, commit e tag"]
+    release --> tests{"Pytest no Dev passou?"}
+    tests -->|Não| stop["Abortar a promoção"]
+    tests -->|Sim| backup["Salvar SQLite, sessões e cópia da versão anterior"]
+    backup --> sync["Sincronizar arquivos na Stable"]
+    sync --> build["Compilar frontend e reiniciar serviços"]
+    build --> check{"Onboarding retorna sucesso HTTP?"}
+    build -->|Falha antes da checagem| manual["Operador avalia rollback de código"]
+    check -->|Sim| up["Promoção aceita pelo script"]
+    check -->|Não| rollback["Restaurar código e reiniciar backend e frontend"]
+    backup -.-> restore["Recuperação do cofre em procedimento separado"]
 ```
 
-O script de release executa `.githooks/pre-commit` antes do bump. Essa etapa valida a resolução de dependências com `uv pip compile`, o Ruff e o pytest com transporte simulado. A promoção faz sua própria checagem de testes e reinicia o bridge se `whatsapp_bridge/server.mjs` mudou ou se o operador passou `--restart-bridge`. O rollback automático está ligado à checagem final de onboarding. Em caso de erro de build ou reinício anterior à checagem, o script pode parar depois de sincronizar o código e exigir rollback manual. Se `HIVE_API_KEY` estiver ativa, a checagem atual pode receber `401`, pois a chamada do script não envia a chave. A restauração dos snapshots do SQLite e das sessões no cofre exige um procedimento próprio. [Hook obrigatório](../.githooks/pre-commit), [release](../scripts/auto_commit_release.sh), [promoção](../scripts/promote.sh), [rollback](../scripts/rollback.sh).
-
-## Glossário
-
-| Termo | Significado |
-| --- | --- |
-| Hive ou Colmeia | Ambiente que reúne as Scouts, os Gardens e a operação do enxame. |
-| Garden ou Jardim | Unidade de investigação que associa um alvo, frentes de exploração e evidências. `sandbox` pode resolver para um número configurado em modo real. |
-| Frente ou Flor | Hipótese ou dimensão que a sondagem tenta mapear ou validar dentro de um Garden. |
-| Scout e Queen | A Scout executa sondagens. A Queen seleciona Scouts e coordena missões e campanhas. |
-| Missão, turno e onda | A missão define a investigação de uma Scout, o turno registra uma interação, e a onda é uma iteração da campanha. |
-| Honeycomb e Inspector | O Honeycomb persiste o estado e as evidências. O Inspector reconstrói uma visão inferida do comportamento observado. |
+A promoção atual sincroniza os arquivos antes do build. Ela reinicia o bridge quando detecta alteração em `server.mjs` ou recebe `--restart-bridge`. O rollback automático é acionado pela falha na checagem final de onboarding, que pode retornar `401` com `HIVE_API_KEY` ativa. A cópia de rollback restaura os arquivos do aplicativo e reinicia backend e frontend. A recuperação do SQLite e das sessões exige um ensaio separado, pois o cofre fica fora da árvore de código. [Hook de release](../.githooks/pre-commit), [promoção](../scripts/promote.sh), [rollback](../scripts/rollback.sh), [guia macOS](MACOS_24x7_OPERATIONS_GUIDE.md).

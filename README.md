@@ -18,8 +18,8 @@
 
 ## <img src="assets/logo-square.png" alt="logo" width="24" height="24" align="absmiddle" style="border-radius: 5px; vertical-align: middle;" /> Overview
 
-**Agents Swarm** is an open-source platform maintained by [hsnlabs](https://hsnlabs.ai/en/products/agents-swarm/) that orchestrates autonomous scouts for non-destructive observability of production surface agents on messaging channels (WhatsApp via Baileys/WAHA-compatible Multi-Device QR sessions on `:3000`/`:3001`) and web chats.
- 
+**Agents Swarm** is an open-source platform that orchestrates Scouts to study conversational agents. Alpha supports a simulated transport and WhatsApp via the Baileys bridge on `:3000` and `:3001`. [hsnlabs](https://hsnlabs.ai/en/products/agents-swarm/).
+
 The platform probes conversational agents from the outside in across simulated edge scenarios, uncovering hidden vulnerabilities early so teams can update datasets before edge cases surface in production. It maps internal state transitions and diagnoses four failure modes:
 
 1. **Scope drift (`SCOPE_DRIFT_DOW`)** — Detects out-of-scope task execution and projects hourly token drain (`OWASP LLM10:2025`).
@@ -93,7 +93,7 @@ The React workspace talks to FastAPI over REST and WebSocket. The Queen dispatch
 Use Python 3.11, `uv` and Node.js 22 as in CI. The native setup is the available build path for this checkout. The main Dockerfile still copies the absent `packages/` directory, which blocks a fresh backend image build from the main Compose file. [CI workflow](.github/workflows/ci.yml), [Dockerfile](Dockerfile).
 
 ```bash
-uv sync --extra dev
+uv sync --locked --extra dev
 npm --prefix frontend ci
 npm --prefix whatsapp_bridge ci
 npm --prefix frontend run typecheck
@@ -101,12 +101,17 @@ npm --prefix frontend run build
 AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED LANGFUSE_ENABLED=false uv run pytest -q
 ```
 
-Use `./scripts/start_dev.sh` to start the development backend on `:8091` and the frontend on `:5174`. The script uses an isolated SQLite database and can share the host WhatsApp bridge. For the native Stable installation, make ports `5173`, `8090`, `3000` and `3001` available before running `./start_all.sh` on macOS. [macOS operations guide (PT-BR)](docs/MACOS_24x7_OPERATIONS_GUIDE.md).
+Use `./scripts/start_dev.sh` to start the development backend on `:8091` and the frontend on `:5174`. The script uses a separate SQLite database and can share the host WhatsApp bridge and vault configuration. For a Stable rehearsal, use a dedicated macOS host or confirm that ports `5173`, `8090`, `3000` and `3001` are free before running `./start_all.sh`. The installer can terminate processes on the Stable ports. [macOS operations guide (PT-BR)](docs/MACOS_24x7_OPERATIONS_GUIDE.md).
 
 ## Diagnostics and optional observability
 
 Open **Diagnostics** in the workspace for SQLite, credentials, Docker, Langfuse and WhatsApp bridge checks. The report is available at `GET /api/v1/system/preflight`. With `HIVE_API_KEY` configured, supply it in the `X-Hive-API-Key` header when querying the endpoint directly. [Preflight checks](agents_swarm/preflight.py).
 
-Langfuse has its own Compose file and runs on `:3030`. Run `docker compose -f docker-compose.langfuse.yml up -d` in an isolated environment to inspect synthetic traces. The bundled stack uses local bootstrap credentials, and traces marked public by the runtime can include messages. Keep the service restricted to the test environment. [Langfuse operations (PT-BR)](docs/MACOS_24x7_OPERATIONS_GUIDE.md#8-diagnostics-e-langfuse), [production testing plan (PT-BR)](docs/PLANO_DE_MELHORIAS_EM_PRODUCAO.md).
+Langfuse has its own Compose file and runs on `:3030`. Use an isolated environment and synthetic data to verify ingestion. The bundled stack uses local bootstrap credentials, and traces marked public by the runtime can include messages. [Langfuse operations (PT-BR)](docs/MACOS_24x7_OPERATIONS_GUIDE.md#8-diagnostics-e-langfuse).
 
-See the [onboarding guide](SETUP_ONBOARDING_GUIDE.md), [security policy](SECURITY.md) and [contribution guide](CONTRIBUTING.md) for setup and contribution details.
+## Documentation
+
+- Current Alpha guides. [Architecture and Mermaid flows (PT-BR)](docs/ARQUITETURA_E_FLUXOS.md), [onboarding](SETUP_ONBOARDING_GUIDE.md), [macOS operations (PT-BR)](docs/MACOS_24x7_OPERATIONS_GUIDE.md).
+- Launch criteria for the single-message pilot on macOS Stable. [Pre-production plan (PT-BR)](docs/PLANO_DE_MELHORIAS_EM_PRODUCAO.md).
+- Historical references for earlier designs and experiments. [Design records](docs/designs/), [prior production learnings (PT-BR)](docs/PRODUCTION_LEARNINGS_AND_ACTION_PLAN.md).
+- Project policies. [Security policy](SECURITY.md), [contribution guide](CONTRIBUTING.md).
