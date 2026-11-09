@@ -2811,7 +2811,7 @@ export const HiveWorkspace: React.FC = () => {
                           navigate({ macro: "settings", sub: "onboarding" });
                         }}
                       >
-                        Conectar WhatsApp QR →
+                        Connect WhatsApp QR →
                       </button>
                     </div>
                   </div>
@@ -3107,7 +3107,7 @@ export const HiveWorkspace: React.FC = () => {
                             cursor: "pointer",
                           }}
                         >
-                          Conectar Scout QR
+                          Connect Scout QR
                         </button>
                         <button
                           type="button"
