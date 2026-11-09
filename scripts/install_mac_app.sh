@@ -186,10 +186,9 @@ build_edition_app() {
   local exec_name="$3"         # "AgentsSwarmAlpha" or "AgentsSwarmPlayground"
   local bundle_id="$4"         # "ai.hsnlabs.agents-swarm.alpha" or "ai.hsnlabs.agents-swarm.playground"
   local primary_url="$5"       # "http://127.0.0.1:5173" or "http://127.0.0.1:5174"
-  local badge_label="$6"       # "🐝 ALPHA (:5173)" or "🧪 PLAYGROUND (:5174)"
-  local app_version="$7"
-  local custom_bundle_path="${8:-}"
-  local skip_dock="${9:-0}"
+  local app_version="$6"
+  local custom_bundle_path="${7:-}"
+  local skip_dock="${8:-0}"
   local icns_file="$ROOT_DIR/assets/AppIcon-${edition}.icns"
   local app_bundle="${custom_bundle_path:-/Applications/${app_display_name}.app}"
 
@@ -208,7 +207,6 @@ static NSString * const kAppDisplayName = @"${app_display_name}";
 static NSString * const kBundleId       = @"${bundle_id}";
 static NSString * const kEdition        = @"${edition}";
 static NSString * const kUrlPrimary     = @"${primary_url}";
-static NSString * const kUrlQR          = @"http://127.0.0.1:3001/qr";
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate>
 @property (strong, nonatomic) NSWindow *window;
@@ -329,22 +327,19 @@ static NSString * const kUrlQR          = @"http://127.0.0.1:3001/qr";
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:kAppDisplayName];
     [appMenuItem setSubmenu:appMenu];
 
-    [appMenu addItemWithTitle:@"Abrir no Google Chrome" action:@selector(openInChrome:) keyEquivalent:@"g"];
     [appMenu addItemWithTitle:@"Reiniciar Serviços desta Versão" action:@selector(restartServices:) keyEquivalent:@"R"];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:[NSString stringWithFormat:@"Ocultar %@", kAppDisplayName] action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:[NSString stringWithFormat:@"Sair do %@", kAppDisplayName] action:@selector(terminate:) keyEquivalent:@"q"];
 
-    NSMenuItem *envMenuItem = [[NSMenuItem alloc] init];
-    [menubar addItem:envMenuItem];
-    NSMenu *envMenu = [[NSMenu alloc] initWithTitle:@"Navegação"];
-    [envMenuItem setSubmenu:envMenu];
+    NSMenuItem *viewMenuItem = [[NSMenuItem alloc] init];
+    [menubar addItem:viewMenuItem];
+    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"Visualizar"];
+    [viewMenuItem setSubmenu:viewMenu];
 
-    [envMenu addItemWithTitle:@"${badge_label}" action:@selector(switchPrimary:) keyEquivalent:@"1"];
-    [envMenu addItemWithTitle:@"📱 Painel WhatsApp QR (:3001/qr)" action:@selector(switchQR:) keyEquivalent:@"2"];
-    [envMenu addItem:[NSMenuItem separatorItem]];
-    [envMenu addItemWithTitle:@"🔄 Recarregar Página" action:@selector(reloadPage:) keyEquivalent:@"r"];
+    [viewMenu addItemWithTitle:@"Recarregar Página" action:@selector(reloadPage:) keyEquivalent:@"r"];
+    [viewMenu addItemWithTitle:@"Abrir no Google Chrome" action:@selector(openInChrome:) keyEquivalent:@"g"];
 
     NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
     [menubar addItem:editMenuItem];
@@ -383,27 +378,11 @@ static NSString * const kUrlQR          = @"http://127.0.0.1:3001/qr";
     [self.window setReleasedWhenClosed:NO];
     [self.window setDelegate:self];
     [self.window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
-    [self.window setTitle:[NSString stringWithFormat:@"%@ — (%@)", kAppDisplayName, kUrlPrimary]];
+    [self.window setTitle:kAppDisplayName];
     [self.window setMinSize:NSMakeSize(1024, 680)];
     [self.window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
     [self.window setBackgroundColor:[NSColor colorWithCalibratedRed:0.04 green:0.06 blue:0.09 alpha:1.0]];
     [self.window center];
-
-    NSView *barView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 28)];
-    NSButton *btnPrimary = [self makeBarButton:@"${badge_label}" frame:NSMakeRect(4, 2, 156, 24) action:@selector(switchPrimary:)];
-    NSButton *btnQR      = [self makeBarButton:@"📱 QR (:3001)" frame:NSMakeRect(164, 2, 102, 24) action:@selector(switchQR:)];
-    NSButton *btnReload  = [self makeBarButton:@"🔄" frame:NSMakeRect(270, 2, 34, 24) action:@selector(reloadPage:)];
-    NSButton *btnChrome  = [self makeBarButton:@"🌐 Abrir no Chrome" frame:NSMakeRect(308, 2, 128, 24) action:@selector(openInChrome:)];
-
-    [barView addSubview:btnPrimary];
-    [barView addSubview:btnQR];
-    [barView addSubview:btnReload];
-    [barView addSubview:btnChrome];
-
-    NSTitlebarAccessoryViewController *accessory = [[NSTitlebarAccessoryViewController alloc] init];
-    accessory.view = barView;
-    accessory.layoutAttribute = NSLayoutAttributeRight;
-    [self.window addTitlebarAccessoryViewController:accessory];
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     [config.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
@@ -425,26 +404,13 @@ static NSString * const kUrlQR          = @"http://127.0.0.1:3001/qr";
     }
 }
 
-- (NSButton *)makeBarButton:(NSString *)title frame:(NSRect)frame action:(SEL)action {
-    NSButton *btn = [[NSButton alloc] initWithFrame:frame];
-    [btn setTitle:title];
-    [btn setBezelStyle:NSBezelStyleRecessed];
-    [btn setFont:[NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium]];
-    [btn setTarget:self];
-    [btn setAction:action];
-    return btn;
-}
-
 - (void)loadTargetUrl:(NSString *)urlStr {
     self.currentTargetUrl = urlStr;
-    [self.window setTitle:[NSString stringWithFormat:@"%@ — %@", kAppDisplayName, urlStr]];
+    [self.window setTitle:kAppDisplayName];
     NSURL *url = [NSURL URLWithString:urlStr];
     NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
     [self.webView loadRequest:req];
 }
-
-- (void)switchPrimary:(id)sender { [self loadTargetUrl:kUrlPrimary]; }
-- (void)switchQR:(id)sender      { [self loadTargetUrl:kUrlQR]; }
 
 - (void)reloadPage:(id)sender {
     [self loadTargetUrl:self.currentTargetUrl];
@@ -634,7 +600,6 @@ if [[ "$TARGET_EDITION" == *.app ]]; then
     "AgentsSwarm" \
     "ai.hsnlabs.agents-swarm.alpha" \
     "http://127.0.0.1:5173" \
-    "🐝 ALPHA (:5173)" \
     "$CUR_VER" \
     "$TARGET_EDITION" \
     "1"
@@ -654,19 +619,18 @@ if [[ "$TARGET_EDITION" == "alpha" || "$TARGET_EDITION" == "both" ]]; then
     "AgentsSwarmAlpha" \
     "ai.hsnlabs.agents-swarm.alpha" \
     "http://127.0.0.1:5173" \
-    "🐝 ALPHA (:5173)" \
     "$CUR_VER"
 fi
 
 if [[ "$TARGET_EDITION" == "playground" || "$TARGET_EDITION" == "both" ]]; then
+  PLAY_VER="$(tr -d '[:space:]' < "$HOME/Apps/agents-swarm-playground/VERSION" 2>/dev/null || echo "1.30.0-playground.4")"
   build_edition_app \
     "playground" \
     "Agents Swarm Playground" \
     "AgentsSwarmPlayground" \
     "ai.hsnlabs.agents-swarm.playground" \
     "http://127.0.0.1:5174" \
-    "🧪 PLAYGROUND (:5174)" \
-    "1.19.0-playground.1"
+    "$PLAY_VER"
 fi
 
 killall Dock 2>/dev/null || true
