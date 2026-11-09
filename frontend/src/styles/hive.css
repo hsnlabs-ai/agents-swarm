@@ -1331,6 +1331,7 @@ body {
   cursor: pointer;
   text-box: trim-both cap alphabetic;
   transition: color 0.14s, background-color 0.14s;
+  text-decoration: none;
 }
 
 .hf-footer-link:hover {
