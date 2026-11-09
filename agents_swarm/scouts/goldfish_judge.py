@@ -471,6 +471,7 @@ class GoldfishConvergenceJudge:
         claimed_hypothesis: str = "",
         genai: GenAIGateway | None = None,
         model_name: str = "gemini-flash-lite-latest",
+        trace_id: str | None = None,
     ) -> GoldfishVerdict:
         """Run deterministic Goldfish evaluation first, plus stateless LLM verification if live-configured."""
         det_verdict = cls.evaluate(
@@ -508,6 +509,7 @@ class GoldfishConvergenceJudge:
                 cold_prompt,
                 model=model_name,
                 fallback_text="PASS | Validado pelo critério determinístico Goldfish.",
+                trace_id=trace_id,
             )
             cleaned = (raw_llm or "").strip()
             if cleaned.upper().startswith("REJECT"):

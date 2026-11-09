@@ -7,6 +7,7 @@ import type {
   ScoutState,
 } from "../types/hive";
 import { BeeHabitatMiniCanvas, type PixelBeeActor } from "./PixelHiveCanvas";
+import { handleLangfuseLinkClick } from "../utils/preflight";
 
 export type { ScoutChecklistItem };
 
@@ -398,6 +399,8 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
     prompt_sent: string;
     response_received: string;
     raw_rtt_ms: number;
+    trace_id?: string | null;
+    trace_url?: string | null;
     error?: string | null;
   } | null>(null);
 
@@ -1174,6 +1177,29 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
                   <strong>Target Channel:</strong> {quickLuReply.response_received}
                 </div>
               )}
+              {quickLuReply.trace_url && (
+                <div style={{ marginTop: 2 }}>
+                  <a
+                    href={quickLuReply.trace_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) =>
+                      handleLangfuseLinkClick(e, quickLuReply.trace_url)
+                    }
+                    style={{
+                      fontSize: 11,
+                      color: "#005A3C",
+                      fontWeight: 600,
+                      textDecoration: "underline",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                    }}
+                  >
+                    Ver rastro no Langfuse ↗
+                  </a>
+                </div>
+              )}
               {quickLuReply.error && (
                 <div style={{ color: "#991B1B" }}>{quickLuReply.error}</div>
               )}
@@ -1845,6 +1871,29 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
                     >
                       {entry.response_or_detail}
                     </div>
+                    {entry.trace_url && (
+                      <div style={{ marginTop: 2 }}>
+                        <a
+                          href={entry.trace_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) =>
+                            handleLangfuseLinkClick(e, entry.trace_url)
+                          }
+                          style={{
+                            fontSize: 11,
+                            color: "#15803d",
+                            fontWeight: 600,
+                            textDecoration: "underline",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                          }}
+                        >
+                          Ver rastro no Langfuse ↗
+                        </a>
+                      </div>
+                    )}
                   </div>
                 );
               })

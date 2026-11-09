@@ -315,6 +315,8 @@ class TurnRecord(BaseModel):
     interactive_elements: list[dict[str, Any]] = Field(default_factory=list)
     blocker_type: str = "NONE"
     unblock_action_taken: str = ""
+    trace_id: str | None = None
+    trace_url: str | None = None
 
 
 class WorkLogEntry(BaseModel):
@@ -549,6 +551,8 @@ class RawTurnResponse(BaseModel):
     interactive_elements: list[dict[str, Any]] = Field(default_factory=list)
     blocker_type: str = "NONE"
     unblock_action_taken: str = ""
+    trace_id: str | None = None
+    trace_url: str | None = None
 
 
 class TypingBurst(BaseModel):
