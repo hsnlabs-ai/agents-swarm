@@ -90,7 +90,9 @@ The React workspace talks to FastAPI over REST and WebSocket. The Queen dispatch
 
 ## Quickstart and verification
 
-Use Python 3.11, `uv` and Node.js 22 as in CI. The native setup is the available build path for this checkout. The main Dockerfile still copies the absent `packages/` directory, which blocks a fresh backend image build from the main Compose file. [CI workflow](.github/workflows/ci.yml), [Dockerfile](Dockerfile).
+For a local Docker run, use `docker compose up --build -d` from the repository root with ports `8090` and `3001` available. Open the workspace at `http://127.0.0.1:8090/gardens/sandbox` and the bridge dashboard at `http://127.0.0.1:3001/qr`. The image builds the frontend with the npm lockfile and installs the Python runtime from `uv.lock`. Set `TRANSPORT_MODE=SIMULATED` and `AI_PROVIDER=local_simulation` in `.env` for a rehearsal. [Compose](docker-compose.yml), [Dockerfile](Dockerfile).
+
+For native development, use Python 3.11, `uv` and Node.js 22 as in CI. [CI workflow](.github/workflows/ci.yml).
 
 ```bash
 uv sync --locked --extra dev
