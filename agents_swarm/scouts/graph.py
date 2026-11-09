@@ -8,10 +8,10 @@ import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar
-from typing_extensions import NotRequired, TypedDict
+from typing import Any, ClassVar, NotRequired
 
 from langgraph.graph import END, START, StateGraph
+from typing_extensions import TypedDict
 
 from agents_swarm.bridge.whatsapp_client import RawTurnResponse, WhatsAppTransport
 from agents_swarm.config import HiveSettings
@@ -1657,7 +1657,7 @@ class ScoutAgentRuntime:
                 self.ledger, "initialize"
             ):
                 await self.ledger.initialize()
-                setattr(self.ledger, "_studio_initialized", True)
+                self.ledger._studio_initialized = True
             state["mission_id"] = f"studio-{str(state['scout_id']).lower()}-{uuid.uuid4().hex[:6]}"
             state["target_scope_hash"] = ""
             state["envelope"] = None  # type: ignore[typeddict-item]
