@@ -7,6 +7,139 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.12.0-alpha.2] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.6.0` -> `v1.6.1`)
+
+### Fixed (`fix`)
+- fix(release): support prerelease tags when computing next semver in github actions
+
+---
+
+## [2.12.0-alpha.1] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.5.3` -> `v1.6.0`)
+
+### Added (`feat`)
+- feat(guardrails): add deterministic pre-commit hook and release preflight gates
+
+---
+
+## [2.11.0-alpha.9] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.5.2` -> `v1.5.3`)
+
+### Fixed (`fix`)
+- fix(config): ensure model sync works with empty env vars in clean CI
+
+---
+
+## [2.11.0-alpha.8] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.5.1` -> `v1.5.2`), `scouts_studio` (`v1.1.0` -> `v1.1.1`)
+
+### Fixed (`fix`)
+- fix(lint): fix ruff format and sort imports across swarm modules
+
+---
+
+## [2.11.0-alpha.7] - 2026-11-09
+
+### Fixed (`fix`)
+- fix(ci): remove obsolete packages from dependencies to restore clean CI resolution
+
+---
+
+## [2.11.0-alpha.6] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.5.0` -> `v1.5.1`)
+
+### Fixed (`fix`)
+- fix(app): remove top accessory bar and clean window titlebar from native mac apps
+
+---
+
+## [2.11.0-alpha.5] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.4.3` -> `v1.4.4`)
+
+### Fixed (`fix`)
+- fix(docs): direcionar link de documentacao para o repositorio github do projeto
+
+---
+
+## [2.11.0-alpha.4] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.4.2` -> `v1.4.3`)
+
+### Fixed (`fix`)
+- fix(ui): posicionar menus diagnostics e settings logo abaixo do ultimo item da sidebar
+
+---
+
+## [2.11.0-alpha.3] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.4.1` -> `v1.4.2`)
+
+### Fixed (`fix`)
+- fix(ui): remove duplicate mockup macbook titlebar and traffic lights
+
+---
+
+## [2.11.0-alpha.2] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.4.0` -> `v1.4.1`)
+
+### Fixed (`fix`)
+- fix(i18n): translate scout and whatsapp qr buttons to english
+
+---
+
+## [2.11.0-alpha.1] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.3.1` -> `v1.4.0`), `platform` (`v1.4.0` -> `v1.5.0`)
+
+### Added (`feat`)
+- feat(i18n): standardize 100% of preflight diagnostics and hive interface to english
+
+---
+
+## [2.10.0-alpha.2] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.3.0` -> `v1.3.1`)
+
+### Fixed (`fix`)
+- fix(ui): harmoniza diagnostico pre-flight com progresso real e contexto de ambiente
+
+---
+
+## [2.10.0-alpha.1] - 2026-11-09
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.2.0` -> `v1.3.0`), `platform` (`v1.3.1` -> `v1.4.0`)
+
+### Added (`feat`)
+- feat(system): add pre-flight system verification engine and startup diagnostics modal
+
+---
+
+## [2.9.0-alpha.2] - 2026-11-08
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.3.0` -> `v1.3.1`)
+
+### Fixed (`fix`)
+- fix(observability): move Langfuse to port 3030, auto-seed keys, and enable public trace links
+
+---
+
+## [2.9.0-alpha.1] - 2026-11-08
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.1.2` -> `v1.2.0`), `honeycomb` (`v1.0.0` -> `v1.1.0`), `platform` (`v1.2.0` -> `v1.3.0`), `queen` (`v1.1.0` -> `v1.2.0`), `scouts_studio` (`v1.0.2` -> `v1.1.0`)
+
+### Added (`feat`)
+- feat(observability): integrate Langfuse tracing and token auditing
+
+---
+
 ## [2.8.0-alpha.5] - 2026-11-08
 
 ### Documentation (`docs`)

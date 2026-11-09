@@ -119,8 +119,9 @@ jobs:
           elif bootstrap_only:
               next_version = file_version
           else:
-              base_str = latest_tag.lstrip("v")
-              major, minor, patch = [int(x) for x in base_str.split(".")[:3]]
+              clean_tag = latest_tag.lstrip("v")
+              base_clean, _, _ = clean_tag.partition("-")
+              major, minor, patch = [int(x) for x in base_clean.split(".")[:3]]
               bump = "patch"
               for _, subject, body in parsed_commits:
                   if "BREAKING CHANGE" in body or re.match(r"^[a-zA-Z]+(\([^)]+\))?!:", subject):

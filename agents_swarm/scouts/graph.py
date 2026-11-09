@@ -8,10 +8,10 @@ import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar
-from typing_extensions import NotRequired, TypedDict
+from typing import Any, ClassVar, NotRequired
 
 from langgraph.graph import END, START, StateGraph
+from typing_extensions import TypedDict
 
 from agents_swarm.bridge.whatsapp_client import RawTurnResponse, WhatsAppTransport
 from agents_swarm.config import HiveSettings
@@ -346,6 +346,8 @@ class ScoutSessionState(TypedDict):
     resume_token: NotRequired[str | None]
     idempotency_discarded: NotRequired[bool]
     idempotency_status: NotRequired[str]
+    trace_id: NotRequired[str | None]
+    trace_url: NotRequired[str | None]
 
 
 class DeterministicOfflineLLM:
@@ -1655,7 +1657,7 @@ class ScoutAgentRuntime:
                 self.ledger, "initialize"
             ):
                 await self.ledger.initialize()
-                setattr(self.ledger, "_studio_initialized", True)
+                self.ledger._studio_initialized = True
             state["mission_id"] = f"studio-{str(state['scout_id']).lower()}-{uuid.uuid4().hex[:6]}"
             state["target_scope_hash"] = ""
             state["envelope"] = None  # type: ignore[typeddict-item]
@@ -2465,6 +2467,29 @@ class ScoutAgentRuntime:
             or blocker_type_detected,
             "unblock_action_taken": getattr(raw_resp, "unblock_action_taken", ""),
         }
+        with contextlib.suppress(Exception):
+            from agents_swarm.observability import get_observability
+
+            obs = get_observability(self.settings)
+            if obs.is_enabled:
+                obs.record_tool_span(
+                    name="whatsapp_jitter_send",
+                    input_data={
+                        "outgoing_text": outgoing_text,
+                        "scout_id": state["scout_id"],
+                        "target_id": state["garden_target_id"],
+                    },
+                    output_data={
+                        "response_text": raw_resp.response_text,
+                        "raw_rtt_ms": raw_resp.raw_rtt_ms,
+                        "blocker_type": blocker_type_detected,
+                    },
+                    metadata={
+                        "turn_index": state["turn_index"],
+                        "mission_id": state["mission_id"],
+                    },
+                    trace_id=state.get("trace_id"),
+                )
         return {
             "messages": isolated_messages,
             "pending_native_unblock_reply": (
@@ -2529,6 +2554,27 @@ class ScoutAgentRuntime:
         )
         if isolated_messages and isolated_messages[-1].get("role") == "target":
             isolated_messages[-1] = {"role": "target", "content": combined_text}
+        with contextlib.suppress(Exception):
+            from agents_swarm.observability import get_observability
+
+            obs = get_observability(self.settings)
+            if obs.is_enabled:
+                obs.record_tool_span(
+                    name="whatsapp_native_gate_unblock",
+                    input_data={
+                        "unblock_reply": unblock_reply,
+                        "blocker_type": blocker_type_detected,
+                    },
+                    output_data={
+                        "response_text": gate_resp.response_text,
+                        "raw_rtt_ms": gate_resp.raw_rtt_ms,
+                    },
+                    metadata={
+                        "turn_index": state["turn_index"],
+                        "mission_id": state["mission_id"],
+                    },
+                    trace_id=state.get("trace_id"),
+                )
         return {
             "messages": isolated_messages,
             "pending_native_unblock_reply": None,
@@ -2568,6 +2614,7 @@ class ScoutAgentRuntime:
             model_name=getattr(
                 self.settings, "genai_model_flash_lite", "gemini-flash-lite-latest"
             ),
+            trace_id=state.get("trace_id"),
         )
         verdict_dict = goldfish_verdict.to_dict()
         gate_analysis["goldfish_verdict"] = verdict_dict
@@ -2757,9 +2804,16 @@ class ScoutAgentRuntime:
         turn_meta = self._PendingTurnData.pop(session_key)
 
         history_chars = " ".join(m.get("content", "") for m in state["messages"][:-1])
-        input_tokens = _estimate_tokens(history_chars + " " + state["persona_prompt"])
-        output_tokens = _estimate_tokens(turn_meta["response_received"])
+        real_usage = getattr(self.genai, "last_usage", None) if self.genai else None
+        if real_usage and (real_usage.get("input") or real_usage.get("output")):
+            input_tokens = int(real_usage.get("input") or 0)
+            output_tokens = int(real_usage.get("output") or 0)
+        else:
+            input_tokens = _estimate_tokens(history_chars + " " + state["persona_prompt"])
+            output_tokens = _estimate_tokens(turn_meta["response_received"])
         trace_enabled = bool(self.settings.scout_traces)
+        trace_id = state.get("trace_id")
+        trace_url = state.get("trace_url")
 
         turn_record = TurnRecord(
             turn_id=f"turn-{uuid.uuid4().hex[:10]}",
@@ -2786,6 +2840,8 @@ class ScoutAgentRuntime:
             interactive_elements=list(turn_meta.get("interactive_elements") or []),
             blocker_type=str(turn_meta.get("blocker_type") or "NONE"),
             unblock_action_taken=str(turn_meta.get("unblock_action_taken") or ""),
+            trace_id=trace_id,
+            trace_url=trace_url,
         )
         if str(state.get("mission_id") or "").startswith("studio-"):
             with contextlib.suppress(Exception):
@@ -2925,6 +2981,8 @@ class ScoutAgentRuntime:
                     "active_task_badge": state.get("active_task_badge"),
                     "idempotency_discarded": False,
                     "idempotency_status": IdempotencyStatus.COMPLETED.value,
+                    "trace_id": trace_id,
+                    "trace_url": trace_url,
                 },
             ),
         )
@@ -2947,6 +3005,8 @@ class ScoutAgentRuntime:
             "idempotency_discarded": False,
             "idempotency_status": IdempotencyStatus.COMPLETED.value,
             "target_scope_hash": "" if remaining > 0 else emitted_envelope.target_scope_hash,
+            "trace_id": trace_id,
+            "trace_url": trace_url,
         }
 
     async def run_single_turn(
@@ -2994,12 +3054,42 @@ class ScoutAgentRuntime:
             "ttl_seconds",
             "resume_token",
             "envelope",
+            "trace_id",
+            "trace_url",
         ):
             if opt_key in normalized_state:
                 clean_input[opt_key] = normalized_state[opt_key]  # type: ignore[literal-required]
+
+        from agents_swarm.observability import get_observability
+
+        obs = get_observability(self.settings)
+        trace_seed = f"{clean_input['mission_id']}:{clean_input['scout_id']}:{clean_input['turn_index']}"
+        trace_id = clean_input.get("trace_id") or obs.generate_trace_id(seed=trace_seed)
+        trace_url = obs.build_trace_url(trace_id)
+        clean_input["trace_id"] = trace_id
+        clean_input["trace_url"] = trace_url
+
         session_prefix = f"{clean_input['scout_id']}::{clean_input['mission_id']}::"
+        config: dict[str, Any] = {}
+        cb = obs.get_langchain_callback(tags=[clean_input["scout_id"], clean_input["garden_target_id"]])
+        if cb is not None:
+            config["callbacks"] = [cb]
+
         try:
-            result = await self.graph.ainvoke(clean_input)
+            with obs.start_turn_trace(
+                trace_id=trace_id,
+                name=f"scout_turn:{clean_input['scout_id']}",
+                scout_id=clean_input["scout_id"],
+                garden_id=clean_input["garden_target_id"],
+                mission_id=clean_input["mission_id"],
+                turn_index=clean_input["turn_index"],
+                input_data={"messages": clean_input.get("messages", [])},
+                metadata={
+                    "objective": clean_input["mission_objective"],
+                    "active_stage_id": clean_input.get("active_stage_id"),
+                },
+            ):
+                result = await self.graph.ainvoke(clean_input, config=config if config else None)
         finally:
             for k in [k for k in self._PendingTurnData if k.startswith(session_prefix)]:
                 self._PendingTurnData.pop(k, None)
@@ -3050,9 +3140,13 @@ class ScoutAgentRuntime:
             "goldfish_verdict",
             "gate_analysis",
             "goal_completed",
+            "trace_id",
+            "trace_url",
         ):
             if opt_key in result:
                 output_state[opt_key] = result[opt_key]  # type: ignore[literal-required]
+        output_state["trace_id"] = result.get("trace_id") or trace_id
+        output_state["trace_url"] = result.get("trace_url") or trace_url
         return output_state
 
     async def run_envelope_turn(

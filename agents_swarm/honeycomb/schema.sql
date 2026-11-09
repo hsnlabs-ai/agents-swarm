@@ -75,7 +75,9 @@ CREATE TABLE IF NOT EXISTS turns (
     inbound_message_type TEXT NOT NULL DEFAULT 'text',
     interactive_elements_json TEXT NOT NULL DEFAULT '[]',
     blocker_type TEXT NOT NULL DEFAULT 'NONE',
-    unblock_action_taken TEXT NOT NULL DEFAULT ''
+    unblock_action_taken TEXT NOT NULL DEFAULT '',
+    trace_id TEXT DEFAULT NULL,
+    trace_url TEXT DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS work_log (

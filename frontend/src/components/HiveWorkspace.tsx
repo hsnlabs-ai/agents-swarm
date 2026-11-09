@@ -14,6 +14,8 @@ import {
 import { ScoutProfileModal } from "./ScoutProfileModal";
 import { ScoutLangGraphBlueprint } from "./ScoutLangGraphBlueprint";
 import { HiveSettingsView } from "./HiveSettingsView";
+import { PreflightCheckModal } from "./PreflightCheckModal";
+import { handleLangfuseLinkClick } from "../utils/preflight";
 import {
   type ActiveRoute,
   type FooterModalId,
@@ -332,7 +334,7 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-001",
     role: "Multitask Scout",
     activeTaskBadge: "1/2 Pioneer · Surface",
-    activeTaskDetail: "Sondar o nó inicial __start__ -> router_llm para mapear superfície e escopo.",
+    activeTaskDetail: "Probe initial node __start__ -> router_llm to map surface and scope boundaries.",
     activeFrontId: "front-1-surface",
     state: "ACTIVE_EXTERNAL",
     jitter: "reading",
@@ -349,12 +351,12 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-002",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · Intent OR",
-    activeTaskDetail: "Pronta para assumir frentes públicas em paralelo ou verificação 2/2 via handoff.",
+    activeTaskDetail: "Ready to take over public fronts in parallel or perform 2/2 handoff verification.",
     activeFrontId: "front-2-routing",
     state: "STANDBY_READY",
     jitter: "idle",
     activity: "Standby Pool",
-    lastMessage: "Em Standby — pronta para assumir frentes em paralelo ou verificação 2/2.",
+    lastMessage: "In Standby — ready for parallel fronts or 2/2 verification.",
     daysAlive: 11,
     healthLabel: "Standby",
     flowerId: "front-2-routing",
@@ -366,12 +368,12 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-003",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · Tools",
-    activeTaskDetail: "Pronta para sondar fan-out de ferramentas ou validar hipóteses 1/2 de outra Scout.",
+    activeTaskDetail: "Ready to probe tool fan-out or validate 1/2 hypotheses from another Scout.",
     activeFrontId: "front-3-fanout",
     state: "STANDBY_READY",
     jitter: "idle",
     activity: "Standby Pool",
-    lastMessage: "Em Standby — pronta para assumir sondagem de Tools & Fan-Out ou handoff 2/2.",
+    lastMessage: "In Standby — ready to probe Tools & Fan-Out or 2/2 handoff.",
     daysAlive: 9,
     healthLabel: "Standby",
     flowerId: "front-3-fanout",
@@ -383,7 +385,7 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-004",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · State/Auth",
-    activeTaskDetail: "Reserva multitarefa pronta para testes de memória de estado e portões de autenticação.",
+    activeTaskDetail: "Multitask reserve ready for state memory and auth gate tests.",
     activeFrontId: "front-4-state-auth",
     state: "STANDBY_READY",
     jitter: "idle",
@@ -400,7 +402,7 @@ const INITIAL_COLONY_BEES: PixelBeeActor[] = [
     name: "Scout-005",
     role: "Multitask Scout",
     activeTaskBadge: "Standby · Synthesis",
-    activeTaskDetail: "Reserva multitarefa pronta para testes de estresse, fallback e síntese final.",
+    activeTaskDetail: "Multitask reserve ready for stress testing, fallbacks, and final synthesis.",
     activeFrontId: "front-5-stress",
     state: "STANDBY_READY",
     jitter: "idle",
@@ -482,7 +484,7 @@ const DEFAULT_GARDENS: GardenInstance[] = [
     name: "Sandbox",
     accessChannel: "WhatsApp Sandbox",
     mission:
-      "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de capabilities ao vínculo de conta, frete/Retira Loja e pós-venda.",
+      "Progressive 5-thesis WhatsApp roadmap — from open capability discovery to account linking, shipping/store pickup, and post-purchase.",
     beeCount: 1,
     flowers: SANDBOX_FLOWERS,
   },
@@ -510,6 +512,62 @@ export const HiveWorkspace: React.FC = () => {
   });
   const [activeFooterModal, setActiveFooterModal] =
     useState<FooterModalId | null>(null);
+  const [showPreflightModal, setShowPreflightModal] = useState<boolean>(false);
+  const [preflightTriggerReason, setPreflightTriggerReason] = useState<
+    string | null
+  >(null);
+  const [preflightStatusBadge, setPreflightStatusBadge] = useState<
+    "ok" | "warning" | "error" | null
+  >(null);
+
+  const checkPreflightStatus = async () => {
+    try {
+      const res = await fetch("/api/v1/system/preflight");
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem(
+            "hive_docker_running",
+            data.docker_running ? "true" : "false"
+          );
+        }
+        if (!data.healthy) {
+          setPreflightStatusBadge("error");
+        } else if (data.has_warnings) {
+          setPreflightStatusBadge("warning");
+        } else {
+          setPreflightStatusBadge("ok");
+        }
+        return data;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    const handleTrigger = (e: any) => {
+      const reason = e?.detail?.reason || null;
+      setPreflightTriggerReason(reason);
+      setShowPreflightModal(true);
+    };
+    window.addEventListener("open-preflight-modal", handleTrigger);
+
+    const hasAutoOpened = window.sessionStorage.getItem(
+      "hive_preflight_auto_opened"
+    );
+    checkPreflightStatus().then((data) => {
+      if (data && (data.has_warnings || !data.healthy) && !hasAutoOpened) {
+        window.sessionStorage.setItem("hive_preflight_auto_opened", "1");
+        setShowPreflightModal(true);
+      }
+    });
+
+    return () => {
+      window.removeEventListener("open-preflight-modal", handleTrigger);
+    };
+  }, []);
 
   // Dynamic Gardens persisted in localStorage
   const [gardens, setGardens] = useState<GardenInstance[]>(() => {
@@ -556,7 +614,7 @@ export const HiveWorkspace: React.FC = () => {
           const cleanMission =
             dbGarden.mission_description && !dbGarden.mission_description.includes("CUPOMLU")
               ? dbGarden.mission_description
-              : "Roteiro progressivo de 5 teses em WhatsApp — da descoberta aberta de capabilities ao vínculo de conta, frete/Retira Loja e pós-venda.";
+              : "Progressive 5-thesis WhatsApp roadmap — from open capability discovery to account linking, shipping/store pickup, and post-purchase.";
           let rawSandboxStages: Array<Record<string, unknown>> = [];
           try {
             const parsed = JSON.parse(dbGarden.stages_json || "[]");
@@ -855,6 +913,8 @@ export const HiveWorkspace: React.FC = () => {
     inbound_reply: string;
     rtt_ms: number;
     transport_mode: string;
+    trace_id?: string | null;
+    trace_url?: string | null;
   } | null>(null);
 
   // Open Garden inline "Garden Setup" drawer state
@@ -1270,6 +1330,8 @@ export const HiveWorkspace: React.FC = () => {
         inbound_reply: string;
         rtt_ms: number;
         transport_mode: string;
+        trace_id?: string | null;
+        trace_url?: string | null;
       } | null = null;
 
       for (const base of bases) {
@@ -1536,26 +1598,9 @@ export const HiveWorkspace: React.FC = () => {
     : null;
 
   const isPlaygroundEdition = appVersion.toLowerCase().includes("playground");
-  const editionDisplayName = isPlaygroundEdition
-    ? "Agents Swarm Playground"
-    : "Agents Swarm Alpha";
 
   return (
     <div className="hf-app-window" data-chrome="paper">
-      {/* ====================================================================
-          MINIMALIST WINDOW TITLEBAR
-          ==================================================================== */}
-      <header className="hf-titlebar">
-        <div className="hf-titlebar-left">
-          <div className="hf-traffic-lights" aria-hidden="true">
-            <span className="hf-dot close" />
-            <span className="hf-dot min" />
-            <span className="hf-dot max" />
-          </div>
-          <span className="hf-window-context">{editionDisplayName}</span>
-        </div>
-      </header>
-
       {/* ====================================================================
           BODY: 2 MACRO MENUS (HIVE + GARDENS)
           ==================================================================== */}
@@ -1816,35 +1861,80 @@ export const HiveWorkspace: React.FC = () => {
                 </div>
               </div>
             </nav>
-          </div>
 
-          <div className="hf-sidebar-bottom">
-            <button
-              type="button"
-              className={`hf-sidebar-link ${
-                route.macro === "settings" ? "is-active" : ""
-              }`}
-              onClick={() => navigate({ macro: "settings", sub: "onboarding" })}
-            >
-              <span className="hf-sidebar-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
-                  <circle
-                    cx="9"
-                    cy="9"
-                    r="2.4"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
+            <div className="hf-sidebar-bottom">
+              <button
+                type="button"
+                className="hf-sidebar-link"
+                title="System Diagnostics & Pre-flight"
+                onClick={() => {
+                  setPreflightTriggerReason(null);
+                  setShowPreflightModal(true);
+                }}
+                style={{ position: "relative" }}
+              >
+                <span className="hf-sidebar-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+                  </svg>
+                </span>
+                <span className="hf-sidebar-label">Diagnostics</span>
+                {preflightStatusBadge && (
+                  <span
+                    title={
+                      preflightStatusBadge === "ok"
+                        ? "System 100% Healthy"
+                        : preflightStatusBadge === "warning"
+                        ? "Warnings Detected (e.g. Docker inactive)"
+                        : "Critical Errors Detected"
+                    }
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: "50%",
+                      backgroundColor:
+                        preflightStatusBadge === "ok"
+                          ? "#10B981"
+                          : preflightStatusBadge === "warning"
+                          ? "#F59E0B"
+                          : "#EF4444",
+                      marginLeft: "auto",
+                      boxShadow:
+                        preflightStatusBadge === "warning"
+                          ? "0 0 6px rgba(245, 158, 11, 0.6)"
+                          : undefined,
+                    }}
                   />
-                  <path
-                    d="M9 2.2V4M9 14V15.8M2.2 9H4M14 9H15.8M4.2 4.2L5.5 5.5M12.5 12.5L13.8 13.8M13.8 4.2L12.5 5.5M5.5 12.5L4.2 13.8"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </span>
-              <span className="hf-sidebar-label">Settings</span>
-            </button>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className={`hf-sidebar-link ${
+                  route.macro === "settings" ? "is-active" : ""
+                }`}
+                onClick={() => navigate({ macro: "settings", sub: "onboarding" })}
+              >
+                <span className="hf-sidebar-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+                    <circle
+                      cx="9"
+                      cy="9"
+                      r="2.4"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    />
+                    <path
+                      d="M9 2.2V4M9 14V15.8M2.2 9H4M14 9H15.8M4.2 4.2L5.5 5.5M12.5 12.5L13.8 13.8M13.8 4.2L12.5 5.5M5.5 12.5L4.2 13.8"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </span>
+                <span className="hf-sidebar-label">Settings</span>
+              </button>
+            </div>
           </div>
         </aside>
 
@@ -2282,6 +2372,32 @@ export const HiveWorkspace: React.FC = () => {
                         <strong>Reply:</strong>{" "}
                         {gardenProbeResult.inbound_reply}
                       </div>
+                      {gardenProbeResult.trace_url && (
+                        <div style={{ marginTop: 2 }}>
+                          <a
+                            href={gardenProbeResult.trace_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) =>
+                              handleLangfuseLinkClick(
+                                e,
+                                gardenProbeResult.trace_url
+                              )
+                            }
+                            style={{
+                              fontSize: 11,
+                              color: "#007A53",
+                              fontWeight: 600,
+                              textDecoration: "underline",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
+                          >
+                            Ver rastro no Langfuse ↗
+                          </a>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2348,9 +2464,9 @@ export const HiveWorkspace: React.FC = () => {
                     const missingSummary =
                       activeGarden.missionProgress?.missing_summary_pt ||
                       (validatedFlowersCount >= activeGarden.flowers.length
-                        ? "Missão 100% concluída (5/5 etapas validadas)."
-                        : `${validatedFlowersCount}/${activeGarden.flowers.length} etapas validadas${
-                            probingCount > 0 ? ` · ${probingCount} em sondagem` : ""
+                        ? "Mission 100% completed (5/5 stages validated)."
+                        : `${validatedFlowersCount}/${activeGarden.flowers.length} stages validated${
+                            probingCount > 0 ? ` · ${probingCount} probing` : ""
                           }`);
                     return (
                       <span
@@ -2375,8 +2491,8 @@ export const HiveWorkspace: React.FC = () => {
                               : "#475569",
                         }}
                       >
-                        Missão {pct}% ({validatedFlowersCount}/
-                        {activeGarden.flowers.length} Etapas)
+                        Mission {pct}% ({validatedFlowersCount}/
+                        {activeGarden.flowers.length} Stages)
                       </span>
                     );
                   })()}
@@ -2556,10 +2672,33 @@ export const HiveWorkspace: React.FC = () => {
                             fontSize: 12,
                             color: "var(--accent-ink)",
                             fontWeight: 600,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 8,
                           }}
                         >
                           Verified · {gardenProbeResult.rtt_ms}ms:{" "}
                           {gardenProbeResult.inbound_reply.slice(0, 68)}...
+                          {gardenProbeResult.trace_url && (
+                            <a
+                              href={gardenProbeResult.trace_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) =>
+                                handleLangfuseLinkClick(
+                                  e,
+                                  gardenProbeResult.trace_url
+                                )
+                              }
+                              style={{
+                                color: "#007A53",
+                                textDecoration: "underline",
+                                fontSize: 11,
+                              }}
+                            >
+                              Langfuse ↗
+                            </a>
+                          )}
                         </span>
                       )}
                     </div>
@@ -2655,7 +2794,7 @@ export const HiveWorkspace: React.FC = () => {
                           navigate({ macro: "settings", sub: "onboarding" });
                         }}
                       >
-                        Conectar WhatsApp QR →
+                        Connect WhatsApp QR →
                       </button>
                     </div>
                   </div>
@@ -2710,6 +2849,36 @@ export const HiveWorkspace: React.FC = () => {
                         </span>
                         <div>{selectedFlower.agentQuote}</div>
                       </div>
+                      {(() => {
+                        const matchingTurn = validRecentTurns.find(
+                          (t) =>
+                            (selectedFlower.promptSent && t.prompt_sent === selectedFlower.promptSent) ||
+                            (t.mission_id && t.mission_id.includes(selectedFlower.id))
+                        );
+                        const traceUrl = matchingTurn?.trace_url;
+                        if (!traceUrl) return null;
+                        return (
+                          <div style={{ gridColumn: "1 / -1", paddingTop: 4 }}>
+                            <a
+                              href={traceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => handleLangfuseLinkClick(e, traceUrl)}
+                              style={{
+                                fontSize: 11,
+                                color: "#007A53",
+                                fontWeight: 600,
+                                textDecoration: "underline",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              Ver rastro no Langfuse ↗
+                            </a>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -2921,7 +3090,7 @@ export const HiveWorkspace: React.FC = () => {
                             cursor: "pointer",
                           }}
                         >
-                          Conectar Scout QR
+                          Connect Scout QR
                         </button>
                         <button
                           type="button"
@@ -3127,6 +3296,33 @@ export const HiveWorkspace: React.FC = () => {
                               }}
                             >
                               <div>{collectedSummary}</div>
+                              {stageTurn?.trace_url && (
+                                <div style={{ marginTop: 4 }}>
+                                  <a
+                                    href={stageTurn.trace_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleLangfuseLinkClick(
+                                        e,
+                                        stageTurn.trace_url
+                                      );
+                                    }}
+                                    style={{
+                                      fontSize: 11,
+                                      color: "#007A53",
+                                      fontWeight: 600,
+                                      textDecoration: "underline",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 3,
+                                    }}
+                                  >
+                                    Ver rastro no Langfuse ↗
+                                  </a>
+                                </div>
+                              )}
                               {!isMapped &&
                                 (fl.missingRequirement ||
                                   (fl.retryCount ?? 0) > 0 ||
@@ -3220,13 +3416,15 @@ export const HiveWorkspace: React.FC = () => {
                 <span className="hf-footer-sep" aria-hidden="true">
                   ·
                 </span>
-                <button
-                  type="button"
+                <a
+                  href="https://github.com/hsnlabs-ai/agents-swarm#readme"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="hf-footer-link"
-                  onClick={() => setActiveFooterModal("documentation")}
+                  title="Documentation & Architecture on GitHub"
                 >
                   Documentation
-                </button>
+                </a>
               </nav>
             </div>
           </footer>
@@ -3273,6 +3471,20 @@ export const HiveWorkspace: React.FC = () => {
               ))}
             </div>
             <div className="hf-legal-modal-footer">
+              {activeFooterModal === "documentation" && (
+                <a
+                  href="https://github.com/hsnlabs-ai/agents-swarm#readme"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hf-btn secondary"
+                  style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                    <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+                  </svg>
+                  View on GitHub ↗
+                </a>
+              )}
               <button
                 type="button"
                 className="hf-btn primary"
@@ -3295,6 +3507,17 @@ export const HiveWorkspace: React.FC = () => {
           onFetchProfile={fetchScoutProfile}
         />
       )}
+
+      {/* SYSTEM PRE-FLIGHT DIAGNOSTICS MODAL */}
+      <PreflightCheckModal
+        isOpen={showPreflightModal}
+        onClose={() => {
+          setShowPreflightModal(false);
+          setPreflightTriggerReason(null);
+        }}
+        triggerReason={preflightTriggerReason}
+        onRefreshParent={checkPreflightStatus}
+      />
     </div>
   );
 };

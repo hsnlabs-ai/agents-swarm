@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing_extensions import NotRequired, TypedDict
+from typing import NotRequired
+
+from typing_extensions import TypedDict
 
 from agents_swarm.bridge.whatsapp_client import SimulatedGardenTransport
 from agents_swarm.config import HiveSettings

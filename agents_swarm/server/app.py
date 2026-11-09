@@ -52,8 +52,17 @@ from agents_swarm.models import (
     ScoutTaskType,
     TurnRecord,
 )
+from agents_swarm.preflight import (
+    PreflightReport,
+    execute_preflight_action,
+    run_full_preflight,
+)
 from agents_swarm.queen.controller import QueenController
 from agents_swarm.scouts.graph import ScoutAgentRuntime
+
+
+class PreflightActionRequest(BaseModel):
+    action: str
 
 
 class CreateGardenRequest(BaseModel):
@@ -183,6 +192,8 @@ class ScoutLogEvent(BaseModel):
     response_or_detail: str
     actor: str
     summary: str
+    trace_id: str | None = None
+    trace_url: str | None = None
 
 
 class ScoutProfileResponse(BaseModel):
@@ -1254,6 +1265,10 @@ def create_app(
                 await hive_ledger.run_wal_checkpoint("TRUNCATE")
             with contextlib.suppress(Exception):
                 await hive_ledger.close()
+            with contextlib.suppress(Exception):
+                from agents_swarm.observability import get_observability
+
+                get_observability(cfg).shutdown()
 
     app = FastAPI(
         title="Agents Swarm — Biomimetic Hive Observability Platform (Gemini 3.x)",
@@ -1384,6 +1399,16 @@ def create_app(
     @app.get("/health")
     async def get_health() -> dict[str, Any]:
         return {"ok": True, "status": "healthy", "version": __version__}
+
+    @app.get("/api/v1/system/preflight", response_model=PreflightReport)
+    @app.get("/api/system/preflight", response_model=PreflightReport)
+    async def get_system_preflight() -> PreflightReport:
+        return await run_full_preflight(cfg)
+
+    @app.post("/api/v1/system/preflight/action")
+    @app.post("/api/system/preflight/action")
+    async def post_system_preflight_action(payload: PreflightActionRequest) -> dict[str, Any]:
+        return await execute_preflight_action(payload.action)
 
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
     async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:
@@ -1765,6 +1790,8 @@ def create_app(
                     response_or_detail=reply_str,
                     actor=name,
                     summary=f"{prompt_str} -> {reply_str}",
+                    trace_id=t.trace_id,
+                    trace_url=t.trace_url,
                 )
             )
 
@@ -2155,87 +2182,106 @@ def create_app(
             count=1,
         )
 
-        inject_head = f"""<head>
+        inject_head = """<head>
     <script>
-      (function() {{
-        try {{
+      (function() {
+        try {
           var mockOrigin = window.location.origin + "/api/studio-mock";
-          window.localStorage.setItem("ls:desktop:auth", JSON.stringify({{
+          window.localStorage.setItem("ls:desktop:auth", JSON.stringify({
             apiKey: "local-studio-dev",
             apiUrl: mockOrigin
-          }}));
+          }));
           window.localStorage.setItem("langsmith-app-theme-mode", "light");
-          window.localStorage.setItem("ls:userPreferences", JSON.stringify({{
+          window.localStorage.setItem("ls:userPreferences", JSON.stringify({
             langsmithView: "full",
             sideNavExpanded: false,
             playgroundTemplateFormat: "f-string"
-          }}));
-        }} catch (e) {{}}
+          }));
+        } catch (e) {}
 
         var didInitialFit = false;
-        function optimizeEmbeddedStudioLayout() {{
+        function optimizeEmbeddedStudioLayout() {
           if (didInitialFit) return;
           var nodes = document.querySelectorAll(".react-flow__node");
           if (!nodes || nodes.length === 0) return;
           didInitialFit = true;
 
           var collapseBtn = document.querySelector('button[aria-label="Collapse input editor"]');
-          if (collapseBtn) {{
+          if (collapseBtn) {
             collapseBtn.click();
-          }}
-          setTimeout(function() {{
+          }
+          setTimeout(function() {
             var fitBtn = document.querySelector('button[aria-label="Fit graph to view"]');
-            if (fitBtn) {{
+            if (fitBtn) {
               fitBtn.click();
-            }}
+            }
             var rightPane = document.querySelector("#right");
-            if (rightPane) {{
+            if (rightPane) {
               var scrollables = rightPane.querySelectorAll("div");
-              for (var i = 0; i < scrollables.length; i++) {{
-                if (scrollables[i].scrollTop > 0) {{
+              for (var i = 0; i < scrollables.length; i++) {
+                if (scrollables[i].scrollTop > 0) {
                   scrollables[i].scrollTop = 0;
-                }}
-              }}
-            }}
-          }}, 280);
-        }}
+                }
+              }
+            }
+          }, 280);
+        }
 
-        window.addEventListener("DOMContentLoaded", function() {{
+        window.addEventListener("DOMContentLoaded", function() {
           var attempts = 0;
-          var timer = setInterval(function() {{
+          var timer = setInterval(function() {
             attempts++;
             optimizeEmbeddedStudioLayout();
-            if (didInitialFit || attempts > 40) {{
+            if (didInitialFit || attempts > 40) {
               clearInterval(timer);
-            }}
-          }}, 250);
-        }});
-      }})();
+            }
+          }, 250);
+        });
+      })();
     </script>
     <style>
       /* Hide LangSmith cloud-only warning banner, global left sidebar rail & cloud Deploy button */
       div.bg-warning,
       #root > div > header.bg-sidebar,
-      button[aria-label="Deploy"] {{
+      button[aria-label="Deploy"] {
         display: none !important;
-      }}
-      #root > div > main {{
+      }
+      #root > div > main {
         margin-left: 0 !important;
-      }}
+      }
     </style>"""
         patched_html = patched_html.replace("<head>", inject_head, 1)
         return patched_html
 
-    @app.get("/studio", include_in_schema=False)
-    @app.get("/studio/{subpath:path}", include_in_schema=False)
-    @app.get("/o/{org_id}/studio", include_in_schema=False)
-    @app.get("/o/{org_id}/studio/{subpath:path}", include_in_schema=False)
+    @app.api_route(
+        "/studio", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    @app.api_route(
+        "/studio/{subpath:path}", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    @app.api_route(
+        "/o/{org_id}/studio", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    @app.api_route(
+        "/o/{org_id}/studio/{subpath:path}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
     async def get_embedded_langgraph_studio(
         request: Request, org_id: str = "", subpath: str = ""
-    ) -> HTMLResponse:
+    ) -> Response:
         """Serve the official LangGraph Studio web app in native 'desktop' mode without X-Frame-Options."""
         _ = (org_id, subpath)
         origin = f"{request.url.scheme}://{request.url.netloc}"
+        if request.method == "HEAD":
+            return Response(
+                status_code=200,
+                media_type="text/html",
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate",
+                    "Access-Control-Allow-Origin": "*",
+                },
+            )
         html_content = await _get_or_fetch_studio_html(origin=origin)
         return HTMLResponse(
             content=html_content,
@@ -3504,6 +3550,26 @@ def create_app(
                     status="COMPLETED",
                 )
             )
+            from agents_swarm.observability import get_observability
+
+            obs = get_observability(cfg)
+            trace_seed = f"{mission_id}:{scout.scout_id}:{target_stage.get('stepNumber') or 1}"
+            trace_id = obs.generate_trace_id(seed=trace_seed)
+            trace_url = obs.build_trace_url(trace_id)
+
+            input_tok = max(1, int(len(outgoing_message.split()) * 1.35))
+            output_tok = max(1, int(len(response_text.split()) * 1.35))
+            if obs.is_enabled:
+                obs.record_generation(
+                    name=f"probe:{stage_id_val}",
+                    model=cfg.llm_model or cfg.genai_model_flash or "gemini-flash-latest",
+                    input_messages=[{"role": "user", "content": outgoing_message}],
+                    output_text=response_text,
+                    usage_details={"input": input_tok, "output": output_tok, "total": input_tok + output_tok},
+                    metadata={"scout_id": scout.scout_id, "garden_target_id": garden_target_id},
+                    trace_id=trace_id,
+                )
+
             turn_record = TurnRecord(
                 turn_id=f"turn-{uuid.uuid4().hex[:10]}",
                 mission_id=mission_id,
@@ -3514,9 +3580,11 @@ def create_app(
                 ws_ping_ms=ws_ping_ms,
                 raw_rtt_ms=raw_rtt_ms,
                 net_inference_ms=max(0, raw_rtt_ms - ws_ping_ms),
-                input_tokens_est=max(1, int(len(outgoing_message.split()) * 1.35)),
-                output_tokens_est=max(1, int(len(response_text.split()) * 1.35)),
+                input_tokens_est=input_tok,
+                output_tokens_est=output_tok,
                 timestamp=_utc_now_iso(),
+                trace_id=trace_id,
+                trace_url=trace_url,
             )
             await hive_ledger.record_turn(turn_record)
             await hive_ledger.increment_sandbox_progress(
@@ -3816,6 +3884,8 @@ def create_app(
                 "ws_ping_ms": ws_ping_ms,
                 "raw_rtt_ms": raw_rtt_ms,
                 "rtt_ms": raw_rtt_ms,
+                "trace_id": trace_id,
+                "trace_url": trace_url,
                 "error": None,
             }
         except Exception as exc:
@@ -3914,7 +3984,7 @@ def create_app(
         finally:
             hive_ledger.unsubscribe(_forward_event)
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_spa_or_static(full_path: str) -> Response:
         cleaned = full_path.strip("/")
         if (

@@ -45,6 +45,11 @@ else
   COMMIT_MSG="$RAW_MSG"
 fi
 
+# Preflight quality gate (deterministic CI parity)
+if [[ -x "$ROOT_DIR/.githooks/pre-commit" ]]; then
+  "$ROOT_DIR/.githooks/pre-commit"
+fi
+
 # Stage all modified and untracked workspace files (respecting .gitignore) if none are currently staged
 if git diff --cached --quiet; then
   git add -A
