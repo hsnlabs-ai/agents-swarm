@@ -40,6 +40,7 @@ Este documento descreve a arquitetura de execução contínua (**Dual-Track Stab
 | **Frontend Stable** | `:5173` | `ai.hsnlabs.agents-swarm.frontend` | Interface visual de produção servida a partir de `~/Apps/agents-swarm-stable/frontend/dist`. |
 | **Backend Dev** | `:8091` | *(Sob demanda via `./scripts/start_dev.sh`)* | Servidor de desenvolvimento com `--reload` e banco isolado (`data/honeycomb.dev.sqlite3`). |
 | **Frontend Dev** | `:5174` | *(Sob demanda via `./scripts/start_dev.sh`)* | Interface de desenvolvimento apontando exclusivamente para `:8091`. |
+| **Langfuse** | `:3030` | Docker Compose independente | Recebe traces do backend e usa PostgreSQL para persistência. |
 
 ---
 
@@ -75,7 +76,7 @@ Quando você estiver editando código no repositório (`~/GitHub/agents-swarm`):
    ```
    O script [`scripts/promote.sh`](../scripts/promote.sh) executa automaticamente:
    * **[Passo 1]** Roda a suíte `pytest` completa. Se qualquer teste falhar, aborta na hora sem tocar no Stable.
-   * **[Passo 2]** Cria um backup atômico do SQLite (`honeycomb.sqlite3`) e das sessões do WhatsApp em `~/.agents-swarm/backups/<timestamp>/`.
+   * **[Passo 2]** Cria um backup atômico do SQLite (`honeycomb.sqlite3`) e copia as sessões do WhatsApp para `~/.agents-swarm/backups/<timestamp>/`.
    * **[Passo 3]** Salva a versão atual de `~/Apps/agents-swarm-stable` em `~/Apps/agents-swarm-rollback`.
    * **[Passo 4]** Sincroniza o código novo e compila o frontend (`vite build`).
    * **[Passo 5]** Reinicia **apenas** o Backend (`:8090`) e o Frontend (`:5173`), **sem reiniciar o WhatsApp Bridge (`:3001`)** (a menos que `whatsapp_bridge/server.mjs` tenha sido alterado).
@@ -97,9 +98,9 @@ Quando você estiver editando código no repositório (`~/GitHub/agents-swarm`):
 | `./scripts/hive_ctl.sh backup` | Cria imediatamente um snapshot de `honeycomb.sqlite3` + `whatsapp-sessions/` em `~/.agents-swarm/backups/`. |
 | `./scripts/hive_ctl.sh restart-backend` | Reinicia apenas o Backend Stable (`:8090`), mantendo o WhatsApp Bridge (`:3001`) intocado. |
 | `./scripts/hive_ctl.sh restart-bridge` | Reinicia o WhatsApp Bridge (`:3001`) e reconecta automaticamente as sessões salvas no Cofre. |
-| `./scripts/hive_ctl.sh panic` | Aciona `POST /api/queen/panic` em `:8090` para pausar imediatamente todos os disparos externos. |
+| `./scripts/hive_ctl.sh panic` | Chama `POST /api/queen/panic`, rota ausente no backend Alpha atual. A contenção de sondagens reais ainda depende dos controles definidos no plano de testes. |
 | `./scripts/hive_ctl.sh logs bridge` | Exibe as últimas linhas de log do serviço escolhido (`bridge`, `backend` ou `frontend`). |
-| `./scripts/hive_ctl.sh install-app` | Compila e instala o aplicativo nativo macOS (`/Applications/Agents Swarm.app`) com ícone na Dock. |
+| `./scripts/hive_ctl.sh install-app` | Compila e instala os aplicativos Alpha e Playground no macOS. |
 
 ---
 
@@ -122,10 +123,8 @@ Comandos de operação:
    `~/GitHub/agents-swarm/scripts/hive_ctl.sh promote`
 4. Reverter para a versão estável anterior (Rollback):
    `~/GitHub/agents-swarm/scripts/hive_ctl.sh rollback`
-5. Parada de emergência da Colmeia (Panic Stop):
-   `~/GitHub/agents-swarm/scripts/hive_ctl.sh panic`
-6. Enviar comando direto para a Rainha (Queen CLI via API):
-   `curl -sS -X POST http://127.0.0.1:8090/api/hive/command -H "Content-Type: application/json" -d '{"command": "/status"}'`
+5. Consultar o Diagnostics do backend:
+   `curl -fsS http://127.0.0.1:8090/api/v1/system/preflight`
 ```
 
 ---
@@ -140,10 +139,11 @@ Comandos de operação:
 
 ---
 
-## 7. Aplicativo Nativo macOS (`Agents Swarm.app`) & Promoção Automática via CLI
+## 7. Aplicativos nativos e promoção via CLI
 
-### 7.1. Aplicativo Nativo na Dock (`/Applications/Agents Swarm.app`)
-Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami Bee** na barra de aplicativos (Dock):
+### 7.1. Aplicativos na Dock
+
+Para instalar ou atualizar o `Agents Swarm Alpha.app` (`:5173`) e o `Agents Swarm Playground.app` (`:5174`), use o comando abaixo.
 
 ```bash
 ./scripts/hive_ctl.sh install-app
@@ -160,4 +160,19 @@ Para instalar ou atualizar o aplicativo nativo do macOS com o ícone **Origami B
   * `⌘0` — **Mostrar Janela Principal**: Traz o aplicativo de volta ao foco a partir da Dock.
 
 ### 7.2. Promoção Automática para o Stable (`promote.sh` + `auto_commit_release.sh`)
-Toda versão lançada com [`./scripts/auto_commit_release.sh`](../scripts/auto_commit_release.sh) (quando `~/Apps/agents-swarm-stable` está presente) ou promovida manualmente com [`./scripts/promote.sh`](../scripts/promote.sh) valida a suíte `pytest`, cria snapshot atômico no Cofre (`~/.agents-swarm/backups/`), compila o bundle de produção em `~/Apps/agents-swarm-stable/frontend/dist` e reinicia os serviços `:8090` e `:5173` sem derrubar as sessões ativas do WhatsApp Bridge (`:3001`).
+
+O release automático executa o hook de pré-commit, que verifica a resolução das dependências, o Ruff e o pytest em modo simulado. A promoção para a Stable exige a instalação em `~/Apps/agents-swarm-stable` e os LaunchAgents registrados. Ela roda os testes do Dev, salva o backup do cofre e a cópia de rollback, compila o frontend e reinicia o backend e o frontend. O bridge é reiniciado se o arquivo `whatsapp_bridge/server.mjs` mudou ou se a promoção recebeu `--restart-bridge`. O script verifica `/api/onboarding/status` após o reinício. Execute também o smoke da Stable antes de aprovar o deploy. [Release automático](../scripts/auto_commit_release.sh), [promoção](../scripts/promote.sh), [plano de testes em produção](PLANO_DE_MELHORIAS_EM_PRODUCAO.md).
+
+## 8. Diagnostics e Langfuse
+
+Abra **Diagnostics** no workspace ou consulte `GET /api/v1/system/preflight`. Quando `HIVE_API_KEY` estiver configurada, envie a chave no cabeçalho `X-Hive-API-Key` nas consultas diretas. O relatório reúne SQLite, credenciais de IA, Docker, Langfuse e bridge. `healthy: true` indica ausência de erro crítico no check do banco. Confira os estados de cada dependência e a sessão dedicada separadamente. O `start_dev.sh` também imprime um relatório antes de subir os serviços e segue com a inicialização mesmo se a checagem sinalizar falha. [Preflight](../agents_swarm/preflight.py), [launcher Dev](../scripts/start_dev.sh).
+
+O Compose do Langfuse é independente do Compose principal. Com o Docker ativo, use a ação **Start Langfuse (Docker)** do painel ou execute na raiz do repositório:
+
+```bash
+docker compose -f docker-compose.langfuse.yml up -d
+```
+
+O Langfuse usa PostgreSQL e publica a porta `3030` no host. Configure `LANGFUSE_HOST` como endereço acessível pelo backend e `LANGFUSE_PUBLIC_URL` como endereço acessível pelo navegador que abrirá os links. Confira também `LANGFUSE_PROJECT_ID` e as chaves do projeto. O endpoint `/api/public/health` confirma a disponibilidade HTTP do serviço. A ingestão pode ser confirmada com um turno sintético e a conferência de seu `trace_id`. [Compose do Langfuse](../docker-compose.langfuse.yml), [configuração de exemplo](../.env.example).
+
+O Compose inclui credenciais de bootstrap para uso local. Restrinja o acesso ao serviço e troque essas credenciais antes de usá-lo em um ambiente compartilhado. Os traces são marcados como públicos e podem conter prompts e respostas. Use apenas conteúdo sintético para validar a integração e mantenha `LANGFUSE_ENABLED=false` em operações com dados reais até verificar os controles de acesso e mascaramento. [Implementação da telemetria](../agents_swarm/observability.py).
