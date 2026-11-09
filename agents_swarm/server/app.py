@@ -54,6 +54,15 @@ from agents_swarm.models import (
 )
 from agents_swarm.queen.controller import QueenController
 from agents_swarm.scouts.graph import ScoutAgentRuntime
+from agents_swarm.preflight import (
+    PreflightReport,
+    execute_preflight_action,
+    run_full_preflight,
+)
+
+
+class PreflightActionRequest(BaseModel):
+    action: str
 
 
 class CreateGardenRequest(BaseModel):
@@ -1390,6 +1399,16 @@ def create_app(
     @app.get("/health")
     async def get_health() -> dict[str, Any]:
         return {"ok": True, "status": "healthy", "version": __version__}
+
+    @app.get("/api/v1/system/preflight", response_model=PreflightReport)
+    @app.get("/api/system/preflight", response_model=PreflightReport)
+    async def get_system_preflight() -> PreflightReport:
+        return await run_full_preflight(cfg)
+
+    @app.post("/api/v1/system/preflight/action")
+    @app.post("/api/system/preflight/action")
+    async def post_system_preflight_action(payload: PreflightActionRequest) -> dict[str, Any]:
+        return await execute_preflight_action(payload.action)
 
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
     async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:

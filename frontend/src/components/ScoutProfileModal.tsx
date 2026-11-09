@@ -7,6 +7,7 @@ import type {
   ScoutState,
 } from "../types/hive";
 import { BeeHabitatMiniCanvas, type PixelBeeActor } from "./PixelHiveCanvas";
+import { handleLangfuseLinkClick } from "../utils/preflight";
 
 export type { ScoutChecklistItem };
 
@@ -1182,6 +1183,9 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
                     href={quickLuReply.trace_url}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) =>
+                      handleLangfuseLinkClick(e, quickLuReply.trace_url)
+                    }
                     style={{
                       fontSize: 11,
                       color: "#005A3C",
@@ -1873,6 +1877,9 @@ export const ScoutProfileModal: React.FC<ScoutProfileModalProps> = ({
                           href={entry.trace_url}
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={(e) =>
+                            handleLangfuseLinkClick(e, entry.trace_url)
+                          }
                           style={{
                             fontSize: 11,
                             color: "#15803d",

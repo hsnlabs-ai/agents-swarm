@@ -31,6 +31,10 @@ if [[ ! -f "$DEV_DIR/data/honeycomb.dev.sqlite3" && -f "$VAULT_DIR/data/honeycom
   sqlite3 "$VAULT_DIR/data/honeycomb.sqlite3" ".backup '$DEV_DIR/data/honeycomb.dev.sqlite3'"
 fi
 
+# Run Pre-flight System Verification before launching servers
+echo "🔍 [Pre-flight] Executando diagnósticos do sistema antes da inicialização..."
+HONEYCOMB_DB_PATH="$DEV_DIR/data/honeycomb.dev.sqlite3" "$DEV_PYTHON" -m agents_swarm.preflight || true
+
 cleanup() {
   echo ""
   echo "🛑 Encerrando ambiente Dev (:8091 / :5174)... (A instância Stable :8090 segue rodando 24/7!)"
