@@ -121,11 +121,12 @@ body {
 .hf-sidebar {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding: 10px 12px 18px 14px;
   border-right: 1px solid var(--line);
   min-width: 0;
   overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .hf-sidebar-top {
@@ -1739,10 +1740,9 @@ body {
 
 .hf-sidebar-bottom {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
