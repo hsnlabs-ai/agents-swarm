@@ -58,7 +58,7 @@ flowchart LR
 | --- | --- |
 | Stable macOS | O aplicativo Alpha abre a SPA em `:5173`. O Vite encaminha `/api`, `/ws/hive`, `/studio` e `/assets` ao FastAPI. Os LaunchAgents usam código em `~/Apps/agents-swarm-stable`. O banco, a configuração e as sessões ficam no cofre externo. |
 | Dev | O launcher usa `:5174` e `:8091` com um banco próprio. Ele aponta para o bridge `:3001` e para o `.env` do cofre. Ensaios que exigem isolamento de envio precisam de configuração e bridge próprios ou transporte simulado. |
-| Docker Compose principal | O FastAPI serve a SPA e a API em `:8090`, com bridge em `:3001` e volumes próprios. O Dockerfile atual copia o diretório ausente `packages/`, o que bloqueia um build limpo do backend. |
+| Docker Compose principal | O FastAPI serve a SPA e a API em `:8090`, com bridge em `:3001` e volumes próprios. Desde `2.12.0-alpha.5`, o build usa o lockfile do frontend e instala as dependências Python a partir de `uv.lock`. |
 | Studio e Langfuse | O Studio pode abrir o daemon local em `:2024` e usa transporte simulado. O Langfuse tem Compose separado, publica `:3030` e usa PostgreSQL para telemetria. |
 
 A topologia do piloto é a Stable local. Na revisão, o Docker ativo informou `2.0.0-alpha.4` pela API, enquanto o código em análise é da linha `2.12.0`. A presença do container em `:8090` evidencia ocupação da porta, mas é uma execução de outra versão. [Proxy Vite](../frontend/vite.config.ts), [launcher Dev](../scripts/start_dev.sh), [Compose principal](../docker-compose.yml), [Dockerfile](../Dockerfile), [entrada do Studio](../agents_swarm/scouts/studio_entry.py), [Compose do Langfuse](../docker-compose.langfuse.yml).
