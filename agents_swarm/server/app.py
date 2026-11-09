@@ -52,13 +52,13 @@ from agents_swarm.models import (
     ScoutTaskType,
     TurnRecord,
 )
-from agents_swarm.queen.controller import QueenController
-from agents_swarm.scouts.graph import ScoutAgentRuntime
 from agents_swarm.preflight import (
     PreflightReport,
     execute_preflight_action,
     run_full_preflight,
 )
+from agents_swarm.queen.controller import QueenController
+from agents_swarm.scouts.graph import ScoutAgentRuntime
 
 
 class PreflightActionRequest(BaseModel):
@@ -2182,73 +2182,73 @@ def create_app(
             count=1,
         )
 
-        inject_head = f"""<head>
+        inject_head = """<head>
     <script>
-      (function() {{
-        try {{
+      (function() {
+        try {
           var mockOrigin = window.location.origin + "/api/studio-mock";
-          window.localStorage.setItem("ls:desktop:auth", JSON.stringify({{
+          window.localStorage.setItem("ls:desktop:auth", JSON.stringify({
             apiKey: "local-studio-dev",
             apiUrl: mockOrigin
-          }}));
+          }));
           window.localStorage.setItem("langsmith-app-theme-mode", "light");
-          window.localStorage.setItem("ls:userPreferences", JSON.stringify({{
+          window.localStorage.setItem("ls:userPreferences", JSON.stringify({
             langsmithView: "full",
             sideNavExpanded: false,
             playgroundTemplateFormat: "f-string"
-          }}));
-        }} catch (e) {{}}
+          }));
+        } catch (e) {}
 
         var didInitialFit = false;
-        function optimizeEmbeddedStudioLayout() {{
+        function optimizeEmbeddedStudioLayout() {
           if (didInitialFit) return;
           var nodes = document.querySelectorAll(".react-flow__node");
           if (!nodes || nodes.length === 0) return;
           didInitialFit = true;
 
           var collapseBtn = document.querySelector('button[aria-label="Collapse input editor"]');
-          if (collapseBtn) {{
+          if (collapseBtn) {
             collapseBtn.click();
-          }}
-          setTimeout(function() {{
+          }
+          setTimeout(function() {
             var fitBtn = document.querySelector('button[aria-label="Fit graph to view"]');
-            if (fitBtn) {{
+            if (fitBtn) {
               fitBtn.click();
-            }}
+            }
             var rightPane = document.querySelector("#right");
-            if (rightPane) {{
+            if (rightPane) {
               var scrollables = rightPane.querySelectorAll("div");
-              for (var i = 0; i < scrollables.length; i++) {{
-                if (scrollables[i].scrollTop > 0) {{
+              for (var i = 0; i < scrollables.length; i++) {
+                if (scrollables[i].scrollTop > 0) {
                   scrollables[i].scrollTop = 0;
-                }}
-              }}
-            }}
-          }}, 280);
-        }}
+                }
+              }
+            }
+          }, 280);
+        }
 
-        window.addEventListener("DOMContentLoaded", function() {{
+        window.addEventListener("DOMContentLoaded", function() {
           var attempts = 0;
-          var timer = setInterval(function() {{
+          var timer = setInterval(function() {
             attempts++;
             optimizeEmbeddedStudioLayout();
-            if (didInitialFit || attempts > 40) {{
+            if (didInitialFit || attempts > 40) {
               clearInterval(timer);
-            }}
-          }}, 250);
-        }});
-      }})();
+            }
+          }, 250);
+        });
+      })();
     </script>
     <style>
       /* Hide LangSmith cloud-only warning banner, global left sidebar rail & cloud Deploy button */
       div.bg-warning,
       #root > div > header.bg-sidebar,
-      button[aria-label="Deploy"] {{
+      button[aria-label="Deploy"] {
         display: none !important;
-      }}
-      #root > div > main {{
+      }
+      #root > div > main {
         margin-left: 0 !important;
-      }}
+      }
     </style>"""
         patched_html = patched_html.replace("<head>", inject_head, 1)
         return patched_html

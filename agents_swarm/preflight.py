@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from typing import Any, Literal
+
 import httpx
 from pydantic import BaseModel, Field
 
@@ -178,7 +179,7 @@ async def check_docker() -> tuple[PreflightCheckItem, bool]:
                     ),
                     True,
                 )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             with contextlib.suppress(Exception):
                 proc.kill()
     except Exception:
@@ -381,7 +382,7 @@ async def execute_preflight_action(action: str, root_dir: str | None = None) -> 
                 "ok": False,
                 "message": f"Failed to start Langfuse: {stderr.decode().strip()}",
             }
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return {"ok": False, "message": "Timeout executing docker compose."}
         except Exception as e:
             return {"ok": False, "message": f"Error starting Langfuse: {e}"}
