@@ -17,6 +17,8 @@ import {
 import { ScoutProfileModal } from "./ScoutProfileModal";
 import { HiveSettingsView } from "./HiveSettingsView";
 import { ScoutLangGraphBlueprint } from "./ScoutLangGraphBlueprint";
+import { PreflightCheckModal } from "./PreflightCheckModal";
+import { handleLangfuseLinkClick } from "../utils/preflight";
 import {
   GardenMarketplaceModal,
   type MarketplaceGardenEntry,
@@ -542,6 +544,62 @@ export const HiveWorkspace: React.FC = () => {
   });
   const [activeFooterModal, setActiveFooterModal] =
     useState<FooterModalId | null>(null);
+  const [showPreflightModal, setShowPreflightModal] = useState<boolean>(false);
+  const [preflightTriggerReason, setPreflightTriggerReason] = useState<
+    string | null
+  >(null);
+  const [preflightStatusBadge, setPreflightStatusBadge] = useState<
+    "ok" | "warning" | "error" | null
+  >(null);
+
+  const checkPreflightStatus = async () => {
+    try {
+      const res = await fetch("/api/v1/system/preflight");
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem(
+            "hive_docker_running",
+            data.docker_running ? "true" : "false"
+          );
+        }
+        if (!data.healthy) {
+          setPreflightStatusBadge("error");
+        } else if (data.has_warnings) {
+          setPreflightStatusBadge("warning");
+        } else {
+          setPreflightStatusBadge("ok");
+        }
+        return data;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    const handleTrigger = (e: any) => {
+      const reason = e?.detail?.reason || null;
+      setPreflightTriggerReason(reason);
+      setShowPreflightModal(true);
+    };
+    window.addEventListener("open-preflight-modal", handleTrigger);
+
+    const hasAutoOpened = window.sessionStorage.getItem(
+      "hive_preflight_auto_opened"
+    );
+    checkPreflightStatus().then((data) => {
+      if (data && (data.has_warnings || !data.healthy) && !hasAutoOpened) {
+        window.sessionStorage.setItem("hive_preflight_auto_opened", "1");
+        setShowPreflightModal(true);
+      }
+    });
+
+    return () => {
+      window.removeEventListener("open-preflight-modal", handleTrigger);
+    };
+  }, []);
 
   // Dynamic Gardens persisted in localStorage
   const [gardens, setGardens] = useState<GardenInstance[]>(() => {
@@ -2448,7 +2506,52 @@ export const HiveWorkspace: React.FC = () => {
             </nav>
           </div>
 
-          <div className="hf-sidebar-bottom">
+          <div className="hf-sidebar-bottom" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <button
+              type="button"
+              className="hf-sidebar-link"
+              title="Diagnóstico de Inicialização & Pre-flight"
+              onClick={() => {
+                setPreflightTriggerReason(null);
+                setShowPreflightModal(true);
+              }}
+              style={{ position: "relative" }}
+            >
+              <span className="hf-sidebar-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+                </svg>
+              </span>
+              <span className="hf-sidebar-label">Diagnóstico</span>
+              {preflightStatusBadge && (
+                <span
+                  title={
+                    preflightStatusBadge === "ok"
+                      ? "Sistema 100% Saudável"
+                      : preflightStatusBadge === "warning"
+                      ? "Avisos Detectados (ex: Docker inativo)"
+                      : "Erros Críticos Detectados"
+                  }
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: "50%",
+                    backgroundColor:
+                      preflightStatusBadge === "ok"
+                        ? "#10B981"
+                        : preflightStatusBadge === "warning"
+                        ? "#F59E0B"
+                        : "#EF4444",
+                    marginLeft: "auto",
+                    boxShadow:
+                      preflightStatusBadge === "warning"
+                        ? "0 0 6px rgba(245, 158, 11, 0.6)"
+                        : undefined,
+                  }}
+                />
+              )}
+            </button>
+
             <button
               type="button"
               className={`hf-sidebar-link ${
@@ -4926,6 +5029,12 @@ export const HiveWorkspace: React.FC = () => {
                             href={gardenProbeResult.trace_url}
                             target="_blank"
                             rel="noopener noreferrer"
+                            onClick={(e) =>
+                              handleLangfuseLinkClick(
+                                e,
+                                gardenProbeResult.trace_url
+                              )
+                            }
                             style={{
                               fontSize: 11,
                               color: "#007A53",
@@ -5226,6 +5335,12 @@ export const HiveWorkspace: React.FC = () => {
                               href={gardenProbeResult.trace_url}
                               target="_blank"
                               rel="noopener noreferrer"
+                              onClick={(e) =>
+                                handleLangfuseLinkClick(
+                                  e,
+                                  gardenProbeResult.trace_url
+                                )
+                              }
                               style={{
                                 color: "#007A53",
                                 textDecoration: "underline",
@@ -5399,6 +5514,7 @@ export const HiveWorkspace: React.FC = () => {
                               href={traceUrl}
                               target="_blank"
                               rel="noopener noreferrer"
+                              onClick={(e) => handleLangfuseLinkClick(e, traceUrl)}
                               style={{
                                 fontSize: 11,
                                 color: "#007A53",
@@ -5838,7 +5954,13 @@ export const HiveWorkspace: React.FC = () => {
                                     href={stageTurn.trace_url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleLangfuseLinkClick(
+                                        e,
+                                        stageTurn.trace_url
+                                      );
+                                    }}
                                     style={{
                                       fontSize: 11,
                                       color: "#007A53",
@@ -6062,6 +6184,17 @@ export const HiveWorkspace: React.FC = () => {
           }}
         />
       )}
+
+      {/* SYSTEM PRE-FLIGHT DIAGNOSTICS MODAL */}
+      <PreflightCheckModal
+        isOpen={showPreflightModal}
+        onClose={() => {
+          setShowPreflightModal(false);
+          setPreflightTriggerReason(null);
+        }}
+        triggerReason={preflightTriggerReason}
+        onRefreshParent={checkPreflightStatus}
+      />
     </div>
   );
 };
