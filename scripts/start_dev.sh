@@ -32,7 +32,7 @@ if [[ ! -f "$DEV_DIR/data/honeycomb.dev.sqlite3" && -f "$VAULT_DIR/data/honeycom
 fi
 
 # Run Pre-flight System Verification before launching servers
-echo "🔍 [Pre-flight] Executando diagnósticos do sistema antes da inicialização..."
+echo "🔍 [Pre-flight] Running system startup diagnostics..."
 HONEYCOMB_DB_PATH="$DEV_DIR/data/honeycomb.dev.sqlite3" "$DEV_PYTHON" -m agents_swarm.preflight || true
 
 cleanup() {
