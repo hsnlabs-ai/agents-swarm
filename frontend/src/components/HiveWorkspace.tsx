@@ -18,6 +18,9 @@ import { ScoutProfileModal } from "./ScoutProfileModal";
 import { HiveSettingsView } from "./HiveSettingsView";
 import { ScoutLangGraphBlueprint } from "./ScoutLangGraphBlueprint";
 import { PreflightCheckModal } from "./PreflightCheckModal";
+import { SidebarUpdatesButton } from "./SidebarUpdatesButton";
+import { WhatsNewModal } from "./WhatsNewModal";
+import { DrawWithAgentModal } from "./DrawWithAgentModal";
 import { handleLangfuseLinkClick } from "../utils/preflight";
 import {
   GardenMarketplaceModal,
@@ -545,6 +548,8 @@ export const HiveWorkspace: React.FC = () => {
   const [activeFooterModal, setActiveFooterModal] =
     useState<FooterModalId | null>(null);
   const [showPreflightModal, setShowPreflightModal] = useState<boolean>(false);
+  const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(false);
+  const [showDrawModal, setShowDrawModal] = useState<boolean>(false);
   const [preflightTriggerReason, setPreflightTriggerReason] = useState<
     string | null
   >(null);
@@ -2534,6 +2539,11 @@ export const HiveWorkspace: React.FC = () => {
                   />
                 )}
               </button>
+
+              {/* SYSTEM UPDATES BUTTON (DIRECTLY BELOW DIAGNOSTICS) */}
+              <SidebarUpdatesButton
+                onOpenWhatsNew={() => setShowWhatsNewModal(true)}
+              />
 
               <button
                 type="button"
@@ -6029,7 +6039,7 @@ export const HiveWorkspace: React.FC = () => {
             <div className="hf-footer-inner">
               <span className="hf-footer-copy">
                 © {new Date().getFullYear()} Agents Swarm · v{appVersion}
-                {gitSha ? ` (${gitSha})` : ""} · Biomimetic Multi-Agent Observability
+                {gitSha ? ` (${gitSha})` : ""}
               </span>
               <nav className="hf-footer-links" aria-label="Institutional and documentation links">
                 <button
@@ -6194,6 +6204,19 @@ export const HiveWorkspace: React.FC = () => {
         }}
         triggerReason={preflightTriggerReason}
         onRefreshParent={checkPreflightStatus}
+      />
+
+      {/* WHAT'S NEW MODAL */}
+      <WhatsNewModal
+        isOpen={showWhatsNewModal}
+        onClose={() => setShowWhatsNewModal(false)}
+        onOpenDrawTool={() => setShowDrawModal(true)}
+      />
+
+      {/* DRAW WITH FRAMEY / AGENT MODAL */}
+      <DrawWithAgentModal
+        isOpen={showDrawModal}
+        onClose={() => setShowDrawModal(false)}
       />
     </div>
   );

@@ -68,6 +68,11 @@ from agents_swarm.preflight import (
     execute_preflight_action,
     run_full_preflight,
 )
+from agents_swarm.server.whats_new import (
+    SystemVersionInfo,
+    WhatsNewPayload,
+    get_current_whats_new,
+)
 
 
 class PreflightActionRequest(BaseModel):
@@ -1795,6 +1800,23 @@ def create_app(
     @app.post("/api/system/preflight/action")
     async def post_system_preflight_action(payload: PreflightActionRequest) -> dict[str, Any]:
         return await execute_preflight_action(payload.action)
+
+    @app.get("/api/v1/system/whats-new", response_model=WhatsNewPayload)
+    @app.get("/api/system/whats-new", response_model=WhatsNewPayload)
+    async def get_system_whats_new(version: str | None = None) -> WhatsNewPayload:
+        return get_current_whats_new(target_version=version)
+
+    @app.get("/api/v1/system/version", response_model=SystemVersionInfo)
+    @app.get("/api/system/version", response_model=SystemVersionInfo)
+    async def get_system_version() -> SystemVersionInfo:
+        return SystemVersionInfo(
+            current_version=__version__,
+            channel="playground",
+            update_available=False,
+            latest_version=__version__,
+            whats_new_available=True,
+            build_label=f"Agents Swarm Playground v{__version__}",
+        )
 
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
     async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:
