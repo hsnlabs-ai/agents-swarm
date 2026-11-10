@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ class WhatsNewPayload(BaseModel):
     new: list[str] = Field(default_factory=list)
     improved: list[str] = Field(default_factory=list)
     fixed: list[str] = Field(default_factory=list)
+    commits: list[str] = Field(default_factory=list)
     scenes: list[ReleaseNoteScene] = Field(default_factory=list)
 
     model_config = {"populate_by_name": True}
@@ -202,6 +204,27 @@ def get_current_whats_new(
         ),
     ]
 
+    # Fetch recent git commits pushed to GitHub if available
+    recent_commits: list[str] = []
+    try:
+        git_res = subprocess.run(
+            ["git", "-C", str(root), "log", "-n", "8", "--pretty=format:%h %s"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if git_res.returncode == 0 and git_res.stdout.strip():
+            recent_commits = [
+                c.strip() for c in git_res.stdout.strip().splitlines() if c.strip()
+            ]
+    except Exception:
+        recent_commits = []
+
+    if not recent_commits and parsed:
+        # Fallback to changelog bullet entries as commit representations
+        recent_commits = (parsed["new"] + parsed["improved"] + parsed["fixed"])[:6]
+
     return WhatsNewPayload(
         schema=1,
         build=parsed["build"],
@@ -212,5 +235,6 @@ def get_current_whats_new(
         new=parsed["new"],
         improved=parsed["improved"],
         fixed=parsed["fixed"],
+        commits=recent_commits,
         scenes=scenes,
     )
