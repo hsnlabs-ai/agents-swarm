@@ -22,7 +22,7 @@ export interface DrawingAttachment {
 interface DrawWithAgentModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSendDrawing: (attachment: DrawingAttachment) => void;
+  onSendDrawing?: (attachment: DrawingAttachment) => void;
 }
 
 const COLORS = [
@@ -209,11 +209,13 @@ export const DrawWithAgentModal: React.FC<DrawWithAgentModalProps> = ({
 
     // Export drawing with transparent background
     const dataUrl = canvas.toDataURL("image/png");
-    onSendDrawing({
-      dataUrl,
-      strokesCount: strokes.length,
-      timestamp: new Date().toISOString(),
-    });
+    if (onSendDrawing) {
+      onSendDrawing({
+        dataUrl,
+        strokesCount: strokes.length,
+        timestamp: new Date().toISOString(),
+      });
+    }
     handleClear();
     onClose();
   };
