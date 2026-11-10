@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.15.1] - 2026-11-10
+
+### Maintenance & Internal (`chore` / `refactor`)
+- chore(deps): update uv.lock with 2.15.0-alpha.1 release version (`0206c9b`)
+
+---
+
 ## [2.15.0-alpha.1] - 2026-11-10
 
 **Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.6.0` -> `v1.7.0`), `platform` (`v1.8.0` -> `v1.9.0`)
