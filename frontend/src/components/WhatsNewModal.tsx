@@ -17,6 +17,7 @@ export interface WhatsNewData {
   new: string[];
   improved: string[];
   fixed: string[];
+  commits?: string[];
   scenes: ReleaseNoteScene[];
 }
 
@@ -338,6 +339,26 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {/* GitHub Commits Section */}
+          {data?.commits && data.commits.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-white/5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-white/50 flex items-center gap-2">
+                <span>GitHub Commits & Releases</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-white/70 font-mono">
+                  {data.commits.length} commits
+                </span>
+              </h4>
+              <div className="bg-[#121110] rounded-lg p-3 border border-white/5 space-y-1.5 font-mono text-xs">
+                {data.commits.map((commit, idx) => (
+                  <div key={idx} className="flex items-center gap-2 text-white/75 truncate">
+                    <span className="text-[#3CE6AC] font-semibold flex-shrink-0">git</span>
+                    <span className="truncate">{commit}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

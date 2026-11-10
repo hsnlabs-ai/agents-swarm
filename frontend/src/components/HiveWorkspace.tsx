@@ -17,7 +17,7 @@ import { HiveSettingsView } from "./HiveSettingsView";
 import { PreflightCheckModal } from "./PreflightCheckModal";
 import { WhatsNewModal } from "./WhatsNewModal";
 import { DrawWithAgentModal, type DrawingAttachment } from "./DrawWithAgentModal";
-import { UpdateNotifier } from "./UpdateNotifier";
+import { SidebarUpdatesButton } from "./SidebarUpdatesButton";
 import { handleLangfuseLinkClick } from "../utils/preflight";
 import {
   type ActiveRoute,
@@ -1922,6 +1922,11 @@ export const HiveWorkspace: React.FC = () => {
                 )}
               </button>
 
+              {/* SYSTEM UPDATES BUTTON (DIRECTLY BELOW DIAGNOSTICS) */}
+              <SidebarUpdatesButton
+                onOpenWhatsNew={() => setShowWhatsNewModal(true)}
+              />
+
               <button
                 type="button"
                 className={`hf-sidebar-link ${
@@ -3460,7 +3465,7 @@ export const HiveWorkspace: React.FC = () => {
             <div className="hf-footer-inner">
               <span className="hf-footer-copy">
                 © {new Date().getFullYear()} Agents Swarm · v{appVersion}
-                {gitSha ? ` (${gitSha})` : ""} · Biomimetic Multi-Agent Observability
+                {gitSha ? ` (${gitSha})` : ""}
               </span>
               <nav className="hf-footer-links" aria-label="Institutional and documentation links">
                 <button
@@ -3598,12 +3603,6 @@ export const HiveWorkspace: React.FC = () => {
         isOpen={showDrawModal}
         onClose={() => setShowDrawModal(false)}
         onSendDrawing={handleReceiveDrawing}
-      />
-
-      {/* UPDATE NOTIFIER & MASCOT NOTIFICATION PILL */}
-      <UpdateNotifier
-        onOpenWhatsNew={() => setShowWhatsNewModal(true)}
-        onOpenDrawTool={() => setShowDrawModal(true)}
       />
     </div>
   );
