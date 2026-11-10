@@ -15,6 +15,9 @@ import { ScoutProfileModal } from "./ScoutProfileModal";
 import { ScoutLangGraphBlueprint } from "./ScoutLangGraphBlueprint";
 import { HiveSettingsView } from "./HiveSettingsView";
 import { PreflightCheckModal } from "./PreflightCheckModal";
+import { WhatsNewModal } from "./WhatsNewModal";
+import { DrawWithAgentModal, type DrawingAttachment } from "./DrawWithAgentModal";
+import { UpdateNotifier } from "./UpdateNotifier";
 import { handleLangfuseLinkClick } from "../utils/preflight";
 import {
   type ActiveRoute,
@@ -513,6 +516,17 @@ export const HiveWorkspace: React.FC = () => {
   const [activeFooterModal, setActiveFooterModal] =
     useState<FooterModalId | null>(null);
   const [showPreflightModal, setShowPreflightModal] = useState<boolean>(false);
+  const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(false);
+  const [showDrawModal, setShowDrawModal] = useState<boolean>(false);
+  const [latestDrawing, setLatestDrawing] = useState<DrawingAttachment | null>(null);
+
+  const handleReceiveDrawing = (attachment: DrawingAttachment) => {
+    setLatestDrawing(attachment);
+    setNewGardenMission((prev) => {
+      const note = `[Anexo Visual Framey: ${attachment.strokesCount} traços de marcação anexados]`;
+      return prev ? `${prev}\n${note}` : note;
+    });
+  };
   const [preflightTriggerReason, setPreflightTriggerReason] = useState<
     string | null
   >(null);
@@ -2066,8 +2080,61 @@ export const HiveWorkspace: React.FC = () => {
                       placeholder="What should the Scouts map and audit in this Garden?"
                     />
 
+                    {latestDrawing && (
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "6px 10px",
+                          borderRadius: 8,
+                          background: "rgba(60, 230, 172, 0.12)",
+                          border: "1px solid rgba(60, 230, 172, 0.35)",
+                          marginBottom: 8,
+                        }}
+                      >
+                        <img
+                          src={latestDrawing.dataUrl}
+                          alt="Drawing preview"
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 4,
+                            border: "1px solid rgba(255, 255, 255, 0.2)",
+                            background: "rgba(0,0,0,0.4)",
+                            objectFit: "contain",
+                          }}
+                        />
+                        <span style={{ fontSize: 12, color: "#3CE6AC", fontWeight: 500 }}>
+                          Anotação visual Framey anexada ({latestDrawing.strokesCount} traços)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLatestDrawing(null)}
+                          style={{
+                            marginLeft: "auto",
+                            background: "none",
+                            border: "none",
+                            color: "rgba(255,255,255,0.6)",
+                            cursor: "pointer",
+                            fontSize: 12,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+
                     <div className="hf-prompt-chips">
                       <div className="hf-chips-left">
+                        <button
+                          type="button"
+                          className="hf-chip"
+                          style={{ borderColor: "rgba(60, 230, 172, 0.4)", color: "#3CE6AC" }}
+                          onClick={() => setShowDrawModal(true)}
+                        >
+                          🎨 Draw with Framey
+                        </button>
                         <button
                           type="button"
                           className="hf-chip"
@@ -3517,6 +3584,26 @@ export const HiveWorkspace: React.FC = () => {
         }}
         triggerReason={preflightTriggerReason}
         onRefreshParent={checkPreflightStatus}
+      />
+
+      {/* WHAT'S NEW MODAL */}
+      <WhatsNewModal
+        isOpen={showWhatsNewModal}
+        onClose={() => setShowWhatsNewModal(false)}
+        onOpenDrawTool={() => setShowDrawModal(true)}
+      />
+
+      {/* DRAW WITH FRAMEY / AGENT MODAL */}
+      <DrawWithAgentModal
+        isOpen={showDrawModal}
+        onClose={() => setShowDrawModal(false)}
+        onSendDrawing={handleReceiveDrawing}
+      />
+
+      {/* UPDATE NOTIFIER & MASCOT NOTIFICATION PILL */}
+      <UpdateNotifier
+        onOpenWhatsNew={() => setShowWhatsNewModal(true)}
+        onOpenDrawTool={() => setShowDrawModal(true)}
       />
     </div>
   );
