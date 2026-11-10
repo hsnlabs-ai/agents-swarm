@@ -238,3 +238,57 @@ def get_current_whats_new(
         commits=recent_commits,
         scenes=scenes,
     )
+
+
+def check_system_update(
+    root_dir: Path | None = None,
+    force_simulate: bool = False,
+) -> dict[str, Any]:
+    """Check if an update is available for Agents Swarm."""
+    current_ver = __version__
+    if force_simulate:
+        return {
+            "current_version": current_ver,
+            "latest_version": f"{current_ver}+update",
+            "update_available": True,
+            "status": "update-available",
+            "message": "Nova atualização disponível para instalação.",
+        }
+
+    flag_file = Path.home() / ".agents-swarm" / "update_available.flag"
+    if flag_file.exists():
+        return {
+            "current_version": current_ver,
+            "latest_version": f"{current_ver}+update",
+            "update_available": True,
+            "status": "update-available",
+            "message": "Nova atualização disponível para instalação.",
+        }
+
+    if root_dir is None:
+        root_dir = Path(__file__).resolve().parent.parent.parent
+
+    update_available = False
+    latest_ver = current_ver
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root_dir), "status", "-uno"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if "Your branch is behind" in res.stdout:
+            update_available = True
+            latest_ver = f"{current_ver}+remote"
+    except Exception:
+        pass
+
+    return {
+        "current_version": current_ver,
+        "latest_version": latest_ver,
+        "update_available": update_available,
+        "status": "update-available" if update_available else "up-to-date",
+        "message": "Nova atualização disponível." if update_available else "Latest Version",
+    }
+

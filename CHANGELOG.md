@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.30.0-playground.7] - 2026-11-10
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.5.4` -> `v1.5.5`)
+
+### Added (`feat`)
+- feat(ui): implement updates searching flow with 'Searching...', 'Latest Version' and update restart cycle
+
+---
+
 ## [1.30.0-playground.6] - 2026-11-10
 
 **Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.5.3` -> `v1.5.4`)
