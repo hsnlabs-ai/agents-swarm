@@ -1,9 +1,9 @@
 {
-  "platform_version": "2.12.0-alpha.2",
-  "updated_at": "2026-11-09",
+  "platform_version": "2.13.0-alpha.1",
+  "updated_at": "2026-11-10",
   "modules": {
     "garden_ui": {
-      "version": "1.4.4",
+      "version": "1.5.0",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
@@ -18,7 +18,7 @@
         "frontend/src/components/ScoutProfileModal.tsx",
         "agents_swarm/gardens/"
       ],
-      "updated_at": "2026-11-09"
+      "updated_at": "2026-11-10"
     },
     "scouts_studio": {
       "version": "1.1.1",
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-08"
     },
     "platform": {
-      "version": "1.6.1",
+      "version": "1.7.0",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",
@@ -118,7 +118,7 @@
         "frontend/src/components/HiveSettingsView.tsx",
         "scripts/"
       ],
-      "updated_at": "2026-11-09"
+      "updated_at": "2026-11-10"
     }
   }
 }

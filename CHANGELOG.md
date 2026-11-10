@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.13.0-alpha.1] - 2026-11-10
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.4.4` -> `v1.5.0`), `platform` (`v1.6.1` -> `v1.7.0`)
+
+### Added (`feat`)
+- feat(ui): add whats new modal and draw with framey annotation tool
+
+---
+
 ## [2.12.0-alpha.2] - 2026-11-09
 
 **Macro-Funcionalidades atualizadas**: `platform` (`v1.6.0` -> `v1.6.1`)
