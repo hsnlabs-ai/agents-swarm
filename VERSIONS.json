@@ -1,9 +1,9 @@
 {
-  "platform_version": "2.14.0-alpha.3",
+  "platform_version": "2.15.0-alpha.1",
   "updated_at": "2026-11-10",
   "modules": {
     "garden_ui": {
-      "version": "1.6.0",
+      "version": "1.7.0",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-08"
     },
     "platform": {
-      "version": "1.8.0",
+      "version": "1.9.0",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",

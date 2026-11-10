@@ -1,11 +1,17 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 
 interface SidebarUpdatesButtonProps {
   onOpenWhatsNew: () => void;
   className?: string;
 }
 
-type UpdateState = "idle" | "downloading" | "ready_restart" | "restarting";
+type UpdateState =
+  | "idle"
+  | "searching"
+  | "latest_version"
+  | "downloading"
+  | "ready_restart"
+  | "restarting";
 
 export const SidebarUpdatesButton: React.FC<SidebarUpdatesButtonProps> = ({
   onOpenWhatsNew,
@@ -13,11 +19,12 @@ export const SidebarUpdatesButton: React.FC<SidebarUpdatesButtonProps> = ({
 }) => {
   const [updateState, setUpdateState] = useState<UpdateState>("idle");
   const [downloadProgress, setDownloadProgress] = useState<number>(0);
-  const [hasUpdateAvailable, setHasUpdateAvailable] = useState<boolean>(true);
+  const [hasUpdateAvailable, setHasUpdateAvailable] = useState<boolean>(false);
   const progressTimerRef = useRef<number | null>(null);
+  const revertTimerRef = useRef<number | null>(null);
 
+  // Check if an update was just installed and pending What's New
   useEffect(() => {
-    // Check if an update was just installed and pending What's New
     try {
       const pendingWhatsNew = localStorage.getItem("agents_swarm_show_whats_new_on_restart");
       if (pendingWhatsNew) {
@@ -28,7 +35,7 @@ export const SidebarUpdatesButton: React.FC<SidebarUpdatesButtonProps> = ({
       // ignore localStorage quota error
     }
 
-    // Check system update status from backend API
+    // Check system update status from backend API on initial mount
     fetch("/api/v1/system/version")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -37,57 +44,208 @@ export const SidebarUpdatesButton: React.FC<SidebarUpdatesButtonProps> = ({
         }
       })
       .catch(() => {
-        // Fallback: keep enabled so user can always trigger check/update
+        // Silently fallback
       });
 
     return () => {
       if (progressTimerRef.current) {
         window.clearInterval(progressTimerRef.current);
       }
+      if (revertTimerRef.current) {
+        window.clearTimeout(revertTimerRef.current);
+      }
     };
   }, [onOpenWhatsNew]);
 
-  const handleButtonClick = () => {
-    if (updateState === "idle") {
-      // Start download from 0% to 100%
-      setUpdateState("downloading");
-      setDownloadProgress(0);
+  const startDownloading = useCallback(() => {
+    setUpdateState("downloading");
+    setDownloadProgress(0);
 
-      let currentPct = 0;
-      progressTimerRef.current = window.setInterval(() => {
-        // Simulate package download with realistic speed variability
-        const increment = Math.floor(Math.random() * 8) + 4; // 4% - 11%
-        currentPct += increment;
-        if (currentPct >= 100) {
-          currentPct = 100;
-          if (progressTimerRef.current) {
-            window.clearInterval(progressTimerRef.current);
-          }
-          setDownloadProgress(100);
-          // Transitions immediately to YELLOW "Restart" state
-          setUpdateState("ready_restart");
-        } else {
-          setDownloadProgress(currentPct);
+    let currentPct = 0;
+    if (progressTimerRef.current) {
+      window.clearInterval(progressTimerRef.current);
+    }
+
+    progressTimerRef.current = window.setInterval(() => {
+      // Progress simulation with natural speed variation
+      const increment = Math.floor(Math.random() * 8) + 5; // 5% - 12%
+      currentPct += increment;
+      if (currentPct >= 100) {
+        currentPct = 100;
+        if (progressTimerRef.current) {
+          window.clearInterval(progressTimerRef.current);
         }
-      }, 140);
-    } else if (updateState === "ready_restart") {
-      // Clicked "Restart" button
+        setDownloadProgress(100);
+        // Transitions to YELLOW "Restart" state
+        setUpdateState("ready_restart");
+      } else {
+        setDownloadProgress(currentPct);
+      }
+    }, 120);
+  }, []);
+
+  const handleCheckUpdates = async (e?: React.MouseEvent) => {
+    // If already checking, downloading or restarting, do nothing
+    if (
+      updateState === "searching" ||
+      updateState === "downloading" ||
+      updateState === "restarting"
+    ) {
+      return;
+    }
+
+    // If already in ready_restart, proceed to restart
+    if (updateState === "ready_restart") {
       setUpdateState("restarting");
       try {
         localStorage.setItem("agents_swarm_show_whats_new_on_restart", "true");
       } catch {
         // ignore
       }
-
-      // Briefly show restart transition then reload and present What's New
       setTimeout(() => {
-        // In native web or webview, trigger reload
         window.location.reload();
-      }, 600);
+      }, 500);
+      return;
+    }
+
+    // Clear any pending revert timer from latest_version state
+    if (revertTimerRef.current) {
+      window.clearTimeout(revertTimerRef.current);
+      revertTimerRef.current = null;
+    }
+
+    // 1. Transition immediately to Searching...
+    setUpdateState("searching");
+
+    // Developer convenience: holding Shift or Alt forces a simulated update available
+    const forceSimulate = Boolean(e && (e.shiftKey || e.altKey));
+
+    const startTime = Date.now();
+    try {
+      const res = await fetch("/api/v1/system/update/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ simulate: forceSimulate }),
+      });
+      const data = res.ok ? await res.json() : null;
+
+      // Ensure searching state is visible for at least 900ms for natural UX
+      const elapsed = Date.now() - startTime;
+      if (elapsed < 900) {
+        await new Promise((resolve) => setTimeout(resolve, 900 - elapsed));
+      }
+
+      if (data && data.update_available) {
+        setHasUpdateAvailable(true);
+        startDownloading();
+      } else {
+        // No update available: show "Latest Version"
+        setHasUpdateAvailable(false);
+        setUpdateState("latest_version");
+
+        // Gracefully revert back to idle "Updates" after 3.8 seconds
+        revertTimerRef.current = window.setTimeout(() => {
+          setUpdateState("idle");
+        }, 3800);
+      }
+    } catch {
+      // Fallback on network error: show Latest Version then revert
+      setUpdateState("latest_version");
+      revertTimerRef.current = window.setTimeout(() => {
+        setUpdateState("idle");
+      }, 3000);
     }
   };
 
-  // 1. Downloading state: shows progress percentage with dynamic bar
+  // State 1: Searching...
+  if (updateState === "searching") {
+    return (
+      <button
+        type="button"
+        className={`hf-sidebar-link ${className}`}
+        style={{
+          position: "relative",
+          cursor: "wait",
+          opacity: 0.9,
+        }}
+        title="Procurando atualizações no servidor..."
+      >
+        <span className="hf-sidebar-icon" aria-hidden="true">
+          <svg
+            className="animate-spin"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#3CE6AC"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          >
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+        </span>
+
+        <span
+          className="hf-sidebar-label"
+          style={{ color: "#3CE6AC", fontWeight: 600 }}
+        >
+          Searching...
+        </span>
+      </button>
+    );
+  }
+
+  // State 2: Latest Version (Up to date)
+  if (updateState === "latest_version") {
+    return (
+      <button
+        type="button"
+        onClick={handleCheckUpdates}
+        className={`hf-sidebar-link ${className}`}
+        title="Agents Swarm está na versão mais recente. Clique para buscar novamente."
+        style={{
+          position: "relative",
+          backgroundColor: "rgba(16, 185, 129, 0.08)",
+          borderColor: "rgba(16, 185, 129, 0.25)",
+        }}
+      >
+        <span className="hf-sidebar-icon" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#10B981"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        </span>
+
+        <span
+          className="hf-sidebar-label"
+          style={{ color: "#10B981", fontWeight: 600 }}
+        >
+          Latest Version
+        </span>
+
+        <span
+          style={{
+            marginLeft: "auto",
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            backgroundColor: "#10B981",
+            boxShadow: "0 0 6px rgba(16, 185, 129, 0.6)",
+          }}
+        />
+      </button>
+    );
+  }
+
+  // State 3: Downloading / Updating progress bar (0% - 100%)
   if (updateState === "downloading") {
     return (
       <button
@@ -98,9 +256,9 @@ export const SidebarUpdatesButton: React.FC<SidebarUpdatesButtonProps> = ({
           overflow: "hidden",
           cursor: "wait",
         }}
-        title={`Downloading update package (${downloadProgress}%)...`}
+        title={`Baixando pacote de atualização (${downloadProgress}%)...`}
       >
-        {/* Progress fill bar inside the button */}
+        {/* Dynamic progress fill bar inside the button */}
         <div
           style={{
             position: "absolute",
@@ -137,18 +295,18 @@ export const SidebarUpdatesButton: React.FC<SidebarUpdatesButtonProps> = ({
           className="hf-sidebar-label"
           style={{ position: "relative", zIndex: 1, fontWeight: 600 }}
         >
-          Downloading {downloadProgress}%
+          Updating {downloadProgress}%
         </span>
       </button>
     );
   }
 
-  // 2. Yellow Restart state: when 100% downloaded
+  // State 4: Yellow Restart button (100% completed)
   if (updateState === "ready_restart" || updateState === "restarting") {
     return (
       <button
         type="button"
-        onClick={handleButtonClick}
+        onClick={handleCheckUpdates}
         className={`hf-sidebar-link ${className}`}
         style={{
           position: "relative",
@@ -200,13 +358,13 @@ export const SidebarUpdatesButton: React.FC<SidebarUpdatesButtonProps> = ({
     );
   }
 
-  // 3. Normal / Idle state: looks just like the rest of the menu items
+  // State 5: Idle state ("Updates")
   return (
     <button
       type="button"
-      onClick={handleButtonClick}
+      onClick={handleCheckUpdates}
       className={`hf-sidebar-link ${className}`}
-      title="Verificar e baixar atualizações do Agents Swarm"
+      title="Verificar e buscar atualizações do Agents Swarm"
       style={{ position: "relative" }}
     >
       <span className="hf-sidebar-icon" aria-hidden="true">
