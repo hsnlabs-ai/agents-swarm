@@ -31,6 +31,11 @@ const noCacheHeaders = {
 
 export default defineConfig({
   plugins: [react()],
+  cacheDir: ".vite-playground",
+  resolve: {
+    dedupe: ["react", "react-dom"],
+    preserveSymlinks: true,
+  },
   server: {
     port: frontendPort,
     proxy: proxyConfig,

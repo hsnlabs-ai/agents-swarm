@@ -53,3 +53,8 @@ notes/
 
 # macOS
 .DS_Store
+
+# Vite Playground Cache
+frontend/.vite-playground/
+.vite-playground/
+

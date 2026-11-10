@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.30.0-playground.6] - 2026-11-10
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.5.3` -> `v1.5.4`)
+
+### Fixed (`fix`)
+- fix(ui): fix playground rendering crash by deduplicating react instances and isolating vite cache
+
+---
+
 ## [1.30.0-playground.5] - 2026-11-09
 
 **Macro-Funcionalidades atualizadas**: `platform` (`v1.6.0` -> `v1.6.1`)
