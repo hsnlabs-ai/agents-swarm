@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.14.0-alpha.2] - 2026-11-10
+
+### Fixed (`fix`)
+- fix(draw): make onSendDrawing callback optional in DrawWithAgentModal
+
+---
+
 ## [2.14.0-alpha.1] - 2026-11-10
 
 **Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.5.0` -> `v1.6.0`), `platform` (`v1.7.0` -> `v1.8.0`)
