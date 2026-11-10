@@ -64,6 +64,9 @@ from agents_swarm.server.whats_new import (
     WhatsNewPayload,
     get_current_whats_new,
 )
+from agents_swarm.server.whats_new import (
+    check_system_update as check_system_update_service,
+)
 
 
 class PreflightActionRequest(BaseModel):
@@ -1423,25 +1426,33 @@ def create_app(
     @app.get("/api/v1/system/version", response_model=SystemVersionInfo)
     @app.get("/api/system/version", response_model=SystemVersionInfo)
     async def get_system_version() -> SystemVersionInfo:
+        status_info = check_system_update_service()
         return SystemVersionInfo(
             current_version=__version__,
             channel="alpha",
-            update_available=False,
-            latest_version=__version__,
+            update_available=bool(status_info.get("update_available", False)),
+            latest_version=str(status_info.get("latest_version", __version__)),
             whats_new_available=True,
             build_label=f"v{__version__}",
         )
 
     @app.post("/api/v1/system/update/check")
     @app.post("/api/system/update/check")
-    async def check_system_update() -> dict[str, Any]:
-        return {
-            "current_version": __version__,
-            "latest_version": __version__,
-            "update_available": False,
-            "status": "up-to-date",
-            "message": f"Agents Swarm está na versão mais recente (v{__version__}).",
-        }
+    @app.get("/api/v1/system/update/check")
+    @app.get("/api/system/update/check")
+    async def check_system_update_endpoint(
+        request: Request,
+        simulate: bool = False,
+    ) -> dict[str, Any]:
+        force_sim = simulate
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if isinstance(body, dict) and body.get("simulate"):
+                    force_sim = True
+            except Exception:
+                pass
+        return check_system_update_service(force_simulate=force_sim)
 
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
     async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:

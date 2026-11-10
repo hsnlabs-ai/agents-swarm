@@ -64,3 +64,13 @@ async def test_system_whats_new_api_endpoint(
     assert update_resp.status_code == 200
     udata = update_resp.json()
     assert udata["status"] == "up-to-date"
+    assert udata["update_available"] is False
+    assert udata["message"] == "Latest Version"
+
+    # Simulate update available branch
+    sim_resp = client.post("/api/v1/system/update/check", json={"simulate": True})
+    assert sim_resp.status_code == 200
+    sdata = sim_resp.json()
+    assert sdata["status"] == "update-available"
+    assert sdata["update_available"] is True
+
