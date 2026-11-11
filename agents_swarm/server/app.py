@@ -4017,15 +4017,8 @@ def create_app(
                 else ""
             )
             candidate = header_key or bearer_key
-            origin = (ws.headers.get("origin") or "").strip()
-            is_trusted_local_origin = origin in set(cors_origins) or origin.startswith(
-                ("http://127.0.0.1:", "http://localhost:")
-            )
-            if not is_trusted_local_origin and (
-                not candidate
-                or not hmac.compare_digest(
-                    candidate.encode("utf-8"), expected_api_key.encode("utf-8")
-                )
+            if not candidate or not hmac.compare_digest(
+                candidate.encode("utf-8"), expected_api_key.encode("utf-8")
             ):
                 await ws.close(code=1008)
                 return
