@@ -202,6 +202,3 @@ def test_studio_and_static_routes_support_head_requests(tmp_path: Path) -> None:
         asset_head = client.head("/assets/test.js")
         assert asset_head.status_code == 200
         assert "javascript" in asset_head.headers.get("content-type", "")
-
-
-

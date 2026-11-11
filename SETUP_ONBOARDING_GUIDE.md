@@ -1,118 +1,41 @@
-# Basic Tool Setup (`Settings`) vs. Garden Setup (`Gardens`) Guide
+# Alpha setup and onboarding
 
-> **Arquitetura 24/7 no macOS + Cofre Externo:**
-> Para detalhes completos sobre os daemons `launchd` (`:3001`, `:8090`, `:5173`), o Cofre externo (`~/.agents-swarm/`), o ambiente de desenvolvimento isolado (`:8091` / `:5174`) e os comandos do [`scripts/hive_ctl.sh`](scripts/hive_ctl.sh), consulte [`docs/MACOS_24x7_OPERATIONS_GUIDE.md`](docs/MACOS_24x7_OPERATIONS_GUIDE.md).
+Use **Settings** to configure the shared model and WhatsApp bridge. A **Garden** stores the target and the investigation objective. The [macOS operations guide](docs/MACOS_24x7_OPERATIONS_GUIDE.md) covers installation and recovery. The [pre-production plan](docs/PLANO_DE_MELHORIAS_EM_PRODUCAO.md) defines the controls required before the first live probe.
 
-This guide documents the operational setup architecture of **Agents Swarm**, separating **Basic Tool Setup (Global Colony Infrastructure)** inside **Settings** ([`HiveSettingsView.tsx`](frontend/src/components/HiveSettingsView.tsx)) from **Garden Setup (Per-Target Mission, Channel & Pre-Flight Handshake)** inside the **Gardens** menu ([`HiveWorkspace.tsx`](frontend/src/components/HiveWorkspace.tsx)).
+## 1. Start with an isolated environment
 
----
+Install the dependencies and build the frontend using the [README quickstart](README.md#quickstart-and-verification). For development, `./scripts/start_dev.sh` serves the UI on `:5174` and the API on `:8091`. It isolates the SQLite file and can share the host bridge and vault configuration. Use a dedicated configuration and simulated transport for controlled rehearsals. For Stable, reserve ports `3000`, `3001`, `5173` and `8090` on the target macOS host before installation. [Development launcher](scripts/start_dev.sh), [macOS installer](scripts/setup_mac_architecture.sh).
 
-## 1. Architectural Boundary: Tool Setup vs. Garden Setup
+## 2. Verify the system and settings
 
-| Dimension | Basic Tool Setup (`Settings -> Tool setup`) | Garden Setup (`Gardens -> + New Garden` & `Garden Setup`) |
-| :--- | :--- | :--- |
-| **Scope & Frequency** | **1× per Workspace** (Global colony infrastructure) | **N× per Target Surface** (One configuration per Garden) |
-| **Menu Location** | `Settings -> Tool setup` (`0/2..2/2 Ready` badge) | `Gardens -> + New Garden` and the `Garden Setup` button inside any open Garden |
-| **What belongs here** | 1. **Colony Intelligence**: Gemini API Key (`Pro` for Queen + `Flash` for Scouts) or Local Simulation mode.<br>2. **WhatsApp Bridge & Scout QR Fleet**: WAHA URL (`http://localhost:3001`), Standby Pool graduation (`Fast-Track Squad`), and per-Scout WhatsApp QR pairing (`Scout-001`..`Scout-004`) or `Simulated Fleet` mode. | 1. **Garden Identity & Target Channel**: Garden Name + Target WhatsApp Number (E.164) or endpoint.<br>2. **Swarm Mission & Journey Flowers**: Audit objective + live preview of the 5 Journey Flowers.<br>3. **Squad Allocation & Pre-Flight Handshake Probe**: Active Scouts (`3`, `5`, `8`) + live PT-BR opening probe (`Test Target Handshake`). |
-| **Persistence** | `.env` (`~/.agents-swarm/.env`) + SQLite `hive_config.settings_json`, `scouts`, `identity_triads` | SQLite `gardens`, `missions`, `turns`, and `work_log` (`POST /api/gardens`) |
+Open **Diagnostics** and check SQLite, credentials, Docker, Langfuse and the bridge individually. An overall healthy result can coexist with an unavailable bridge or a missing provider credential. Open **Settings** at `/settings/onboarding` to review the model and bridge. The backend reads process and env-file settings, then restores selected settings from SQLite. Compare the effective provider, bridge and target with the intended environment after a restart. [Diagnostics](agents_swarm/preflight.py), [settings and startup](agents_swarm/server/app.py).
 
----
+To preview the release notes in a test workspace, hold **Shift** or **Alt** and click **Updates** in the sidebar. When the simulated progress finishes, click **Restart**. The browser reloads the workspace and opens **What’s New**. The macOS promotion procedure handles changes to the installed version. [Updates control](frontend/src/components/SidebarUpdatesButton.tsx), [macOS promotion](docs/MACOS_24x7_OPERATIONS_GUIDE.md#4-promoção-e-rollback-do-aplicativo).
 
-## 2. Starting the Stack
+## 3. Pair a dedicated Scout session
 
-Start the backend (`:8090`), WhatsApp QR Bridge (`:3000` / `:3001`), and frontend (`:5173`) with:
+In **Settings**, use the WhatsApp QR fleet to request the QR for the dedicated Scout. Scan it in **WhatsApp → Linked Devices** and check that the same session is connected in the bridge and in the Scout status. Treat QR images, account identifiers and credentials as private. The bridge attempts to restore saved sessions on startup. A connected session only establishes the sender channel. [Scout setup UI](frontend/src/components/HiveSettingsView.tsx), [bridge](whatsapp_bridge/server.mjs).
 
-```bash
-./start_all.sh
-```
+## 4. Set up a test Garden
 
-Or promote changes zero-downtime to the 24/7 Stable snapshot via:
+Use **New Garden** to set the controlled target and objective. Check the Garden ID, target, Scout and sender session separately. A default Garden such as `sandbox` can resolve to a configured WhatsApp destination in live mode. Keep campaign auto-start disabled during rehearsals and follow the containment checks before using **Test Target Handshake**. Creating a Garden may start a campaign if auto-start is enabled. [Garden and campaign routes](agents_swarm/server/app.py), [target resolution](agents_swarm/bridge/whatsapp_client.py).
 
-```bash
-./scripts/promote.sh
-```
+In the **New Garden** form, open **Draw with Framey**, draw at least one stroke, and choose **Anexar ao Chat**. The form keeps the PNG preview in browser memory and adds a text note with the number of strokes. Saving the Garden sends that note as part of the mission description. [Drawing canvas](frontend/src/components/DrawWithAgentModal.tsx), [Garden form](frontend/src/components/HiveWorkspace.tsx).
 
-- **Workspace UI (Stable 24/7)**: `http://localhost:5173`
-- **Direct Tool Setup URL**: `http://localhost:5173/?view=settings`
-- **Standalone WAHA QR Dashboard**: `http://localhost:3000` (or `http://localhost:3001`)
+## 5. Setup API reference
 
----
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/system/preflight` | System dependency checks. |
+| `GET /api/v1/system/version` | Version and update status used by the sidebar. |
+| `POST /api/v1/system/update/check` | Check update status. Use `{"simulate": true}` to rehearse the update prompt. |
+| `GET /api/v1/system/whats-new` | Release notes for the running version, or the version requested with `version`. |
+| `GET /api/onboarding/status` | Effective transport, Scout readiness and session summary. |
+| `GET /api/settings` and `POST /api/settings` | Read or update runtime settings. |
+| `POST /api/settings/test-connection` | Check provider connectivity using the requested configuration. |
+| `POST /api/onboarding/whatsapp/{scout_id}/connect` | Start or reuse the Scout's QR session. |
+| `GET /api/onboarding/whatsapp/{scout_id}/status` | Read the session state and reconcile the Scout. |
+| `GET /api/gardens` and `POST /api/gardens` | List or create Gardens. |
+| `POST /api/gardens/{garden_id}/stage-probe` | Run a probe. With a live transport this can send a message. |
 
-## 3. Part A — Basic Tool Setup (`Settings -> Tool setup`, `X/2 Ready`)
-
-Open **Settings** from the bottom-left corner of the sidebar. The first tab, **`Tool setup`**, displays a 2-step global infrastructure stack with a live `0/2..2/2 Ready` badge:
-
-### Step 1 — Colony Intelligence (`Gemini API key — Queen Pro + Scout Flash`)
-Configures the LLM brain shared across the entire Hive:
-1. Paste your Google AI Studio `GEMINI_API_KEY` (`AIzaSy...` or `AQ...`).
-2. Select the Scout model (`gemini-flash-latest · Always Latest Flash (Recommended)` or `gemini-3.8-flash`). The Queen automatically uses `gemini-pro-latest` (`gemini-3.1-pro-preview`).
-3. Click **`Verify & Save Key`** (`POST /api/onboarding/test-gemini`) — validates live round-trip latency, enforces `vertexai=False` for AI Studio keys, invalidates cached `GenAIGateway` clients, and persists to `.env` and SQLite `hive_config.settings_json`.
-4. **Zero-Friction Option**: Click **`Use Local Simulation`** (`POST /api/onboarding/config`) to run the entire colony with `DeterministicOfflineLLM` without an external API key.
-
-### Step 2 — WhatsApp Bridge & Scout QR Fleet (`WAHA sessions`)
-Configures the outbound WhatsApp Web transport and pairs your Scout fleet (`Scout-001`..`Scout-004`):
-1. Verify the **WAHA Bridge URL** (`http://localhost:3001`) and optional `WAHA_API_KEY`, then click **`Save Bridge`**.
-2. Confirm at least 3 Scouts are in `STANDBY_READY` or `ACTIVE_EXTERNAL` (or click **`Fast-Track Squad`** via `POST /api/onboarding/fast-track-squad` to graduate incubating Scouts immediately).
-3. On any Scout card (**Scout-001** to **Scout-004**), click **`Pair QR Code`** (`POST /api/onboarding/whatsapp/{scout_id}/connect`) and scan the inline QR code with your phone (**WhatsApp → Linked Devices → Link a Device**).
-4. **Shortcut from the Incubator**: You can also click **`Pair QR`** directly on any Scout card inside **`Hive -> Incubator`** to jump straight to Step 2.
-5. **Zero-Friction Option**: Click **`Enable Simulated Fleet`** (`transport_mode = "SIMULATED"`) to run end-to-end Garden missions without scanning physical phone QR codes.
-
-### Colony State & Demo Ledger (`Reset to Zero State` / `Load Demo Colony`)
-To keep the main workspace stage (`Queen's Chamber`, `Swarm`, `Incubator`, `Gardens`) clean and free of intrusive top banners, all colony state reset and demo data controls live **exclusively inside `Settings`** ([`HiveSettingsView.tsx`](frontend/src/components/HiveSettingsView.tsx)):
-- **`Settings -> Tool setup` (Header)**: Displays **`Reset to Zero State`** (`POST /api/hive/reset-zero`) when Scouts/Turns are active, or **`Load Demo Colony`** (`POST /api/hive/reset-surgical`) when the colony is in Zero State (`0 Scouts`, `0 Turns`).
-- **`Settings -> General` (`Colony state & demo ledger`)**: Provides both **`Load Demo Colony`** and **`Reset to Zero State`** side by side at any time.
-
----
-
-## 4. Part B — Per-Garden Setup (`Gardens -> + New Garden` & `Garden Setup`)
-
-Every target WhatsApp number, mission prompt, squad size, and pre-flight handshake test lives inside the **Gardens** menu (`HiveWorkspace.tsx`):
-
-### Creating a New Garden (`Gardens -> + New Garden`)
-1. **Colony Infrastructure Strip**: At the top of `Garden Setup`, verify your global AI and Scout pool readiness (with quick links to `Global Tool Setup →` and `Scout QR Fleet →`).
-2. **Section 1 — Garden Identity & Target Channel**:
-   - Enter the **`1. Garden Name`** (e.g., `Storefront Checkout`, `Support Triage`).
-   - Enter the **`Target WhatsApp Number / Channel`** (e.g., an E.164 WhatsApp number like `5511999999999` or a sandbox channel). The badge automatically indicates `E.164 WhatsApp Route` vs. `Channel / Sandbox Route`.
-3. **Section 2 — Swarm Mission & Journey Flowers Preview**:
-   - Describe what the Scouts should map and audit in this Garden (or pick a quick-start chip: `Checkout stages`, `Coupon rules`, `Delivery options`).
-   - Inspect the live preview of the **5 Planted Flowers** (`1. Entry`, `2. Rules & Bag`, `3. Identity`, `4. Fulfillment`, `5. Support`) that will be generated on the pixel-art meadow.
-4. **Section 3 — Active Scouts & Pre-Flight Target Handshake Probe**:
-   - Select **`3 scouts`**, **`5 scouts`**, or **`8 scouts`** for this Garden.
-   - **(Optional) Pre-Flight Target Handshake Probe**: Choose a Scout (`Scout-001`..`Scout-004`), customize the PT-BR opening probe message, and click **`Test Target Handshake`** (`POST /api/onboarding/test-lu` / `POST /api/onboarding/test-target`) to verify round-trip latency (`RTT ms`) and inspect the target channel's live reply before launching the squad.
-   - Click **`Create & Launch Garden`** (`POST /api/gardens`) to persist the Garden in SQLite and open the interactive meadow canvas immediately.
-
-### Editing an Existing Garden (`Garden Setup` Drawer)
-- Inside any open Garden (`Sandbox` or custom Gardens), click the **`Garden Setup`** button in the top-right header to open the inline configuration and handshake drawer.
-- Update the Garden's name, target WhatsApp number, mission instructions, or assigned Scout count (`3`, `5`, `8`), re-run **`Test Target Handshake`**, and click **`Save Garden Setup`**.
-
----
-
-## 5. Setup & Garden API Endpoints Reference
-
-| Endpoint | Method | Scope | Description |
-| :--- | :---: | :---: | :--- |
-| `/api/onboarding/status` | `GET` | Global Tool Setup | Returns Gemini status, WAHA bridge reachability, per-Scout QR session status (`scouts`), standby/active counts, and `checklist`. |
-| `/api/onboarding/config` | `POST` | Global Tool Setup | Updates `gemini_api_key`, `genai_model_flash`, `genai_model_pro`, `transport_mode`, and `waha_base_url`, persisting to `.env` + SQLite `hive_config.settings_json`. |
-| `/api/onboarding/test-gemini` | `POST` | Global Tool Setup | Validates `GEMINI_API_KEY`, updates `.env` + SQLite `hive_config.settings_json`, and returns live round-trip latency. |
-| `/api/onboarding/whatsapp/{scout_id}/connect` | `POST` | Global Tool Setup | Starts/restarts a dedicated WAHA session for a Scout, returns a base64 QR code (`qr_data_url`) or connected status, and updates `scouts.persona_json` + `identity_triads`. |
-| `/api/onboarding/whatsapp/{scout_id}/disconnect` | `POST` | Global Tool Setup | Disconnects a Scout's WAHA session and clears `connectedWaNumber`. |
-| `/api/onboarding/fast-track-squad` | `POST` | Global Tool Setup | Alias for `/api/onboarding/fast-track-standby`; promotes Scouts to `STANDBY_READY` so a minimum surgical squad of 3 is ready. |
-| `/api/gardens` | `GET` / `POST` | Per-Garden Setup | Lists or creates operational Gardens in SQLite `gardens`, creating the initial `MissionRecord` and logging `GARDEN_CREATED`. |
-| `/api/onboarding/test-target` (`/api/onboarding/test-lu`) | `POST` | Per-Garden Handshake | Sends a pre-flight probe message from a chosen Scout to a Garden's target number, records the `MissionRecord` + `TurnRecord` in SQLite, and returns `inbound_reply` (`response_received`) and `rtt_ms` (`raw_rtt_ms`). |
-| `/api/onboarding/reset` | `POST` | Global Tool Setup | Recalibrates the surgical hive (`_calibrate_surgical_hive`) and resets tool setup state. |
-| `/api/hive/reset-zero` | `POST` | Colony State (`Settings`) | Clears all Scouts, Missions, Turns, and Work Logs so the colony starts from a clean Zero State (`0 Scouts`, `0 Turns`). |
-| `/api/hive/reset-surgical` | `POST` | Colony State (`Settings`) | Seeds the 8-Scout surgical demo colony and 5 verified Sandbox turns (`_calibrate_surgical_hive`). |
-
----
-
-## 6. Operational Guardrails & Anti-Regression Rules
-
-1. **Always Use `-latest` Rolling Model Aliases (Never Pin Legacy `2.x` Models)**:
-   - Default Scout model is `gemini-flash-latest` (or `gemini-3.8-flash`), default Queen model is `gemini-pro-latest` (or `gemini-3.1-pro-preview`), and default Warmup model is `gemini-flash-lite-latest` (or `gemini-3.5-flash-lite`).
-   - `GenAIGateway.resolve_model()` in [`agents_swarm/genai_client.py`](agents_swarm/genai_client.py) automatically upgrades any `gemini-1.*`, `gemini-2.*`, or `"latest"` identifier to `-latest`.
-2. **Google AI Studio (`AQ.*` / `AIzaSy.*`) vs. Vertex AI Routing**:
-   - Whenever a `GEMINI_API_KEY` is provided in Tool Setup or Settings, `cfg.genai_use_enterprise = False` (`vertexai=False`) is enforced and `cfg.ai_provider` is promoted from `local_simulation` to `gemini_studio`.
-3. **Shared `GenAIGateway` & Client Cache Invalidation**:
-   - `QueenController` and `ScoutAgentRuntime` share a unified `GenAIGateway` instance in [`agents_swarm/server/app.py`](agents_swarm/server/app.py), and `_invalidate_genai_clients()` clears `_client` across all runtimes whenever credentials or models change.
-4. **Dual-Port WhatsApp QR Dashboard (`:3000` & `:3001`)**:
-   - [`whatsapp_bridge/server.mjs`](whatsapp_bridge/server.mjs) listens on both `http://localhost:3001` and `http://localhost:3000` and serves a visual HTML QR Code pairing dashboard at `/`.
+With `HIVE_API_KEY` configured, authenticated HTTP clients supply `X-Hive-API-Key` for protected routes. The Alpha code also exposes `POST /api/hive/reset-zero`, a destructive reset intended for isolated data. [FastAPI route definitions](agents_swarm/server/app.py), [pre-production controls](docs/PLANO_DE_MELHORIAS_EM_PRODUCAO.md).
