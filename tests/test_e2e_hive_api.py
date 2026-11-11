@@ -172,5 +172,22 @@ async def test_e2e_garden_centric_alpha_api_and_websocket(
         mock_info_resp = client.get("/api/studio-mock/info")
         assert mock_info_resp.status_code == 200
 
+        # 10. Verify P0.3 Emergency Panic route (/api/queen/panic) blocks manual probe dispatch
+        panic_resp = client.post("/api/queen/panic")
+        assert panic_resp.status_code == 200
+        panic_json = panic_resp.json()
+        assert panic_json["circuit_breaker_state"] == "OPEN_PAUSED"
+        assert panic_json["action_taken"] == "HIVE_PANIC_TRIGGERED"
+
+        blocked_probe_resp = client.post(
+            "/api/onboarding/test-lu",
+            json={
+                "stage_id": "product-discovery",
+                "garden_target_id": "sandbox",
+                "scout_name": "Scout-001",
+            },
+        )
+        assert blocked_probe_resp.status_code == 503
+
 
 

@@ -178,8 +178,7 @@ class QueenController:
         """Synchronize the 5-stage progress for all configured Gardens in SQLite."""
         gardens = await self.ledger.list_gardens()
         for g in gardens:
-            target = g.garden_target_id or g.garden_id
-            await self.ledger.compute_garden_mission_progress(target)
+            await self.ledger.upsert_garden(g)
 
     def get_campaign_status(self) -> dict[str, Any]:
         """Return current autonomous Garden campaign status."""
@@ -219,12 +218,15 @@ class QueenController:
                 and self._campaign_wave < self._campaign_max_waves
             ):
                 await self.run_campaign_step_now(self._campaign_target_id)
-                progress = await self.ledger.compute_garden_mission_progress(
-                    self._campaign_target_id
+                gardens = await self.ledger.list_gardens()
+                matched = HoneycombLedger.find_garden_by_target(
+                    gardens, self._campaign_target_id
                 )
-                if progress.get("completed"):
-                    self._campaign_running = False
-                    break
+                if matched is not None:
+                    progress = HoneycombLedger.compute_garden_mission_progress(matched)
+                    if progress.get("is_mission_complete") or progress.get("completed"):
+                        self._campaign_running = False
+                        break
                 await asyncio.sleep(max(1.0, self._campaign_interval_s))
         except asyncio.CancelledError:
             pass

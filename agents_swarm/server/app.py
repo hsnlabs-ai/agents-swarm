@@ -35,6 +35,7 @@ from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
     CANONICAL_SCOUT_SESSION_MAP,
     DDD_REGION_MAP,
+    CircuitBreakerState,
     DiagnosticDimension,
     DiagnosticReport,
     ExplorationFrontId,
@@ -1213,33 +1214,9 @@ def create_app(
         await hive_ledger.initialize()
         await _restore_runtime_settings_from_db()
         if is_standalone_server:
-            snap = await hive_ledger.get_hive_snapshot()
-            has_legacy_names = any(
-                "Scout-Alpha-" in s.persona_json
-                or "Scout-Maturing-" in s.persona_json
-                or "CUPOMLU" in s.persona_json
-                or "CUPOMLU" in s.relationship_summary
-                or "Show de bola! Qualquer coisa me chama aqui no WhatsApp." in s.relationship_summary
-                for s in snap.scouts
-            )
-            has_mocked_calibration_turns = any(
-                "BubbleSort em Swift" in t.response_received
-                or "Inalador Nebulizador Ultrassônico" in t.response_received
-                or "Paraciclo em Aço Carbono" in t.response_received
-                or "Notebook Pro 16GB RAM" in t.response_received
-                for t in snap.recent_turns
-            )
-            if (
-                snap.target_active_scouts > 10
-                or len(snap.scouts) > 10
-                or has_legacy_names
-                or has_mocked_calibration_turns
-            ):
-                await _reset_hive_to_zero()
-                await _sync_live_whatsapp_hive(reset_stages=False)
-            else:
-                await _sync_live_whatsapp_hive(reset_stages=False)
-                await hive_ledger.run_wal_checkpoint("RESTART")
+            # P0.2: Preserve the SQLite Vault across restarts without destructive calibration resets on boot.
+            await _sync_live_whatsapp_hive(reset_stages=False)
+            await hive_ledger.run_wal_checkpoint("RESTART")
             if (
                 cfg.auto_start_campaign_on_boot
                 and str(cfg.transport_mode).upper() == "LIVE_WHATSAPP"
@@ -3357,6 +3334,12 @@ def create_app(
         body: OnboardingTestLuPayload,
         garden_id: str | None = None,
     ) -> dict[str, Any]:
+        snap_cb = await hive_ledger.get_hive_snapshot()
+        if snap_cb.circuit_breaker_state == CircuitBreakerState.OPEN_PAUSED:
+            raise HTTPException(
+                status_code=503,
+                detail="Hive Emergency Panic is active (Circuit Breaker OPEN_PAUSED). External dispatch blocked.",
+            )
         requested_garden_key = (
             (garden_id or "").strip()
             or body.target_number.strip()
@@ -3534,7 +3517,7 @@ def create_app(
             if waha_target is None:
                 await hybrid_transport.connect_scout_waha(scout.scout_id, reset=False)
                 waha_target = await hybrid_transport._resolve_active_waha_target(
-                    scout.scout_id, strict_isolation=False
+                    scout.scout_id, strict_isolation=True
                 )
         raw_target_num = (
             body.target_number.strip()
@@ -3981,6 +3964,28 @@ def create_app(
     async def post_queen_campaign_stop() -> dict[str, Any]:
         return await hive_queen.stop_autonomous_campaign()
 
+    @app.post("/api/queen/panic")
+    async def post_queen_panic() -> dict[str, Any]:
+        await hive_queen.stop_autonomous_campaign()
+        reason = "Operator triggered emergency Hive Panic via /api/queen/panic."
+        await hive_ledger.set_circuit_breaker(
+            CircuitBreakerState.OPEN_PAUSED, reason=reason
+        )
+        entry = await hive_ledger.append_work_log(
+            actor="QueenOrchestrator",
+            event_type="HIVE_PANIC_TRIGGERED",
+            message=reason,
+            metadata={"circuit_breaker_state": CircuitBreakerState.OPEN_PAUSED.value},
+        )
+        return {
+            "ok": True,
+            "reply_text": "🚨 PANIC ACIONADO: Campanhas interrompidas e Circuit Breaker aberto.",
+            "action_taken": "HIVE_PANIC_TRIGGERED",
+            "circuit_breaker_state": CircuitBreakerState.OPEN_PAUSED.value,
+            "cost_estimate": None,
+            "work_log_entry": entry.model_dump(),
+        }
+
     @app.post("/api/queen/campaign/step")
     async def post_queen_campaign_step(
         payload: dict[str, Any] | None = None,
@@ -3997,6 +4002,27 @@ def create_app(
 
     @app.websocket("/ws/hive")
     async def websocket_hive(ws: WebSocket) -> None:
+        expected_api_key = cfg.hive_api_key.strip()
+        if expected_api_key:
+            header_key = (
+                ws.headers.get("x-hive-api-key")
+                or ws.headers.get("x-api-key")
+                or ws.query_params.get("api_key")
+                or ""
+            ).strip()
+            auth_header = (ws.headers.get("authorization") or "").strip()
+            bearer_key = (
+                auth_header[7:].strip()
+                if auth_header.lower().startswith("bearer ")
+                else ""
+            )
+            candidate = header_key or bearer_key
+            if not candidate or not hmac.compare_digest(
+                candidate.encode("utf-8"), expected_api_key.encode("utf-8")
+            ):
+                await ws.close(code=1008)
+                return
+
         await ws.accept()
         snapshot = await hive_ledger.get_hive_snapshot()
         await ws.send_json(
