@@ -1,8 +1,8 @@
 # Plano de melhorias antes da produção
 
-A análise usa a linha Alpha `2.12.0-alpha.3` (`ccaa077`). O piloto será na Stable do macOS, em um host com acesso local, uma Scout, uma sessão de origem e um alvo controlado. O orçamento é de um envio real. Os P0 abaixo são requisitos pendentes de implementação ou ensaio. A aprovação depende da evidência de cada etapa. [Arquitetura e fluxos](ARQUITETURA_E_FLUXOS.md).
+A análise usa a linha Alpha `2.15.2`, com base no `main` `471ce5a` (`2.15.1`). O piloto será na Stable do macOS, em um host com acesso local, uma Scout, uma sessão de origem e um alvo controlado. O orçamento é de um envio real. Os P0 abaixo são requisitos pendentes de implementação ou ensaio. A aprovação depende da evidência de cada etapa. [Arquitetura e fluxos](ARQUITETURA_E_FLUXOS.md).
 
-A revisão encontrou um backend Docker `2.0.0-alpha.4` ocupando `:8090` e um bridge em `:3001`, sem a instalação nativa Stable nesse host. O piloto parte de um cofre dedicado em um macOS com as portas livres. Uma eventual migração de dados ou sessões do Docker precisa de ensaio próprio.
+Na revisão de `2.12.0-alpha.3`, havia um backend Docker `2.0.0-alpha.4` em `:8090` e um bridge em `:3001`. O ensaio local posterior usou a `2.12.0-alpha.5` com transporte simulado. O piloto parte de um cofre dedicado em um macOS com as portas livres. Uma eventual migração de dados ou sessões do Docker precisa de ensaio próprio.
 
 ## P0.1 — Instalação, promoção e retorno à versão anterior
 
@@ -13,6 +13,7 @@ A revisão encontrou um backend Docker `2.0.0-alpha.4` ocupando `:8090` e um bri
 **Aceite.** Registrar uma instalação limpa, uma promoção bem-sucedida, uma falha de build antes da troca e uma falha de prontidão após a troca. Na última, repetir o smoke com a versão anterior. Usar 90 segundos como prazo inicial do smoke após cada reinício e registrar:
 
 - `GET /api/hive/health` responde com `ok: true`. `GET /api/version` pela API direta (`:8090`) e pelo frontend (`:5173`) retorna a versão esperada e o mesmo `build_id`. A interface exibe a versão esperada e um deep link abre e recarrega com seus assets.
+- `GET /api/v1/system/whats-new` retorna a versão e as notas esperadas do changelog da candidata. No ensaio, `POST /api/v1/system/update/check` com `{"simulate": true}` confirma o fluxo simulado da interface. A troca da versão instalada é verificada pelo procedimento de promoção.
 - `/ws/hive` pela origem da UI entrega `SNAPSHOT_SYNC` em até 10 segundos. `GET /api/v1/system/preflight` informa o estado do SQLite e das dependências. Registrar IDs e estados dos checks, sem exportar o payload completo.
 - O bridge responde em `:3001/health` e a sessão dedicada é confirmada no bridge e no onboarding antes do piloto. Bridge ou sessão indisponível bloqueia a sondagem. Falhas de Docker ou Langfuse são avaliadas separadamente do smoke principal. [Runbook macOS](MACOS_24x7_OPERATIONS_GUIDE.md), [preflight](../agents_swarm/preflight.py).
 
@@ -46,6 +47,6 @@ A revisão encontrou um backend Docker `2.0.0-alpha.4` ocupando `:8090` e um bri
 | --- | --- | --- | --- |
 | Campanhas supervisionadas | A Queen tenta aguardar o cálculo de progresso passando um ID. O ledger recebe um `GardenRecord` e retorna de forma síncrona. A falha pode aparecer após o despacho. [Queen](../agents_swarm/queen/controller.py), [ledger](../agents_swarm/honeycomb/ledger.py). | Engenharia, após os P0. Operação valida uma janela própria com teto de ondas e mensagens. | Testar passo único, limite, conclusão e parada em simulação. Só então homologar uma campanha limitada com o alvo controlado. |
 | Respostas tardias | A janela nominal do transporte pode encerrar antes da resposta do alvo. [Transporte](../agents_swarm/bridge/whatsapp_client.py). | Engenharia, após a correlação e a reserva persistente do piloto. | Uma resposta tardia pode ser associada ao envio original sem novo envio, duplicação do turno ou aprovação baseada no marcador de espera. |
-| Homologação do Docker | A imagem da `2.12.0-alpha.5` usa `uv.lock` e o lockfile do frontend. A operação em Docker exige validar a instalação, os volumes e a recuperação. [Dockerfile](../Dockerfile), [Compose](../docker-compose.yml). | Engenharia e operação. A homologação Docker tem ambiente, volumes e rollback próprios. | Em checkout limpo, construir as imagens, subir com volumes de ensaio e confirmar versão, UI, WebSocket e persistência após reinício. |
+| Homologação do Docker | A imagem usa `uv.lock`, o lockfile do frontend e o changelog. A operação em Docker exige validar a instalação, os volumes e a recuperação. [Dockerfile](../Dockerfile), [Compose](../docker-compose.yml). | Engenharia e operação. A homologação Docker tem ambiente, volumes e rollback próprios. | Em checkout limpo, construir as imagens, subir com volumes de ensaio e confirmar versão, notas da release, UI, WebSocket e persistência após reinício. |
 
 **Decisão de liberação.** Engenharia e operação registram a evidência de cada P0 na revisão da candidata. Uma etapa pendente bloqueia a ida para produção. O piloto libera apenas o fluxo de um envio controlado. Campanhas e demais capacidades P1 entram em liberações próprias.

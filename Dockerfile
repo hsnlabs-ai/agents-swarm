@@ -34,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.21 /uv /usr/local/bin/uv
-COPY VERSION VERSIONS.json pyproject.toml uv.lock README.md langgraph.json ./
+COPY VERSION VERSIONS.json pyproject.toml uv.lock README.md CHANGELOG.md langgraph.json ./
 COPY agents_swarm/ ./agents_swarm/
 COPY data/ ./data/
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist

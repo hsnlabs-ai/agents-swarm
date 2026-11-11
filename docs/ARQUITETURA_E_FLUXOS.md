@@ -1,6 +1,6 @@
 # Arquitetura e fluxos do Agents Swarm
 
-Referência da linha Alpha baseada no código de `2.12.0-alpha.3` (`ccaa077`). O Agents Swarm organiza sondagens de agentes conversacionais por **Garden**. Cada Garden associa um alvo a frentes de investigação, chamadas de **Flores** na interface. A **Queen** coordena missões e campanhas, as **Scouts** executam sondagens e o **Inspector** infere um grafo do alvo a partir dos turnos observados.
+Referência da linha Alpha `2.15.2`, baseada na integração do `main` `471ce5a` (`2.15.1`). O Agents Swarm organiza sondagens de agentes conversacionais por **Garden**. Cada Garden associa um alvo a frentes de investigação, chamadas de **Flores** na interface. A **Queen** coordena missões e campanhas, as **Scouts** executam sondagens e o **Inspector** infere um grafo do alvo a partir dos turnos observados.
 
 ## 1. Topologia e fronteiras
 
@@ -58,10 +58,10 @@ flowchart LR
 | --- | --- |
 | Stable macOS | O aplicativo Alpha abre a SPA em `:5173`. O Vite encaminha `/api`, `/ws/hive`, `/studio` e `/assets` ao FastAPI. Os LaunchAgents usam código em `~/Apps/agents-swarm-stable`. O banco, a configuração e as sessões ficam no cofre externo. |
 | Dev | O launcher usa `:5174` e `:8091` com um banco próprio. Ele aponta para o bridge `:3001` e para o `.env` do cofre. Ensaios que exigem isolamento de envio precisam de configuração e bridge próprios ou transporte simulado. |
-| Docker Compose principal | O FastAPI serve a SPA e a API em `:8090`, com bridge em `:3001` e volumes próprios. Desde `2.12.0-alpha.5`, o build usa o lockfile do frontend e instala as dependências Python a partir de `uv.lock`. |
+| Docker Compose principal | O FastAPI serve a SPA e a API em `:8090`, com bridge em `:3001` e volumes próprios. O build usa o lockfile do frontend e instala as dependências Python a partir de `uv.lock`. A imagem inclui o changelog usado pelo painel **What’s New**. |
 | Studio e Langfuse | O Studio pode abrir o daemon local em `:2024` e usa transporte simulado. O Langfuse tem Compose separado, publica `:3030` e usa PostgreSQL para telemetria. |
 
-A topologia do piloto é a Stable local. Na revisão, o Docker ativo informou `2.0.0-alpha.4` pela API, enquanto o código em análise é da linha `2.12.0`. A presença do container em `:8090` evidencia ocupação da porta, mas é uma execução de outra versão. [Proxy Vite](../frontend/vite.config.ts), [launcher Dev](../scripts/start_dev.sh), [Compose principal](../docker-compose.yml), [Dockerfile](../Dockerfile), [entrada do Studio](../agents_swarm/scouts/studio_entry.py), [Compose do Langfuse](../docker-compose.langfuse.yml).
+A topologia do piloto é a Stable local. Na revisão de `2.12.0-alpha.3`, um container de `2.0.0-alpha.4` respondia em `:8090`. Essa observação registra o ambiente daquela revisão. [Proxy Vite](../frontend/vite.config.ts), [launcher Dev](../scripts/start_dev.sh), [Compose principal](../docker-compose.yml), [Dockerfile](../Dockerfile), [entrada do Studio](../agents_swarm/scouts/studio_entry.py), [Compose do Langfuse](../docker-compose.langfuse.yml).
 
 ## 2. Inicialização, configuração e pareamento
 
@@ -84,6 +84,15 @@ sequenceDiagram
     API-->>UI: SNAPSHOT_SYNC e eventos do ledger
     UI->>API: GET /api/v1/system/preflight
     API-->>UI: Resultado individual dos checks
+    UI->>API: GET /api/v1/system/version
+    API-->>UI: Versão em execução e estado de atualização
+    opt Operador consulta Updates
+        UI->>API: POST /api/v1/system/update/check
+        API-->>UI: Estado da consulta
+        Note over Op,UI: Com atualização disponível, a interface simula progresso e oferece Restart
+        UI->>API: GET /api/v1/system/whats-new após recarregar
+        API-->>UI: Notas da versão a partir do changelog
+    end
     opt Pareamento de uma Scout pelo operador
         Op->>UI: Solicita conexão da Scout
         UI->>API: POST de conexão da Scout
@@ -100,6 +109,7 @@ sequenceDiagram
 - **Configuração efetiva.** O backend carrega o ambiente do processo e o arquivo apontado por `HIVE_ENV_FILE`, cujo padrão é `.env`. Depois restaura campos de `hive_config.settings_json`, como provedor, modelo, bridge e destino. A reconciliação de uma sessão conectada também pode alterar o modo de transporte em memória. Conferir o estado efetivo é parte da verificação de cada ambiente. [Configuração](../agents_swarm/config.py), [inicialização e settings](../agents_swarm/server/app.py).
 - **Estado no boot.** No servidor standalone, os critérios atuais de calibração incluem contagem acima de dez Scouts e marcas legadas em personas ou turnos. Ao acioná-los, o reset apaga tabelas de Gardens, missões, turnos e outros registros, antes de recriar o estado base. O procedimento precisa ser corrigido antes de carregar dados persistidos do piloto. [Inicialização](../agents_swarm/server/app.py), [reset do Honeycomb](../agents_swarm/honeycomb/ledger.py).
 - **Diagnostics.** O painel consulta SQLite, presença de credenciais, Docker, Langfuse e bridge. `healthy` depende de erro crítico no banco. A sessão dedicada, a chamada ao provedor e a recepção de traces precisam de evidências próprias. Ações como iniciar o Langfuse usam uma rota administrativa separada. [Preflight](../agents_swarm/preflight.py), [onboarding](../SETUP_ONBOARDING_GUIDE.md).
+- **Versão e novidades.** A consulta de atualização usa o estado local do Git ou o sinalizador no cofre, com opção de simulação. O botão **Restart** recarrega a página e abre **What’s New**. O backend lê o `CHANGELOG.md` na raiz da aplicação e usa notas padrão quando a leitura falha. O deploy segue a promoção descrita na seção 4. [Consulta e changelog](../agents_swarm/server/whats_new.py), [Updates](../frontend/src/components/SidebarUpdatesButton.tsx).
 
 ## 3. Sondagem e evidência persistida
 
