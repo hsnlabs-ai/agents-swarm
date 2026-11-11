@@ -31,6 +31,10 @@ const noCacheHeaders = {
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    dedupe: ["react", "react-dom"],
+    preserveSymlinks: true,
+  },
   server: {
     port: frontendPort,
     proxy: proxyConfig,

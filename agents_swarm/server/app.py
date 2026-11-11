@@ -59,6 +59,14 @@ from agents_swarm.preflight import (
 )
 from agents_swarm.queen.controller import QueenController
 from agents_swarm.scouts.graph import ScoutAgentRuntime
+from agents_swarm.server.whats_new import (
+    SystemVersionInfo,
+    WhatsNewPayload,
+    get_current_whats_new,
+)
+from agents_swarm.server.whats_new import (
+    check_system_update as check_system_update_service,
+)
 
 
 class PreflightActionRequest(BaseModel):
@@ -1409,6 +1417,42 @@ def create_app(
     @app.post("/api/system/preflight/action")
     async def post_system_preflight_action(payload: PreflightActionRequest) -> dict[str, Any]:
         return await execute_preflight_action(payload.action)
+
+    @app.get("/api/v1/system/whats-new", response_model=WhatsNewPayload)
+    @app.get("/api/system/whats-new", response_model=WhatsNewPayload)
+    async def get_system_whats_new(version: str | None = None) -> WhatsNewPayload:
+        return get_current_whats_new(target_version=version)
+
+    @app.get("/api/v1/system/version", response_model=SystemVersionInfo)
+    @app.get("/api/system/version", response_model=SystemVersionInfo)
+    async def get_system_version() -> SystemVersionInfo:
+        status_info = check_system_update_service()
+        return SystemVersionInfo(
+            current_version=__version__,
+            channel="alpha",
+            update_available=bool(status_info.get("update_available", False)),
+            latest_version=str(status_info.get("latest_version", __version__)),
+            whats_new_available=True,
+            build_label=f"v{__version__}",
+        )
+
+    @app.post("/api/v1/system/update/check")
+    @app.post("/api/system/update/check")
+    @app.get("/api/v1/system/update/check")
+    @app.get("/api/system/update/check")
+    async def check_system_update_endpoint(
+        request: Request,
+        simulate: bool = False,
+    ) -> dict[str, Any]:
+        force_sim = simulate
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if isinstance(body, dict) and body.get("simulate"):
+                    force_sim = True
+            except Exception:
+                pass
+        return check_system_update_service(force_simulate=force_sim)
 
     @app.get("/api/hive/snapshot", response_model=HiveSnapshot)
     async def get_snapshot(force_sync: bool = False) -> HiveSnapshot:
