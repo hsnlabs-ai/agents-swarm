@@ -34,6 +34,7 @@ O bridge tenta reconectar sessões salvas que tenham `creds.json` no boot. Confi
 | --- | --- |
 | Backend em execução | `GET /api/hive/health` em `:8090` retorna `ok: true`. Compare a versão por `GET /api/version` na API direta e pelo proxy da UI. |
 | Interface pronta | Abra `http://127.0.0.1:5173/gardens/sandbox`. Confira carregamento dos assets, recarga da rota e `SNAPSHOT_SYNC` em `/ws/hive`. |
+| Notas da versão | Consulte `GET /api/v1/system/whats-new` e compare a versão e os itens retornados com o `CHANGELOG.md` da candidata. |
 | Dependências | Confira o painel **Diagnostics** ou consulte `GET /api/v1/system/preflight`. Verifique os estados individuais, principalmente o SQLite. |
 | Canal pronto para o piloto | O bridge responde em `:3001/health` e a Scout dedicada tem a sessão esperada conectada. A autorização, o limite e a contenção seguem os P0 do plano. |
 
@@ -42,6 +43,8 @@ Com `HIVE_API_KEY` configurada, inclua `X-Hive-API-Key` nas consultas diretas pr
 ## 4. Promoção e rollback do aplicativo
 
 O script de release usa o hook de resolução de dependências, Ruff e pytest simulado. A promoção manual por `./scripts/hive_ctl.sh promote` roda pytest, cria os backups disponíveis e salva a versão Stable anterior. Depois sincroniza arquivos, compila o frontend e reinicia os LaunchAgents. O bridge reinicia se `server.mjs` mudou ou com `--restart-bridge`. A checagem automática final consulta somente `/api/onboarding/status`. [Hook](../.githooks/pre-commit), [promoção](../scripts/promote.sh).
+
+O painel **Updates** consulta o estado de atualização e simula o progresso. O botão **Restart** recarrega a página e abre **What’s New**. Para trocar a versão instalada na Stable, use o procedimento de promoção e confirme a versão e as notas na API após o reinício dos serviços. [Updates](../frontend/src/components/SidebarUpdatesButton.tsx), [notas da release](../agents_swarm/server/whats_new.py).
 
 Antes de promover, confirme que existe uma versão recuperável e que o backup pode ser restaurado. Erros anteriores à checagem final podem exigir `./scripts/hive_ctl.sh rollback` manual. Esse comando repõe os arquivos da versão anterior e reinicia backend e frontend. Repita o smoke da versão restaurada, incluindo UI e WebSocket. [Rollback](../scripts/rollback.sh).
 

@@ -105,6 +105,8 @@ AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED LANGFUSE_ENABLED=false uv 
 
 Use `./scripts/start_dev.sh` to start the development backend on `:8091` and the frontend on `:5174`. The script uses a separate SQLite database and can share the host WhatsApp bridge and vault configuration. For a Stable rehearsal, use a dedicated macOS host or confirm that ports `5173`, `8090`, `3000` and `3001` are free before running `./start_all.sh`. The installer can terminate processes on the Stable ports. [macOS operations guide (PT-BR)](docs/MACOS_24x7_OPERATIONS_GUIDE.md).
 
+In a test workspace, hold **Shift** or **Alt** while clicking **Updates**, then click **Restart** after the simulated progress finishes. The page reloads and opens **What’s New**, which reads the release notes from the changelog. To annotate a Garden, open **New Garden**, choose **Draw with Framey**, draw on the canvas, and click **Anexar ao Chat**. The form shows a local preview and adds a stroke-count note to the Garden description. [Onboarding](SETUP_ONBOARDING_GUIDE.md), [macOS promotion](docs/MACOS_24x7_OPERATIONS_GUIDE.md#4-promoção-e-rollback-do-aplicativo).
+
 ## Diagnostics and optional observability
 
 Open **Diagnostics** in the workspace for SQLite, credentials, Docker, Langfuse and WhatsApp bridge checks. The report is available at `GET /api/v1/system/preflight`. With `HIVE_API_KEY` configured, supply it in the `X-Hive-API-Key` header when querying the endpoint directly. [Preflight checks](agents_swarm/preflight.py).
