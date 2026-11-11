@@ -13,6 +13,8 @@ Ensure the **Pull Request title** (and commits) follow the **Conventional Commit
 
 ## Verification Checklist
 
-- [ ] Linter (`ruff check agents_swarm tests packages`) passes cleanly
+- [ ] Linter (`ruff check agents_swarm tests`) passes cleanly
 - [ ] Automated test suite (`pytest -q`) passes locally
 - [ ] Frontend typecheck and build (`npm --prefix frontend run typecheck && npm --prefix frontend run build`) succeeded
+- [ ] `VERSION` and `VERSIONS.json` were **NOT** edited manually in this PR (handled automatically by `SemVer Auto Release` on merge)
+- [ ] Reviewed automated feedback from **PR-Agent (Gemini 3.8 Flash)** and awaited final approval from `@hugosnascimento` before merging into `main`

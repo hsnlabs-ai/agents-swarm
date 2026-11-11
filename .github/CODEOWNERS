@@ -1,3 +1,11 @@
-# Project Owner & Creator: Hugo S. Nascimento (@hugosnascimento)
+# Project Owner & Final Approver: Hugo S. Nascimento (@hugosnascimento)
 # Core Collaborator: Ednaldo B. Souza Jr. (@ebsj)
-* @hugosnascimento @ebsj
+
+* @hugosnascimento
+/scripts/ @hugosnascimento
+/agents_swarm/server/ @hugosnascimento
+/agents_swarm/honeycomb/ @hugosnascimento
+/.github/ @hugosnascimento
+/VERSION @hugosnascimento
+/VERSIONS.json @hugosnascimento
+/docs/ @hugosnascimento @ebsj

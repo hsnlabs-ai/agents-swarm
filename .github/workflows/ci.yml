@@ -22,6 +22,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Block manual VERSION bumps inside Pull Requests
+        if: github.event_name == 'pull_request'
+        run: |
+          CHANGED_FILES="$(git diff --name-only origin/${{ github.base_ref }}...HEAD)"
+          if echo "$CHANGED_FILES" | grep -Eq '^(VERSION|VERSIONS\.json)$'; then
+            echo "❌ [GOVERNANCE] Não altere VERSION ou VERSIONS.json manualmente dentro de um Pull Request."
+            echo "💡 O workflow 'SemVer Auto Release' calcula e publica a nova versão automaticamente após o merge na main."
+            exit 1
+          fi
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
