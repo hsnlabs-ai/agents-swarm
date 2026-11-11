@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.15.5] - 2026-11-11
+
+### Fixed (`fix` / `perf`)
+- fix(promote): avoid bash 3.2 unbound empty array in healthcheck when HIVE_API_KEY is unset (`0ef22e2`)
+
+---
+
 ## [2.15.4] - 2026-11-11
 
 ### Fixed (`fix` / `perf`)
