@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.15.4] - 2026-11-11
+
+### Fixed (`fix` / `perf`)
+- fix(security): enforce strict HIVE_API_KEY validation on /ws/hive without Origin bypass (`cefdb7e`)
+- fix(server): implement P0.1-P0.3 production hardening and Queen progress sync (`8513bce`)
+
+### Maintenance & Internal (`chore` / `refactor`)
+- Merge pull request #12 from hsnlabs-ai/fix/p0-pre-prod-hardening (`b9011d5`)
+
+---
+
 ## [2.15.3] - 2026-11-11
 
 ### Maintenance & Internal (`chore` / `refactor`)
