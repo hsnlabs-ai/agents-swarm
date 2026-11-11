@@ -100,8 +100,15 @@ if [[ -f "$STABLE_DIR/scripts/install_mac_app.sh" ]]; then
   fi
 fi
 
-# 3. Save Rollback copy
-echo "🛡️  [3/6] Salvando cópia de rollback em $ROLLBACK_DIR..."
+# 3. Pre-build Frontend in Dev BEFORE touching Stable (P0.1 atomic build gate)
+echo "🔨 [3/6] Compilando e validando Frontend em Dev (vite build) antes de atualizar a Stable..."
+if ! (cd "$DEV_DIR/frontend" && "$NPM_BIN" run build --silent); then
+  echo "❌ [ABORTADO] Falha na compilação do Frontend em Dev! A árvore Stable ($STABLE_DIR) permaneceu intacta."
+  exit 1
+fi
+
+# 4. Save Rollback copy
+echo "🛡️  [4/6] Salvando cópia de rollback em $ROLLBACK_DIR..."
 if [[ -d "$STABLE_DIR" ]]; then
   mkdir -p "$ROLLBACK_DIR"
   rsync -a --delete \
@@ -110,8 +117,8 @@ if [[ -d "$STABLE_DIR" ]]; then
     "$STABLE_DIR/" "$ROLLBACK_DIR/"
 fi
 
-# 4. Sync Dev -> Stable
-echo "📦 [4/6] Sincronizando código validado para $STABLE_DIR..."
+# 5. Sync Dev (including pre-built frontend/dist) -> Stable
+echo "📦 [5/6] Sincronizando código e bundle compilado para $STABLE_DIR..."
 rsync -a --delete \
   --exclude=".git" \
   --exclude=".venv" \
@@ -131,15 +138,12 @@ if [[ -n "$STABLE_PTH" ]]; then
   echo "$STABLE_DIR" > "$STABLE_PTH"
 fi
 
-echo "🔨 [5/6] Compilando Frontend Stable (vite build)..."
-(cd "$STABLE_DIR/frontend" && "$NPM_BIN" run build --silent)
-
 if [[ "$MAC_APP_CHANGED" -eq 1 && ( -d "/Applications/Agents Swarm Alpha.app" || -d "/Applications/Agents Swarm Playground.app" || -d "/Applications/Agents Swarm.app" ) ]]; then
   echo "🍎 Atualizando binários dos aplicativos nativos (Agents Swarm Alpha.app & Agents Swarm Playground.app)..."
   "$DEV_DIR/scripts/install_mac_app.sh" both || true
 fi
 
-# 5. Restart Backend (:8090) and Frontend (:5173) — keep Bridge (:3001) untouched unless needed
+# 6. Restart Backend (:8090) and Frontend (:5173) — keep Bridge (:3001) untouched unless needed
 if [[ "$BRIDGE_CHANGED" -eq 1 || "$RESTART_BRIDGE" == "--restart-bridge" ]]; then
   echo "ℹ️  whatsapp_bridge/server.mjs foi atualizado; reiniciando Bridge (:3001) com auto-restore de sessões..."
   launchctl kickstart -k "gui/$UID_NUM/ai.hsnlabs.agents-swarm.bridge"
@@ -149,10 +153,19 @@ echo "🔄 [6/6] Reiniciando Backend (:8090) e Frontend (:5173) sem derrubar o W
 launchctl kickstart -k "gui/$UID_NUM/ai.hsnlabs.agents-swarm.backend"
 launchctl kickstart -k "gui/$UID_NUM/ai.hsnlabs.agents-swarm.frontend"
 
-# 6. Health check with automatic rollback on failure
+# Health check with optional HIVE_API_KEY support and automatic rollback on failure (P0.1)
+AUTH_ARGS=()
+if [[ -f "$VAULT_DIR/.env" ]]; then
+  VAULT_API_KEY="$(grep -E '^HIVE_API_KEY=' "$VAULT_DIR/.env" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+  if [[ -n "$VAULT_API_KEY" ]]; then
+    AUTH_ARGS=(-H "X-Hive-API-Key: $VAULT_API_KEY")
+  fi
+fi
+
 HEALTHY=0
-for _ in {1..25}; do
-  if curl -fsS "http://127.0.0.1:8090/api/onboarding/status" >/dev/null 2>&1; then
+for _ in {1..45}; do
+  if curl -fsS "http://127.0.0.1:8090/api/hive/health" >/dev/null 2>&1 \
+    && curl -fsS "${AUTH_ARGS[@]}" "http://127.0.0.1:8090/api/onboarding/status" >/dev/null 2>&1; then
     HEALTHY=1
     break
   fi
