@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.15.2] - 2026-11-11
+
+### Fixed (`fix`)
+- fix(docker): package release notes and refresh operations guides
+
+---
+
 ## [2.15.1] - 2026-11-10
 
 ### Maintenance & Internal (`chore` / `refactor`)
@@ -52,6 +59,27 @@ combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0
 
 ### Added (`feat`)
 - feat(ui): add whats new modal and draw with framey annotation tool
+
+---
+
+## [2.12.0-alpha.5] - 2026-11-09
+
+### Fixed (`fix`)
+- fix(docker): build Alpha image from locked dependencies
+
+---
+
+## [2.12.0-alpha.4] - 2026-11-09
+
+### Documentation (`docs`)
+- docs(operacao): rebuild guides and define pre-production gates
+
+---
+
+## [2.12.0-alpha.3] - 2026-11-09
+
+### Documentation (`docs`)
+- docs(operacao): refresh guides after main integration
 
 ---
 
@@ -185,6 +213,13 @@ combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0
 
 ### Added (`feat`)
 - feat(observability): integrate Langfuse tracing and token auditing
+
+---
+
+## [2.8.0-alpha.5] - 2026-11-08
+
+### Documentation (`docs`)
+- docs(operacao): document architecture and production testing plan
 
 ---
 

@@ -16,7 +16,10 @@ FROM python:3.11-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1 \
+    PATH="/opt/venv/bin:$PATH" \
     HIVE_BIND_HOST=0.0.0.0 \
     HIVE_ENV_FILE=/app/data/.env \
     HONEYCOMB_DB_PATH=/app/data/honeycomb.sqlite3
@@ -30,18 +33,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Copy manifests and internal packages first for optimal layer caching
-COPY VERSION pyproject.toml README.md ./
-COPY packages/ ./packages/
+COPY --from=ghcr.io/astral-sh/uv:0.11.21 /uv /usr/local/bin/uv
+COPY VERSION VERSIONS.json pyproject.toml uv.lock README.md CHANGELOG.md langgraph.json ./
 COPY agents_swarm/ ./agents_swarm/
 COPY data/ ./data/
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-RUN pip install --no-cache-dir \
-    ./packages/honeycomb-protocol \
-    ./packages/swarm-self-healing \
-    ./packages/stigmergy-mesh \
-    . \
+RUN uv sync --locked --no-dev --no-editable \
     && mkdir -p /app/data \
     && chown -R hive:hive /app
 

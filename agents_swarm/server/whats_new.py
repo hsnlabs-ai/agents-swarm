@@ -291,4 +291,3 @@ def check_system_update(
         "status": "update-available" if update_available else "up-to-date",
         "message": "Nova atualização disponível." if update_available else "Latest Version",
     }
-

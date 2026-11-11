@@ -73,4 +73,3 @@ async def test_system_whats_new_api_endpoint(
     sdata = sim_resp.json()
     assert sdata["status"] == "update-available"
     assert sdata["update_available"] is True
-
