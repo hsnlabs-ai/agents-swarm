@@ -154,20 +154,23 @@ launchctl kickstart -k "gui/$UID_NUM/ai.hsnlabs.agents-swarm.backend"
 launchctl kickstart -k "gui/$UID_NUM/ai.hsnlabs.agents-swarm.frontend"
 
 # Health check with optional HIVE_API_KEY support and automatic rollback on failure (P0.1)
-AUTH_ARGS=()
+VAULT_API_KEY=""
 if [[ -f "$VAULT_DIR/.env" ]]; then
   VAULT_API_KEY="$(grep -E '^HIVE_API_KEY=' "$VAULT_DIR/.env" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
-  if [[ -n "$VAULT_API_KEY" ]]; then
-    AUTH_ARGS=(-H "X-Hive-API-Key: $VAULT_API_KEY")
-  fi
 fi
 
 HEALTHY=0
 for _ in {1..45}; do
-  if curl -fsS "http://127.0.0.1:8090/api/hive/health" >/dev/null 2>&1 \
-    && curl -fsS "${AUTH_ARGS[@]}" "http://127.0.0.1:8090/api/onboarding/status" >/dev/null 2>&1; then
-    HEALTHY=1
-    break
+  if curl -fsS "http://127.0.0.1:8090/api/hive/health" >/dev/null 2>&1; then
+    if [[ -n "$VAULT_API_KEY" ]]; then
+      if curl -fsS -H "X-Hive-API-Key: $VAULT_API_KEY" "http://127.0.0.1:8090/api/onboarding/status" >/dev/null 2>&1; then
+        HEALTHY=1
+        break
+      fi
+    elif curl -fsS "http://127.0.0.1:8090/api/onboarding/status" >/dev/null 2>&1; then
+      HEALTHY=1
+      break
+    fi
   fi
   sleep 1
 done
