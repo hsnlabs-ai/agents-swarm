@@ -98,10 +98,20 @@ To synchronize version numbers across `VERSION`, `pyproject.toml` (root and `pac
 
 ---
 
-## 5. Pull Request Checklist
+## 5. Pull Request & Governance Workflow
 
-1. Create a descriptive feature branch from `main` (e.g., `feat/custom-garden-probes` or `fix/sqlite-wal-busy-timeout`).
-2. Add or update unit/integration tests in `tests/` (or `packages/<pkg>/tests/`) covering your change.
-3. Ensure `ruff check agents_swarm tests packages`, `pytest -q`, and `npm --prefix frontend run typecheck` pass with zero errors.
-4. Do **not** commit `.env` files, `.sqlite3` databases, WhatsApp `creds.json` session files, or internal notes.
-5. Open a Pull Request against `main` using the repository PR template.
+To maintain 24/7 stability across the macOS Stable instance (`:8090` / `:5173`), the external Vault (`~/.agents-swarm/`), and the WhatsApp Multi-Device Bridge (`:3001`), all collaborators and coding agents must follow this governance flow:
+
+1. **Branch Isolation (No Direct Pushes to `main`):**
+   - Always work on a dedicated branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`).
+   - Enable local Git hooks (`git config core.hooksPath .githooks`) so `.githooks/pre-commit`, `.githooks/commit-msg`, and `.githooks/pre-push` validate tests, Conventional Commits, and prevent accidental direct pushes to `main`.
+2. **Never Bump `VERSION` or `VERSIONS.json` Inside a Pull Request:**
+   - Do **not** manually edit `VERSION` or `VERSIONS.json` in feature/fix/docs branches. The CI pipeline (`ci.yml`) explicitly blocks PRs that touch these files.
+   - Version increments, `CHANGELOG.md` entries, and Git tags are generated automatically after merge into `main` by `.github/workflows/semver-release.yml` (or by the repository owner via `./scripts/auto_commit_release.sh`).
+3. **Automated Cloud AI Review (`PR-Agent` + `Gemini 3.8 Flash`):**
+   - Opening a Pull Request automatically triggers `.github/workflows/pr-agent.yml` (`the-pr-agent/pr-agent@main` powered by `gemini/gemini-3.8-flash` in `pt-BR`).
+   - Within ~30 seconds, the bot posts `/describe`, `/review`, and `/improve` inline comments checking SQLite Vault safety, WhatsApp Bridge isolation, and FastAPI/React contract parity.
+   - You can interact with the reviewer in PR comments using `/review`, `/improve`, or `/ask "<question>"`.
+4. **Owner Sign-Off Before Merge & Promotion:**
+   - Even after CI and PR-Agent pass, **do not self-merge into `main`** without explicit review and approval from the project owner (`@hugosnascimento`, per `.github/CODEOWNERS`).
+   - Promotion to the local 24/7 macOS Stable daemon (`./scripts/promote.sh`) is executed exclusively after owner approval.

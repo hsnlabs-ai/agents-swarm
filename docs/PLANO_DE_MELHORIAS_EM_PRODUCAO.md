@@ -50,3 +50,17 @@ Na revisão de `2.12.0-alpha.3`, havia um backend Docker `2.0.0-alpha.4` em `:80
 | Homologação do Docker | A imagem usa `uv.lock`, o lockfile do frontend e o changelog. A operação em Docker exige validar a instalação, os volumes e a recuperação. [Dockerfile](../Dockerfile), [Compose](../docker-compose.yml). | Engenharia e operação. A homologação Docker tem ambiente, volumes e rollback próprios. | Em checkout limpo, construir as imagens, subir com volumes de ensaio e confirmar versão, notas da release, UI, WebSocket e persistência após reinício. |
 
 **Decisão de liberação.** Engenharia e operação registram a evidência de cada P0 na revisão da candidata. Uma etapa pendente bloqueia a ida para produção. O piloto libera apenas o fluxo de um envio controlado. Campanhas e demais capacidades P1 entram em liberações próprias.
+
+## Governança de Pull Requests, Revisão por IA e Versionamento
+
+Para garantir que nenhuma alteração entre na `main` ou na árvore Stable sem validação técnica e aprovação do gestor (`@hugosnascimento`):
+
+1. **Fluxo via Pull Request (Sem Merge Direto sem Aprovação):**
+   - Toda evolução (inclusive documentação, scripts e correções P0/P1) deve ser submetida via branch dedicada (`feat/...`, `fix/...`, `docs/...`) e Pull Request.
+   - Os hooks locais em `.githooks/` (`pre-commit`, `commit-msg` e `pre-push`) bloqueiam commits fora do padrão Conventional Commits, testes quebrados e pushes diretos acidentais na `main`.
+2. **Proibição de Bump Manual de Versão em PRs:**
+   - Pull Requests **não devem** alterar `VERSION` nem `VERSIONS.json` manualmente (o workflow `ci.yml` bloqueia automaticamente PRs que toquem nesses arquivos).
+   - O incremento SemVer, o `CHANGELOG.md` e a tag Git são gerados exclusivamente após o merge na `main` pelo workflow `.github/workflows/semver-release.yml` ou pelo script `./scripts/auto_commit_release.sh`.
+3. **Revisão Automática na Nuvem (`PR-Agent` + `Gemini 3.8 Flash`):**
+   - Todo PR aberto aciona `.github/workflows/pr-agent.yml` (`the-pr-agent/pr-agent@main` com `gemini/gemini-3.8-flash` em `pt-BR`), publicando em ~30 segundos o resumo (`/describe`), a auditoria de riscos (`/review`) e sugestões de código (`/improve`).
+   - O merge na `main` ocorre somente após CI verde, parecer do PR-Agent e aprovação final do Code Owner (`@hugosnascimento`).

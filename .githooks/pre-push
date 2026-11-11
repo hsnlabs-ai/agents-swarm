@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Agents Swarm — Pre-Push Governance Guardrail
+#
+# Blocks accidental direct pushes to 'main' by collaborators unless
+# HIVE_ALLOW_MAIN_PUSH=1 is explicitly set by the repository owner/release script.
+# ==============================================================================
+set -euo pipefail
+
+CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
+GIT_USER="$(git config user.email 2>/dev/null || echo '')"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" == "refs/heads/main" ]]; then
+    if [[ "${HIVE_ALLOW_MAIN_PUSH:-0}" == "1" ]]; then
+      exit 0
+    fi
+    # Allow automated release script or owner explicit release commits
+    LAST_MSG="$(git log -1 --pretty=%s "$local_sha" 2>/dev/null || echo '')"
+    if [[ "$LAST_MSG" =~ ^chore\(release\): ]]; then
+      exit 0
+    fi
+    if [[ "$GIT_USER" != *"hugosnascimento"* && "$GIT_USER" != *"hugo@"* ]]; then
+      echo "" >&2
+      echo "❌ [Governança Agents Swarm] Push direto na branch 'main' bloqueado!" >&2
+      echo "💡 Crie uma branch (ex.: feat/..., fix/..., docs/...) e abra um Pull Request no GitHub" >&2
+      echo "   para acionar o CI e o revisor automático (PR-Agent / Gemini 3.8) antes da aprovação." >&2
+      echo "" >&2
+      exit 1
+    fi
+  fi
+done
+
+exit 0
