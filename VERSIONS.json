@@ -1,5 +1,5 @@
 {
-  "platform_version": "2.16.1",
+  "platform_version": "2.16.2",
   "updated_at": "2026-11-12",
   "modules": {
     "garden_ui": {
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-12"
     },
     "platform": {
-      "version": "1.10.0",
+      "version": "1.10.1",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",
