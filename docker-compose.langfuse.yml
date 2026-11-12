@@ -1,3 +1,5 @@
+name: langfuse-local
+
 services:
   langfuse-server:
     image: langfuse/langfuse:2
@@ -41,4 +43,5 @@ services:
 
 volumes:
   langfuse_postgres_data:
-    driver: local
+    external: true
+    name: swarm2audit_langfuse_postgres_data

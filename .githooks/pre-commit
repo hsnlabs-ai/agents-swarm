@@ -1,50 +1,88 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Agents Swarm — Pre-Commit Deterministic CI Parity Guardrail
+# Agents Swarm — Pre-Commit Deterministic CI Parity & Anti-Cheat Guardrail
 #
-# Validates code quality and CI parity locally BEFORE any commit can be created:
-# 1. Dependency resolution against PyPI (uv pip compile)
-# 2. Ruff linter & import sorting (ruff check)
-# 3. Offline pytest suite (pytest -q)
+# Validates code quality, supply-chain safety, and anti-cheat rules BEFORE commit:
+# 1. Anti-Cheat & Gate Integrity (blocks hollow/deleted tests, # noqa, gate edits, unapproved deps)
+# 2. Python PyPI resolution & CVE vulnerability audit (uv pip compile + pip-audit)
+# 3. Node.js registry lockfile & CVE audit (npm audit on frontend & whatsapp_bridge)
+# 4. Ruff linter + Mypy static typecheck across agents_swarm
+# 5. Offline Pytest suite with minimum coverage floor (--cov-fail-under=60)
 # ==============================================================================
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls "$HOME/.nvm/versions/node" 2>/dev/null | tail -n 1)/bin:$HOME/.local/bin:$PATH"
+unset PYTHONPATH VIRTUAL_ENV
 
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$ROOT_DIR"
 
-echo "🛡️  [Pre-Commit Gate] Verificando integridade e paridade com CI..."
+PY_BIN="$ROOT_DIR/.venv/bin/python"
+if [[ ! -x "$PY_BIN" && -x "$HOME/Apps/agents-swarm-stable/.venv/bin/python" ]]; then
+  PY_BIN="$HOME/Apps/agents-swarm-stable/.venv/bin/python"
+elif [[ ! -x "$PY_BIN" ]]; then
+  PY_BIN="$(command -v python3)"
+fi
 
-# 1. Check Python dependencies resolution via uv
+echo "🛡️  [Pre-Commit Gate] Verificando integridade anti-sabotagem, supply-chain e paridade com CI..."
+
+# 1. Anti-Cheat & Gate Integrity
+echo "🔒 [1/6] Verificando integridade dos testes, gates e dependências..."
+"$PY_BIN" "$ROOT_DIR/scripts/check_quality_gate_integrity.py" --repo-root "$ROOT_DIR" --staged
+
+# 2. Python PyPI Resolution & CVE Audit
 if command -v uv >/dev/null 2>&1; then
-  echo "📦 [1/3] Validando resolução de dependências com uv..."
+  echo "📦 [2/6] Validando resolução PyPI e CVEs Python (uv + pip-audit)..."
   TMP_REQS="$(mktemp /tmp/swarm_precommit_reqs.XXXXXX)"
   if ! uv pip compile pyproject.toml --extra dev -o "$TMP_REQS" -q 2>&1; then
     rm -f "$TMP_REQS"
-    echo "❌ [FALHA] pyproject.toml contém dependências inválidas ou não encontradas no registry PyPI!" >&2
-    echo "💡 Corrija as dependências antes de commitar." >&2
+    echo "❌ [FALHA] pyproject.toml contém dependências inválidas ou inexistentes no PyPI!" >&2
     exit 1
+  fi
+  if "$PY_BIN" -m pip_audit --version >/dev/null 2>&1; then
+    if ! "$PY_BIN" -m pip_audit -r "$TMP_REQS" >/dev/null 2>&1; then
+      echo "❌ [FALHA] Vulnerabilidade CVE detectada nas dependências Python (pip-audit)!" >&2
+      "$PY_BIN" -m pip_audit -r "$TMP_REQS" || true
+      rm -f "$TMP_REQS"
+      exit 1
+    fi
   fi
   rm -f "$TMP_REQS"
-
-  # 2. Ruff Linter & Formatting
-  echo "🔍 [2/3] Verificando lint e ordenação de imports (Ruff)..."
-  if ! uv run ruff check agents_swarm tests; then
-    echo "❌ [FALHA] Ruff encontrou violações de lint ou imports desordenados!" >&2
-    echo "💡 Execute 'uv run ruff check --fix agents_swarm tests' para corrigir automaticamente." >&2
-    exit 1
-  fi
-
-  # 3. Pytest suite
-  echo "🧪 [3/3] Executando suíte de testes (Pytest)..."
-  if ! AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED uv run pytest -q; then
-    echo "❌ [FALHA] A suíte de testes quebrou! Abortando commit." >&2
-    exit 1
-  fi
-else
-  echo "⚠️  [AVISO] uv não encontrado no PATH. Pulando checagem estrita de pré-commit."
 fi
 
-echo "✅ [Pre-Commit Gate] Todas as verificações passaram com sucesso!"
+# 3. Node.js Supply-Chain & CVE Audit
+if command -v npm >/dev/null 2>&1; then
+  echo "📦 [3/6] Auditando pacotes NPM contra vulnerabilidades (frontend & whatsapp_bridge)..."
+  if [[ -f "$ROOT_DIR/frontend/package-lock.json" ]]; then
+    npm --prefix "$ROOT_DIR/frontend" audit --audit-level=high >/dev/null
+  fi
+  if [[ -f "$ROOT_DIR/whatsapp_bridge/package-lock.json" ]]; then
+    npm --prefix "$ROOT_DIR/whatsapp_bridge" audit --audit-level=high >/dev/null
+  fi
+fi
+
+# 4. Ruff Linter
+echo "🔍 [4/6] Verificando lint e ordenação de imports (Ruff)..."
+if ! "$PY_BIN" -m ruff check agents_swarm tests scripts/check_quality_gate_integrity.py; then
+  echo "❌ [FALHA] Ruff encontrou violações de lint ou imports desordenados!" >&2
+  exit 1
+fi
+
+# 5. Mypy Static Typecheck
+if "$PY_BIN" -m mypy --version >/dev/null 2>&1; then
+  echo "📐 [5/6] Verificando tipagem estática Python (Mypy)..."
+  if ! "$PY_BIN" -m mypy agents_swarm --ignore-missing-imports; then
+    echo "❌ [FALHA] Mypy detectou quebra de contrato de tipos em agents_swarm!" >&2
+    exit 1
+  fi
+fi
+
+# 6. Offline Pytest Suite + Coverage Floor
+echo "🧪 [6/6] Executando suíte de testes e piso de cobertura (Pytest >= 60%)..."
+if ! PYTHONPATH="$ROOT_DIR" AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED "$PY_BIN" -m pytest --cov=agents_swarm --cov-fail-under=60 -q; then
+  echo "❌ [FALHA] Suíte de testes quebrou ou cobertura caiu abaixo de 60%! Abortando commit." >&2
+  exit 1
+fi
+
+echo "✅ [Pre-Commit Gate] Todas as 6 camadas determinísticas aprovadas!"
 exit 0

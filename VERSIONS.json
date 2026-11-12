@@ -1,6 +1,6 @@
 {
-  "platform_version": "2.15.2",
-  "updated_at": "2026-11-10",
+  "platform_version": "2.16.0",
+  "updated_at": "2026-11-12",
   "modules": {
     "garden_ui": {
       "version": "1.7.0",
@@ -21,7 +21,7 @@
       "updated_at": "2026-11-10"
     },
     "scouts_studio": {
-      "version": "1.1.1",
+      "version": "1.2.0",
       "label": "Scout Runtime & LangGraph Studio",
       "scopes": [
         "scouts",
@@ -34,10 +34,10 @@
         "frontend/src/components/ScoutLangGraphBlueprint.tsx",
         "langgraph.json"
       ],
-      "updated_at": "2026-11-09"
+      "updated_at": "2026-11-12"
     },
     "queen": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "label": "Queen Orchestrator & Bandits",
       "scopes": [
         "queen",
@@ -49,10 +49,10 @@
         "agents_swarm/queen/",
         "agents_swarm/genai_client.py"
       ],
-      "updated_at": "2026-11-08"
+      "updated_at": "2026-11-12"
     },
     "honeycomb": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "label": "Honeycomb Ledger & Stigmergy",
       "scopes": [
         "honeycomb",
@@ -67,10 +67,10 @@
         "packages/honeycomb-protocol/",
         "packages/stigmergy-mesh/"
       ],
-      "updated_at": "2026-11-08"
+      "updated_at": "2026-11-12"
     },
     "bridge": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "label": "WhatsApp Bridge & Incubator",
       "scopes": [
         "bridge",
@@ -84,10 +84,10 @@
         "agents_swarm/incubator/",
         "packages/swarm-self-healing/"
       ],
-      "updated_at": "2026-11-08"
+      "updated_at": "2026-11-12"
     },
     "inspector": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "label": "Hive Inspector & Diagnostics",
       "scopes": [
         "inspector",
@@ -98,10 +98,10 @@
       "paths": [
         "agents_swarm/inspector/"
       ],
-      "updated_at": "2026-11-08"
+      "updated_at": "2026-11-12"
     },
     "platform": {
-      "version": "1.9.0",
+      "version": "1.10.0",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",
@@ -118,7 +118,7 @@
         "frontend/src/components/HiveSettingsView.tsx",
         "scripts/"
       ],
-      "updated_at": "2026-11-10"
+      "updated_at": "2026-11-12"
     }
   }
 }

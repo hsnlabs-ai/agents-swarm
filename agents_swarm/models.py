@@ -489,6 +489,7 @@ class WalCheckpointResult(BaseModel):
     busy: int
     log_frames: int
     checkpointed_frames: int
+    timestamp: str = ""
 
 
 class HiveEfficiencyTelemetry(BaseModel):

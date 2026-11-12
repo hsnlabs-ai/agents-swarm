@@ -63,7 +63,7 @@ class QueenController:
         self, initial_scouts: int | None = None
     ) -> list[ScoutRecord]:
         """Ensure at least one ready Scout exists in the SQLite ledger without Incubator bloat."""
-        existing = await self.ledger.list_scouts()
+        existing = await self.ledger.list_scouts_by_state()
         if existing:
             return existing
 
@@ -83,16 +83,12 @@ class QueenController:
                 "cpfAuthenticated": True,
             }
             record = await self.ledger.create_scout(
-                scout_id=scout_id,
-                display_name=f"Scout-{idx + 1:03d}",
-                phone_e164=f"+551199999000{idx + 1}",
-                proxy_asn="AS28573-LOCAL",
-                proxy_ip=f"127.0.0.{idx + 1}",
-                ja4_fingerprint=f"ja4-alpha-{idx + 1:03d}",
-                encrypted_triad_blob=b"alpha-direct-session",
-                persona_json=json.dumps(persona, ensure_ascii=False),
-                state=ScoutState.STANDBY_READY,
-                room_id=RoomId.STANDBY_CHAMBER,
+                ScoutRecord(
+                    scout_id=scout_id,
+                    state=ScoutState.STANDBY_READY,
+                    room_id=RoomId.STANDBY_CHAMBER,
+                    persona_json=json.dumps(persona, ensure_ascii=False),
+                )
             )
             spawned.append(record)
         return spawned
@@ -101,14 +97,19 @@ class QueenController:
         self, preferred_scout_id: str | None = None
     ) -> ScoutRecord:
         """Pick the requested Scout or the first available Scout (creating one if empty)."""
-        scouts = await self.ledger.list_scouts()
+        scouts = await self.ledger.list_scouts_by_state()
         if not scouts:
             scouts = await self.bootstrap_hive(initial_scouts=1)
 
         if preferred_scout_id:
             norm = preferred_scout_id.strip().lower()
             for s in scouts:
-                if s.scout_id.lower() == norm or s.display_name.lower() == norm:
+                try:
+                    p_obj = json.loads(s.persona_json or "{}")
+                except Exception:
+                    p_obj = {}
+                disp = str(p_obj.get("displayName") or p_obj.get("name") or "").lower()
+                if s.scout_id.lower() == norm or disp == norm:
                     return s
 
         for state_pref in (

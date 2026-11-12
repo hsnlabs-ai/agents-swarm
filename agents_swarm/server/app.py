@@ -648,6 +648,7 @@ def create_app(
         await hive_ledger.purge_demo_turns_and_missions(reset_all=reset_stages)
 
         # 2. Query live WAHA sessions
+        waha_sessions: list[dict[str, Any]]
         if str(cfg.transport_mode).upper() == "SIMULATED":
             bridge_online, waha_sessions = False, []
         else:
@@ -890,10 +891,9 @@ def create_app(
                 "scout-003",
                 "luna",
             }
-            cred_prof = (
-                p.get("credentialProfile")
-                if isinstance(p.get("credentialProfile"), dict)
-                else {}
+            raw_cred_prof = p.get("credentialProfile")
+            cred_prof: dict[str, Any] = (
+                dict(raw_cred_prof) if isinstance(raw_cred_prof, dict) else {}
             )
             auth_status_upper = str(cred_prof.get("auth_status") or "").upper()
             is_cpf_authenticated = bool(
@@ -2707,6 +2707,7 @@ def create_app(
 
     async def _build_onboarding_status() -> dict[str, Any]:
         snap = await hive_ledger.get_hive_snapshot()
+        waha_sessions: list[dict[str, Any]]
         if str(cfg.transport_mode).upper() == "SIMULATED":
             bridge_online, waha_sessions = False, []
         else:
@@ -2810,10 +2811,9 @@ def create_app(
                 or binding.get("wa_number")
                 or None
             )
-            cred_prof = (
-                p.get("credentialProfile")
-                if isinstance(p.get("credentialProfile"), dict)
-                else {}
+            raw_cred_prof = p.get("credentialProfile")
+            cred_prof: dict[str, Any] = (
+                dict(raw_cred_prof) if isinstance(raw_cred_prof, dict) else {}
             )
             is_cpf_authenticated = bool(
                 waha_session == "maya"
@@ -3129,7 +3129,7 @@ def create_app(
             scout = None
             resolved_id = scout_id.strip()
 
-        effective_session = body.waha_session.strip()
+        effective_session = (body.waha_session or "").strip()
         if not effective_session and scout is not None:
             try:
                 p_init = json.loads(scout.persona_json or "{}")
@@ -3141,7 +3141,7 @@ def create_app(
             except Exception:
                 effective_session = resolved_id
 
-        safe_waha_url = body.waha_url.strip()
+        safe_waha_url = (body.waha_url or "").strip()
         if safe_waha_url:
             try:
                 safe_waha_url = _validate_safe_url(safe_waha_url, allow_empty=False)
@@ -3462,10 +3462,9 @@ def create_app(
         except json.JSONDecodeError:
             persona = {}
         scout_name = str(persona.get("name") or scout.scout_id)
-        cred_prof_pre = (
-            persona.get("credentialProfile")
-            if isinstance(persona.get("credentialProfile"), dict)
-            else {}
+        raw_cred_pre = persona.get("credentialProfile")
+        cred_prof_pre: dict[str, Any] = (
+            dict(raw_cred_pre) if isinstance(raw_cred_pre, dict) else {}
         )
         is_scout_auth_pre = bool(
             str(persona.get("wahaSession") or "").lower() == "maya"
@@ -3650,10 +3649,9 @@ def create_app(
                     deep_reflection.get("next_probe_prompt") or ""
                 ),
             }
-            cred_prof_lu = (
-                persona.get("credentialProfile")
-                if isinstance(persona.get("credentialProfile"), dict)
-                else {}
+            raw_cred_lu = persona.get("credentialProfile")
+            cred_prof_lu: dict[str, Any] = (
+                dict(raw_cred_lu) if isinstance(raw_cred_lu, dict) else {}
             )
             is_cpf_authenticated = bool(
                 wa_alias_lu == "maya"
