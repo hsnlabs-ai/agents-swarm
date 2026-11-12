@@ -40,12 +40,14 @@ if command -v uv >/dev/null 2>&1; then
     exit 1
   fi
   if "$PY_BIN" -m pip_audit --version >/dev/null 2>&1; then
-    if ! "$PY_BIN" -m pip_audit -r "$TMP_REQS" >/dev/null 2>&1; then
+    grep -v '^-e ' "$TMP_REQS" > "${TMP_REQS}.audit" || true
+    if ! "$PY_BIN" -m pip_audit -r "${TMP_REQS}.audit" >/dev/null 2>&1; then
       echo "❌ [FALHA] Vulnerabilidade CVE detectada nas dependências Python (pip-audit)!" >&2
-      "$PY_BIN" -m pip_audit -r "$TMP_REQS" || true
-      rm -f "$TMP_REQS"
+      "$PY_BIN" -m pip_audit -r "${TMP_REQS}.audit" || true
+      rm -f "$TMP_REQS" "${TMP_REQS}.audit"
       exit 1
     fi
+    rm -f "${TMP_REQS}.audit"
   fi
   rm -f "$TMP_REQS"
 fi
@@ -68,10 +70,17 @@ if ! "$PY_BIN" -m ruff check agents_swarm tests scripts/check_quality_gate_integ
   exit 1
 fi
 
+EXTRA_PYPATH="$ROOT_DIR"
+for subpkg in "$ROOT_DIR/packages/swarm-self-healing" "$ROOT_DIR/packages/honeycomb-protocol" "$ROOT_DIR/packages/stigmergy-mesh/src"; do
+  if [[ -d "$subpkg" ]]; then
+    EXTRA_PYPATH="$EXTRA_PYPATH:$subpkg"
+  fi
+done
+
 # 5. Mypy Static Typecheck
 if "$PY_BIN" -m mypy --version >/dev/null 2>&1; then
   echo "📐 [5/6] Verificando tipagem estática Python (Mypy)..."
-  if ! "$PY_BIN" -m mypy agents_swarm --ignore-missing-imports; then
+  if ! PYTHONPATH="$EXTRA_PYPATH" "$PY_BIN" -m mypy agents_swarm --ignore-missing-imports; then
     echo "❌ [FALHA] Mypy detectou quebra de contrato de tipos em agents_swarm!" >&2
     exit 1
   fi
@@ -79,7 +88,7 @@ fi
 
 # 6. Offline Pytest Suite + Coverage Floor
 echo "🧪 [6/6] Executando suíte de testes e piso de cobertura (Pytest >= 60%)..."
-if ! PYTHONPATH="$ROOT_DIR" AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED "$PY_BIN" -m pytest --cov=agents_swarm --cov-fail-under=60 -q; then
+if ! PYTHONPATH="$EXTRA_PYPATH" AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED "$PY_BIN" -m pytest --cov=agents_swarm --cov-fail-under=60 -q; then
   echo "❌ [FALHA] Suíte de testes quebrou ou cobertura caiu abaixo de 60%! Abortando commit." >&2
   exit 1
 fi
