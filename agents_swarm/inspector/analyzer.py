@@ -46,6 +46,15 @@ class InspectorService:
         return InferredNodeType.CORE_LLM_RAG
 
     @staticmethod
+    def compute_intent_hash(
+        prompt_text: str, dimension: DiagnosticDimension
+    ) -> str:
+        """Compute a deterministic 16-hex-char intent signature for anti-redundancy stigmergy."""
+        normalized = " ".join(prompt_text.strip().lower().split())
+        raw = f"{dimension.value}::{normalized}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
     def _infer_temperature_band(stddev_ms: float, visit_count: int) -> tuple[float, str]:
         if visit_count <= 1 and stddev_ms == 0.0:
             return 0.25, "LOW_DETERMINISTIC (T≈0.2-0.3)"

@@ -96,8 +96,8 @@ async def check_database(settings: HiveSettings) -> PreflightCheckItem:
 async def check_environment(settings: HiveSettings) -> PreflightCheckItem:
     t0 = time.monotonic()
     provider = getattr(settings, "ai_provider", "gemini_studio") or "gemini_studio"
-    gemini_key = getattr(settings, "gemini_api_key", None) or os.getenv("GEMINI_API_KEY", "")
-    openai_key = getattr(settings, "openai_api_key", None) or os.getenv("OPENAI_API_KEY", "")
+    gemini_key = str(getattr(settings, "gemini_api_key", None) or os.getenv("GEMINI_API_KEY") or "")
+    openai_key = str(getattr(settings, "openai_api_key", None) or os.getenv("OPENAI_API_KEY") or "")
 
     has_key = bool(gemini_key.strip() or openai_key.strip())
     masked = f"{gemini_key[:4]}...{gemini_key[-4:]}" if len(gemini_key) > 8 else "configured"

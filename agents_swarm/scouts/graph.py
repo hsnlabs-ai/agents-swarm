@@ -335,7 +335,7 @@ class ScoutSessionState(TypedDict):
     detected_barrier_kind: NotRequired[str]
     pending_native_unblock_reply: NotRequired[str | None]
     pending_native_blocker_type: NotRequired[str | None]
-    pending_native_options: NotRequired[list[str]]
+    pending_native_options: NotRequired[list[Any]]
     envelope: NotRequired[HoneycombEnvelope]
     protocol_version: NotRequired[str]
     correlation_id: NotRequired[str]
@@ -805,11 +805,8 @@ class ScoutAgentRuntime:
         sid_low = sid.lower()
         p_low = (persona_prompt or "").lower()
         p_obj = persona_dict if isinstance(persona_dict, dict) else {}
-        cred = (
-            p_obj.get("credentialProfile")
-            if isinstance(p_obj.get("credentialProfile"), dict)
-            else {}
-        )
+        raw_cred = p_obj.get("credentialProfile")
+        cred: dict[str, Any] = dict(raw_cred) if isinstance(raw_cred, dict) else {}
 
         if "bia" in sid_low or "297ea78b" in sid_low or "scout-002" in sid_low or "scout-02" in sid_low or "recife" in p_low:
             slot_defaults = default_pool["bia"]
@@ -2519,9 +2516,10 @@ class ScoutAgentRuntime:
                     blocker_type=blocker_type_detected,
                     blocker_signature=first_response_text[:280],
                     unblock_reply_text=unblock_reply,
-                    interactive_options=list(
-                        state.get("pending_native_options") or []
-                    ),
+                    interactive_options=[
+                        opt if isinstance(opt, dict) else {"label": str(opt)}
+                        for opt in (state.get("pending_native_options") or [])
+                    ],
                 )
 
         gate_resp = await self._dispatch_humanized_turn_with_heartbeat(

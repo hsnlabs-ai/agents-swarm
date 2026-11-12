@@ -141,9 +141,6 @@ class SwarmObservability:
 
             handler = CallbackHandler(
                 public_key=self.settings.langfuse_public_key,
-                secret_key=self.settings.langfuse_secret_key,
-                host=self._host,
-                tags=tags,
             )
             return handler
         except Exception as exc:

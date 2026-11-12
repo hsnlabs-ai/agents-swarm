@@ -21,10 +21,17 @@ Sempre que você (Agente) concluir uma alteração de código, correção de bug
    - A branch `main` (Alpha) contém apenas o núcleo estável enxuto.
    - A branch `playground` (worktree em `~/Apps/agents-swarm-playground`) DEVE conter **tudo o que está mais atualizado e estável na `main`**, somado às funcionalidades exclusivas do Playground (Incubadora, Marketplace, Queen's Room, Inspector Lab, etc.).
    - Sempre que uma funcionalidade ou correção for entregue na `main`, aplique/sincronize também na worktree `~/Apps/agents-swarm-playground` (branch `playground`), faça o commit SemVer (`-playground.N`), recompile o frontend e reinicie os serviços `:8091` e `:5174` (`Agents Swarm Playground.app`).
-6. **Portão Determinístico de Qualidade e Paridade com CI (Inviolável)**:
-   - O repositório utiliza o hook `.githooks/pre-commit` e travas no `./scripts/auto_commit_release.sh`.
-   - Você (Agente) DEVE garantir que o linter e os testes estejam verdes antes de finalizar:
-     - `uv run ruff check --fix agents_swarm tests` (para autofixar lint e ordenação de imports).
-     - Se tocar no `pyproject.toml`, valide com `uv pip compile pyproject.toml --extra dev -o /tmp/check.txt` para comprovar que nenhuma dependência inexistente no PyPI foi adicionada.
-     - `AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED uv run pytest -q` (garante testes offline verdes).
-   - NUNCA utilize `--no-verify` no Git para pular os hooks. Se o hook falhar, corrija o erro antes de commitar.
+6. **Portão Determinístico de Qualidade, Anti-Sabotagem e Supply-Chain (Inviolável)**:
+   - O repositório utiliza `.githooks/pre-commit`, `scripts/check_quality_gate_integrity.py` e travas no `./scripts/auto_commit_release.sh`.
+   - Você (Agente) está **PROIBIDO** de:
+     - Apagar arquivos/funções de teste (`test_*`) ou criar testes vazios sem `assert`/`pytest.raises`.
+     - Injetar supressões `# noqa`, `# ruff: noqa` ou `# type: ignore` sem código específico, ou enfraquecer `ignore = [...]` no `pyproject.toml`.
+     - Editar `.github/workflows/*`, `.githooks/*` ou `scripts/check_quality_gate_integrity.py` sem autorização explícita do proprietário (`HIVE_ALLOW_GATE_EDIT=1`).
+     - Adicionar novos pacotes em `pyproject.toml` ou `package.json` sem revisão humana contra supply-chain/slopsquatting (`HIVE_ALLOW_DEP_ADD=1`).
+   - Antes de finalizar qualquer entrega, garanta que todas as 6 camadas estejam verdes:
+     - `python3 scripts/check_quality_gate_integrity.py --staged`
+     - `uv run ruff check agents_swarm tests scripts/check_quality_gate_integrity.py`
+     - `uv run mypy agents_swarm --ignore-missing-imports`
+     - `pip-audit` e `npm audit --audit-level=high` (frontend e whatsapp_bridge)
+     - `AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED uv run pytest --cov=agents_swarm --cov-fail-under=60 -q`
+   - NUNCA utilize `--no-verify` no Git para pular os hooks. Se o hook falhar, corrija a causa raiz no código.
