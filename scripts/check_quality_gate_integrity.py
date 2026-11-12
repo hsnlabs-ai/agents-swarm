@@ -40,11 +40,13 @@ SUPPRESSION_RE = re.compile(
 
 
 def _git(repo_root: Path, *args: str) -> str:
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     res = subprocess.run(
         ["git", "-C", str(repo_root), *args],
         capture_output=True,
         text=True,
         check=False,
+        env=clean_env,
     )
     if res.returncode != 0:
         return ""

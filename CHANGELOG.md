@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.16.2] - 2026-11-12
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.10.0` -> `v1.10.1`)
+
+### Fixed (`fix`)
+- fix(ci): isolate GIT_DIR env in red-team git fixtures and normalize PEP 440 versions
+
+---
+
 ## [2.16.1] - 2026-11-12
 
 ### Fixed (`fix`)

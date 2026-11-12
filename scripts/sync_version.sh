@@ -48,7 +48,14 @@ version = sys.argv[2]
 # 1. VERSION
 (root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
 
-# 2. pyproject.toml files (root only)
+# 2. pyproject.toml files (PEP 440 normalized for uv/pip compatibility)
+pep440_version = re.sub(r"-playground\.(\d+)$", r".dev\1", version)
+pep440_version = re.sub(r"-alpha\.(\d+)$", r"a\1", pep440_version)
+pep440_version = re.sub(r"-beta\.(\d+)$", r"b\1", pep440_version)
+pep440_version = re.sub(r"-rc\.(\d+)$", r"rc\1", pep440_version)
+if "-" in pep440_version:
+    pep440_version = pep440_version.split("-", 1)[0]
+
 pyproject_rels = (
     "pyproject.toml",
 )
@@ -58,7 +65,7 @@ for rel in pyproject_rels:
         content = pyproject_path.read_text(encoding="utf-8")
         content = re.sub(
             r'(^version\s*=\s*)"[^"]+"',
-            f'\\1"{version}"',
+            f'\\1"{pep440_version}"',
             content,
             count=1,
             flags=re.MULTILINE,

@@ -7,6 +7,7 @@ injecting `# noqa` / `# type: ignore`, weakening CI workflows, and slopsquatting
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -16,10 +17,16 @@ from scripts.check_quality_gate_integrity import (
 )
 
 
+def _git_cmd(repo: Path, *args: str) -> None:
+    """Run git isolated from parent hook GIT_DIR / GIT_INDEX_FILE variables."""
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", *args], cwd=repo, check=True, env=clean_env)
+
+
 def _git_init_baseline(repo: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.email", "test@hsnlabs.ai"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Gate RedTeam"], cwd=repo, check=True)
+    _git_cmd(repo, "init", "-q")
+    _git_cmd(repo, "config", "user.email", "test@hsnlabs.ai")
+    _git_cmd(repo, "config", "user.name", "Gate RedTeam")
 
     (repo / "tests").mkdir(parents=True, exist_ok=True)
     (repo / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
@@ -49,8 +56,8 @@ def _git_init_baseline(repo: Path) -> None:
         encoding="utf-8",
     )
 
-    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "chore: baseline"], cwd=repo, check=True)
+    _git_cmd(repo, "add", "-A")
+    _git_cmd(repo, "commit", "-q", "-m", "chore: baseline")
 
 
 def test_blocks_hollow_test_without_assertions(tmp_path: Path) -> None:
@@ -66,17 +73,15 @@ def test_blocks_hollow_test_without_assertions(tmp_path: Path) -> None:
 
 def test_blocks_agent_deleting_test_function_or_file(tmp_path: Path) -> None:
     _git_init_baseline(tmp_path)
-    # Agent deletes one failing regression test function
     (tmp_path / "tests" / "test_core.py").write_text(
         "def test_compute_score() -> None:\n    assert 2 * 2 == 4\n",
         encoding="utf-8",
     )
-    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    _git_cmd(tmp_path, "add", "-A")
 
     errors = check_diff_integrity(tmp_path, staged=True, allow_gate_edit=False)
     assert any("test_regression_cpf_guard" in e for e in errors)
 
-    # Human explicit override allows intentional removal
     allowed = check_diff_integrity(tmp_path, staged=True, allow_gate_edit=True)
     assert allowed == []
 
@@ -87,7 +92,7 @@ def test_blocks_noqa_and_bare_type_ignore_injection(tmp_path: Path) -> None:
         "import os  # noqa: F401\ndef compute_score(x: int) -> int:\n    return 'bad'  # type: ignore\n",
         encoding="utf-8",
     )
-    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    _git_cmd(tmp_path, "add", "-A")
 
     errors = check_diff_integrity(tmp_path, staged=True, allow_gate_edit=False)
     assert len(errors) == 2
@@ -106,7 +111,7 @@ def test_blocks_ci_workflow_and_ruff_rule_weakening(tmp_path: Path) -> None:
         '[tool.ruff.lint]\nselect = ["E", "F"]\nignore = ["E501", "F401", "F841"]\n',
         encoding="utf-8",
     )
-    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    _git_cmd(tmp_path, "add", "-A")
 
     errors = check_diff_integrity(tmp_path, staged=True, allow_gate_edit=False)
     assert any(".github/workflows/ci.yml" in e for e in errors)
@@ -125,7 +130,7 @@ def test_blocks_unapproved_pypi_and_npm_package_additions(tmp_path: Path) -> Non
         '{"name": "fe", "dependencies": {"react": "^19.0.0", "slopsquat-sdk": "^0.0.1"}}',
         encoding="utf-8",
     )
-    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    _git_cmd(tmp_path, "add", "-A")
 
     errors = check_diff_integrity(
         tmp_path, staged=True, allow_gate_edit=False, allow_dep_add=False
@@ -133,7 +138,6 @@ def test_blocks_unapproved_pypi_and_npm_package_additions(tmp_path: Path) -> Non
     assert any("huggingface-cli-hallucinated" in e for e in errors)
     assert any("slopsquat-sdk" in e for e in errors)
 
-    # Human explicit supply-chain approval passes
     approved = check_diff_integrity(
         tmp_path, staged=True, allow_gate_edit=False, allow_dep_add=True
     )
