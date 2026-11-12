@@ -63,7 +63,8 @@ jobs:
       - name: Audit Python PyPI Dependencies (CVE & Hallucinated Packages)
         run: |
           uv pip compile pyproject.toml --extra dev -o /tmp/ci_locked_reqs.txt -q
-          pip-audit -r /tmp/ci_locked_reqs.txt
+          grep -v '^-e ' /tmp/ci_locked_reqs.txt > /tmp/ci_audit_reqs.txt || true
+          pip-audit -r /tmp/ci_audit_reqs.txt
 
       - name: Run Ruff linter
         run: ruff check agents_swarm tests scripts/check_quality_gate_integrity.py
