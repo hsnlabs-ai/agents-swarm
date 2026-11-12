@@ -6,6 +6,7 @@ import pytest
 from agents_swarm.config import HiveSettings
 from agents_swarm.crypto import IdentityVault
 from agents_swarm.honeycomb.ledger import HoneycombLedger
+from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.models import (
     ExplorationFrontId,
     GardenRecord,
@@ -16,7 +17,6 @@ from agents_swarm.models import (
     ScoutTaskStatus,
     ScoutTaskType,
 )
-from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.queen.controller import QueenController
 
 PROGRESSIVE_THESIS_STAGES = [

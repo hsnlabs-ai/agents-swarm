@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from typing import Any, Literal
+
 import httpx
 from pydantic import BaseModel, Field
 
@@ -95,8 +96,8 @@ async def check_database(settings: HiveSettings) -> PreflightCheckItem:
 async def check_environment(settings: HiveSettings) -> PreflightCheckItem:
     t0 = time.monotonic()
     provider = getattr(settings, "ai_provider", "gemini_studio") or "gemini_studio"
-    gemini_key = getattr(settings, "gemini_api_key", None) or os.getenv("GEMINI_API_KEY", "")
-    openai_key = getattr(settings, "openai_api_key", None) or os.getenv("OPENAI_API_KEY", "")
+    gemini_key = str(getattr(settings, "gemini_api_key", None) or os.getenv("GEMINI_API_KEY") or "")
+    openai_key = str(getattr(settings, "openai_api_key", None) or os.getenv("OPENAI_API_KEY") or "")
 
     has_key = bool(gemini_key.strip() or openai_key.strip())
     masked = f"{gemini_key[:4]}...{gemini_key[-4:]}" if len(gemini_key) > 8 else "configured"
@@ -178,7 +179,7 @@ async def check_docker() -> tuple[PreflightCheckItem, bool]:
                     ),
                     True,
                 )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             with contextlib.suppress(Exception):
                 proc.kill()
     except Exception:
@@ -381,7 +382,7 @@ async def execute_preflight_action(action: str, root_dir: str | None = None) -> 
                 "ok": False,
                 "message": f"Failed to start Langfuse: {stderr.decode().strip()}",
             }
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return {"ok": False, "message": "Timeout executing docker compose."}
         except Exception as e:
             return {"ok": False, "message": f"Error starting Langfuse: {e}"}

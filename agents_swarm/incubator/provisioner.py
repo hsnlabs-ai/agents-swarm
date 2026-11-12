@@ -162,7 +162,10 @@ def extract_latest_otp_from_imap(
             res, msg_data = mail.fetch(msg_id, "(RFC822)")
             if res != "OK" or not msg_data:
                 continue
-            raw_bytes = msg_data[0][1]
+            first_part = msg_data[0]
+            if not isinstance(first_part, tuple) or len(first_part) < 2:
+                continue
+            raw_bytes = first_part[1]
             if not isinstance(raw_bytes, bytes):
                 continue
             parsed = email.message_from_bytes(raw_bytes)

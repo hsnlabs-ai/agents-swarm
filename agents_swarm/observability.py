@@ -7,13 +7,14 @@ Langfuse (via docker-compose.langfuse.yml on :3030).
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import contextlib
-from datetime import datetime, timezone
 import hashlib
 import logging
 import uuid
-from typing import Any, Generator
+from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -23,7 +24,7 @@ logger = logging.getLogger("agents_swarm.observability")
 
 
 def _utc_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class SwarmObservability:
@@ -140,9 +141,6 @@ class SwarmObservability:
 
             handler = CallbackHandler(
                 public_key=self.settings.langfuse_public_key,
-                secret_key=self.settings.langfuse_secret_key,
-                host=self._host,
-                tags=tags,
             )
             return handler
         except Exception as exc:

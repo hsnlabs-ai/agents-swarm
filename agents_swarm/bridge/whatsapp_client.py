@@ -681,7 +681,11 @@ class HybridHiveTransport:
             ),
         ]:
             try:
-                resp = await client.get(url, params=params, headers=self._headers())
+                query_params: dict[str, str | int] = {
+                    str(k): (v if isinstance(v, (str, int)) else str(v))
+                    for k, v in params.items()
+                }
+                resp = await client.get(url, params=query_params, headers=self._headers())
                 if resp.status_code == 200:
                     data = resp.json()
                     if isinstance(data, list):

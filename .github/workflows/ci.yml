@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - playground
   pull_request:
     branches:
       - main
+      - playground
 
 permissions:
   contents: read
@@ -17,11 +19,34 @@ concurrency:
 
 jobs:
   verify:
-    name: Lint, Typecheck, Test & Build
+    name: Anti-Cheat, Supply-Chain Audit, Lint, Typecheck, Test & Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Block manual VERSION bumps inside Pull Requests
+        if: github.event_name == 'pull_request'
+        run: |
+          CHANGED_FILES="$(git diff --name-only origin/${{ github.base_ref }}...HEAD)"
+          if echo "$CHANGED_FILES" | grep -Eq '^(VERSION|VERSIONS\.json)$'; then
+            echo "❌ [GOVERNANCE] Não altere VERSION ou VERSIONS.json manualmente dentro de um Pull Request."
+            echo "💡 O workflow 'SemVer Auto Release' calcula e publica a nova versão automaticamente após o merge na main."
+            exit 1
+          fi
+
+      - name: Anti-Cheat & Quality Gate Integrity Check
+        env:
+          HIVE_ALLOW_GATE_EDIT: ${{ contains(github.event.pull_request.labels.*.name, 'allow-gate-edit') && '1' || '0' }}
+          HIVE_ALLOW_DEP_ADD: ${{ (contains(github.event.pull_request.labels.*.name, 'allow-dep-add') || github.actor == 'dependabot[bot]') && '1' || '0' }}
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            python3 scripts/check_quality_gate_integrity.py --base-ref "origin/${{ github.base_ref }}"
+          else
+            python3 scripts/check_quality_gate_integrity.py
+          fi
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -33,20 +58,25 @@ jobs:
 
       - name: Install Python packages & dev dependencies
         run: |
-          uv pip install --system \
-            -e "./packages/honeycomb-protocol" \
-            -e "./packages/swarm-self-healing" \
-            -e "./packages/stigmergy-mesh" \
-            -e ".[dev]"
+          uv pip install --system             -e ".[dev]"
+
+      - name: Audit Python PyPI Dependencies (CVE & Hallucinated Packages)
+        run: |
+          uv pip compile pyproject.toml --extra dev -o /tmp/ci_locked_reqs.txt -q
+          grep -v '^-e ' /tmp/ci_locked_reqs.txt > /tmp/ci_audit_reqs.txt || true
+          pip-audit -r /tmp/ci_audit_reqs.txt
 
       - name: Run Ruff linter
-        run: ruff check agents_swarm tests packages
+        run: ruff check agents_swarm tests scripts/check_quality_gate_integrity.py
 
-      - name: Run Pytest suite
+      - name: Run Mypy static typecheck
+        run: mypy agents_swarm --ignore-missing-imports
+
+      - name: Run Pytest suite with coverage gate (>= 60%)
         env:
           AI_PROVIDER: local_simulation
           TRANSPORT_MODE: SIMULATED
-        run: pytest -q
+        run: pytest --cov=agents_swarm --cov-fail-under=60 -q
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -57,13 +87,19 @@ jobs:
             frontend/package-lock.json
             whatsapp_bridge/package-lock.json
 
-      - name: Syntax-check WhatsApp Multi-Device Bridge
-        run: node --check whatsapp_bridge/server.mjs
+      - name: Syntax-check & NPM Security Audit on WhatsApp Bridge
+        run: |
+          if [[ -f whatsapp_bridge/package-lock.json ]]; then
+            npm --prefix whatsapp_bridge ci
+            npm --prefix whatsapp_bridge audit --audit-level=high
+          fi
+          node --check whatsapp_bridge/server.mjs
 
-      - name: Typecheck & build Frontend (React 19 + TypeScript + Vite)
+      - name: NPM Security Audit, Typecheck & Build Frontend (React 19 + TypeScript + Vite)
         run: |
           if [[ -f frontend/package-lock.json ]]; then
             npm --prefix frontend ci
+            npm --prefix frontend audit --audit-level=high
           else
             npm --prefix frontend install
           fi

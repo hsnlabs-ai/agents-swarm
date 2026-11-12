@@ -1273,7 +1273,8 @@ class InspectorService:
                         or stage_dict.get("summary")
                         or ""
                     ).strip("“”\"")
-                    rtt_val = int(stage_dict.get("rttMs") or 0)
+                    raw_rtt = stage_dict.get("rttMs")
+                    rtt_val = int(str(raw_rtt)) if raw_rtt is not None else 0
                     if prompt_val:
                         node_obj.sample_prompt = prompt_val
                     if quote_val:

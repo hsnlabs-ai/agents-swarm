@@ -8,10 +8,10 @@ import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar
-from typing_extensions import NotRequired, TypedDict
+from typing import Any, ClassVar, NotRequired
 
 from langgraph.graph import END, START, StateGraph
+from typing_extensions import TypedDict
 
 from agents_swarm.bridge.whatsapp_client import RawTurnResponse, WhatsAppTransport
 from agents_swarm.config import HiveSettings
@@ -335,7 +335,7 @@ class ScoutSessionState(TypedDict):
     detected_barrier_kind: NotRequired[str]
     pending_native_unblock_reply: NotRequired[str | None]
     pending_native_blocker_type: NotRequired[str | None]
-    pending_native_options: NotRequired[list[str]]
+    pending_native_options: NotRequired[list[Any]]
     envelope: NotRequired[HoneycombEnvelope]
     protocol_version: NotRequired[str]
     correlation_id: NotRequired[str]
@@ -470,7 +470,7 @@ class ScoutAgentRuntime:
         self.settings = settings or HiveSettings()
         self.sleep_scale = sleep_scale
         self.simulate_genai_quota_exhausted = simulate_genai_quota_exhausted
-        self.incubator = None
+        self.incubator = incubator
         self.inspector = inspector
         self.genai = genai_gateway
         self.idempotency_guard: HoneycombIdempotencyGuard = getattr(
@@ -805,11 +805,8 @@ class ScoutAgentRuntime:
         sid_low = sid.lower()
         p_low = (persona_prompt or "").lower()
         p_obj = persona_dict if isinstance(persona_dict, dict) else {}
-        cred = (
-            p_obj.get("credentialProfile")
-            if isinstance(p_obj.get("credentialProfile"), dict)
-            else {}
-        )
+        raw_cred = p_obj.get("credentialProfile")
+        cred: dict[str, Any] = dict(raw_cred) if isinstance(raw_cred, dict) else {}
 
         if "bia" in sid_low or "297ea78b" in sid_low or "scout-002" in sid_low or "scout-02" in sid_low or "recife" in p_low:
             slot_defaults = default_pool["bia"]
@@ -1657,7 +1654,7 @@ class ScoutAgentRuntime:
                 self.ledger, "initialize"
             ):
                 await self.ledger.initialize()
-                setattr(self.ledger, "_studio_initialized", True)
+                self.ledger._studio_initialized = True
             state["mission_id"] = f"studio-{str(state['scout_id']).lower()}-{uuid.uuid4().hex[:6]}"
             state["target_scope_hash"] = ""
             state["envelope"] = None  # type: ignore[typeddict-item]
@@ -2519,9 +2516,10 @@ class ScoutAgentRuntime:
                     blocker_type=blocker_type_detected,
                     blocker_signature=first_response_text[:280],
                     unblock_reply_text=unblock_reply,
-                    interactive_options=list(
-                        state.get("pending_native_options") or []
-                    ),
+                    interactive_options=[
+                        opt if isinstance(opt, dict) else {"label": str(opt)}
+                        for opt in (state.get("pending_native_options") or [])
+                    ],
                 )
 
         gate_resp = await self._dispatch_humanized_turn_with_heartbeat(
@@ -2848,6 +2846,14 @@ class ScoutAgentRuntime:
                 await self.ledger.record_turn(turn_record)
         else:
             await self.ledger.record_turn(turn_record)
+
+        if self.incubator is not None and hasattr(self.incubator, "advance_signal_ratchet"):
+            with contextlib.suppress(KeyError):
+                await self.incubator.advance_signal_ratchet(
+                    scout_id=state["scout_id"],
+                    turn_index=state['turn_index'] + 1,
+                    message_digest=turn_record.turn_id,
+                )
 
         if self.inspector is not None:
             await self.inspector.ingest_turn_incrementally(

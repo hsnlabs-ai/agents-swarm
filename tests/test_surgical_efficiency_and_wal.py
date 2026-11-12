@@ -263,8 +263,8 @@ async def test_multimodal_p2p_warmup_and_efficiency_endpoint(
     gen_cfg = gateway.build_generation_config(
         use_thinking=True, response_schema=StructuredProbePlan
     )
-    assert gen_cfg.thinking_config is not None
-    assert gen_cfg.response_mime_type == "application/json"
+    assert gen_cfg.get("reasoning_effort") == "medium"
+    assert gen_cfg.get("response_format") == {"type": "json_object"}
     fallback = await gateway.generate_text("hello", fallback_text="offline-ok")
     assert fallback == "offline-ok"
 

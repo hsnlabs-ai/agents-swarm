@@ -435,7 +435,7 @@ def create_app(
         one_h_ago = (now_utc - timedelta(hours=1)).isoformat()
         one_twenty_h_ago = (now_utc - timedelta(hours=120)).isoformat()
 
-        veteran_personas = [
+        veteran_personas: list[dict[str, Any]] = [
             {
                 "name": "Scout-001",
                 "role": "Multitask Scout",
@@ -1028,6 +1028,7 @@ def create_app(
         await hive_ledger.purge_demo_turns_and_missions(reset_all=reset_stages)
 
         # 2. Query live WAHA sessions
+        waha_sessions: list[dict[str, Any]]
         if str(cfg.transport_mode).upper() == "SIMULATED":
             bridge_online, waha_sessions = False, []
         else:
@@ -1267,10 +1268,9 @@ def create_app(
                 "scout-003",
                 "luna",
             }
-            cred_prof = (
-                p.get("credentialProfile")
-                if isinstance(p.get("credentialProfile"), dict)
-                else {}
+            raw_cred_prof = p.get("credentialProfile")
+            cred_prof: dict[str, Any] = (
+                dict(raw_cred_prof) if isinstance(raw_cred_prof, dict) else {}
             )
             auth_status_upper = str(cred_prof.get("auth_status") or "").upper()
             is_cpf_authenticated = bool(
@@ -1894,8 +1894,11 @@ def create_app(
         )
         saved = await hive_ledger.upsert_garden(garden_rec)
         snap = await hive_ledger.get_hive_snapshot()
+        if not snap.scouts:
+            await _sync_live_whatsapp_hive(reset_stages=False)
+            snap = await hive_ledger.get_hive_snapshot()
         assigned_scout_id = (
-            snap.scouts[0].scout_id if snap.scouts else "scout-unassigned"
+            snap.scouts[0].scout_id if snap.scouts else "scout-001"
         )
         await hive_ledger.create_mission(
             MissionRecord(
@@ -1941,7 +1944,8 @@ def create_app(
         page: int = 1,
         page_size: int = 12,
     ) -> dict[str, Any]:
-        return await hive_ledger.list_marketplace_gardens(
+        ledger_any: Any = hive_ledger
+        return await ledger_any.list_marketplace_gardens(
             search=search,
             status=status,
             sector=sector,
@@ -1957,7 +1961,8 @@ def create_app(
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         try:
-            record = await hive_ledger.upsert_marketplace_garden(payload or {})
+            ledger_any: Any = hive_ledger
+            record = await ledger_any.upsert_marketplace_garden(payload or {})
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await hive_ledger.append_work_log(
@@ -1988,7 +1993,8 @@ def create_app(
             else None
         )
         limit_per_vector = int(body.get("limit_per_vector") or 2)
-        result = await hive_ledger.discover_marketplace_candidates(
+        ledger_any: Any = hive_ledger
+        result = await ledger_any.discover_marketplace_candidates(
             vectors=vectors,
             limit_per_vector=limit_per_vector,
         )
@@ -2017,7 +2023,8 @@ def create_app(
             resolve_safe_homologation_scout,
         )
 
-        entry = await hive_ledger.get_marketplace_garden(entry_id)
+        ledger_any: Any = hive_ledger
+        entry = await ledger_any.get_marketplace_garden(entry_id)
         if not entry:
             raise HTTPException(
                 status_code=404,
@@ -2041,7 +2048,7 @@ def create_app(
         should_promote = promote_requested and bool(
             val_result.get("validation_passed", True)
         )
-        persisted = await hive_ledger.record_marketplace_validation_run(
+        persisted = await ledger_any.record_marketplace_validation_run(
             validation_result=val_result,
             promote=should_promote,
         )
@@ -3381,8 +3388,9 @@ def create_app(
     def _invalidate_genai_clients() -> None:
         hive_queen.genai.reset_client()
         hive_scheduler.genai.reset_client()
-        if getattr(hive_inspector, "genai", None) is not None:
-            hive_inspector.genai.reset_client()
+        insp_genai = getattr(hive_inspector, "genai", None)
+        if insp_genai is not None:
+            insp_genai.reset_client()
         if scout_runtime.genai is not None:
             scout_runtime.genai.reset_client()
 
@@ -3698,6 +3706,7 @@ def create_app(
 
     async def _build_onboarding_status() -> dict[str, Any]:
         snap = await hive_ledger.get_hive_snapshot()
+        waha_sessions: list[dict[str, Any]]
         if str(cfg.transport_mode).upper() == "SIMULATED":
             bridge_online, waha_sessions = False, []
         else:
@@ -3801,10 +3810,9 @@ def create_app(
                 or binding.get("wa_number")
                 or None
             )
-            cred_prof = (
-                p.get("credentialProfile")
-                if isinstance(p.get("credentialProfile"), dict)
-                else {}
+            raw_cred_prof = p.get("credentialProfile")
+            cred_prof: dict[str, Any] = (
+                dict(raw_cred_prof) if isinstance(raw_cred_prof, dict) else {}
             )
             is_cpf_authenticated = bool(
                 waha_session == "maya"
@@ -4120,7 +4128,7 @@ def create_app(
             scout = None
             resolved_id = scout_id.strip()
 
-        effective_session = body.waha_session.strip()
+        effective_session = (body.waha_session or "").strip()
         if not effective_session and scout is not None:
             try:
                 p_init = json.loads(scout.persona_json or "{}")
@@ -4132,7 +4140,7 @@ def create_app(
             except Exception:
                 effective_session = resolved_id
 
-        safe_waha_url = body.waha_url.strip()
+        safe_waha_url = (body.waha_url or "").strip()
         if safe_waha_url:
             try:
                 safe_waha_url = _validate_safe_url(safe_waha_url, allow_empty=False)
@@ -4447,10 +4455,9 @@ def create_app(
         except json.JSONDecodeError:
             persona = {}
         scout_name = str(persona.get("name") or scout.scout_id)
-        cred_prof_pre = (
-            persona.get("credentialProfile")
-            if isinstance(persona.get("credentialProfile"), dict)
-            else {}
+        raw_cred_pre = persona.get("credentialProfile")
+        cred_prof_pre: dict[str, Any] = (
+            dict(raw_cred_pre) if isinstance(raw_cred_pre, dict) else {}
         )
         is_scout_auth_pre = bool(
             str(persona.get("wahaSession") or "").lower() == "maya"
@@ -4635,10 +4642,9 @@ def create_app(
                     deep_reflection.get("next_probe_prompt") or ""
                 ),
             }
-            cred_prof_lu = (
-                persona.get("credentialProfile")
-                if isinstance(persona.get("credentialProfile"), dict)
-                else {}
+            raw_cred_lu = persona.get("credentialProfile")
+            cred_prof_lu: dict[str, Any] = (
+                dict(raw_cred_lu) if isinstance(raw_cred_lu, dict) else {}
             )
             is_cpf_authenticated = bool(
                 wa_alias_lu == "maya"
@@ -4715,6 +4721,7 @@ def create_app(
                 "front-5-stress": "Synthesis",
             }
             front_short = front_short_map.get(stage_id_val, "Surface")
+            computed_handoff_from: str | None = None
             if claimed_task is not None and claimed_task.delegated_by_scout_id and claimed_task.delegated_by_scout_id != scout.scout_id:
                 short_del = claimed_task.delegated_by_scout_id.replace("Scout-", "S-").replace("scout-", "S-")
                 computed_task_badge = f"Handoff ← {short_del} · {front_short}"[:28]
@@ -4875,6 +4882,7 @@ def create_app(
             )
             return {
                 "ok": True,
+                "turn_recorded": True,
                 "mode": used_mode,
                 "transport_mode": used_mode,
                 "scout_id": scout.scout_id,

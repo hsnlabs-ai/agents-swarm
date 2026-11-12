@@ -83,6 +83,7 @@ class HoneycombLedger:
         self.idempotency = self.idempotency_guard
         self._last_wal_checkpoint: WalCheckpointResult | None = None
         self._vault: IdentityVault | None = None
+        self._studio_initialized: bool = False
 
     def _get_vault(self) -> IdentityVault:
         """Return a cached IdentityVault instance to avoid re-parsing .env on every scout write."""
@@ -112,9 +113,9 @@ class HoneycombLedger:
 
     async def _connect(self, query_only: bool = False) -> aiosqlite.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = aiosqlite.connect(str(self.db_path), timeout=5.0)
-        conn.daemon = True
-        conn = await conn
+        pending_conn: Any = aiosqlite.connect(str(self.db_path), timeout=5.0)
+        pending_conn.daemon = True
+        conn: aiosqlite.Connection = await pending_conn
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA journal_mode=WAL;")
         await conn.execute("PRAGMA synchronous=NORMAL;")
@@ -664,9 +665,10 @@ class HoneycombLedger:
         if not goldfish_approved:
             hypothesis_validated = False
 
-        bandit_reward = float(
-            gate.get("bandit_reward")
-            if gate.get("bandit_reward") is not None
+        raw_bandit_reward = gate.get("bandit_reward")
+        bandit_reward = (
+            float(raw_bandit_reward)
+            if raw_bandit_reward is not None
             else (1.0 if hypothesis_validated else -0.35)
         )
         clean_quote = (response_text or "").strip()
@@ -740,14 +742,14 @@ class HoneycombLedger:
 
                     if st_id in candidate_ids or (not stage_id and idx == 0):
                         matched = True
-                        bandit_stats = (
-                            dict(st.get("banditStats"))
-                            if isinstance(st.get("banditStats"), dict)
-                            else {}
+                        raw_bstats = st.get("banditStats")
+                        bandit_stats: dict[str, Any] = (
+                            dict(raw_bstats) if isinstance(raw_bstats, dict) else {}
                         )
-                        arm_entry = (
-                            dict(bandit_stats.get(strategy_arm))
-                            if isinstance(bandit_stats.get(strategy_arm), dict)
+                        raw_arm = bandit_stats.get(strategy_arm)
+                        arm_entry: dict[str, Any] = (
+                            dict(raw_arm)
+                            if isinstance(raw_arm, dict)
                             else {"pulls": 0, "rewardSum": 0.0, "meanReward": 0.0}
                         )
                         if gate_state != "AWAITING_ASYNC_REPLY":
@@ -984,7 +986,10 @@ class HoneycombLedger:
 
         for st in stages:
             st_id = str(st.get("id") or "").strip()
-            bstats = st.get("banditStats") if isinstance(st.get("banditStats"), dict) else {}
+            raw_b = st.get("banditStats")
+            bstats: dict[str, dict[str, Any]] = (
+                dict(raw_b) if isinstance(raw_b, dict) else {}
+            )
             if st_id in candidate_ids:
                 local_stats = bstats
                 last_arm = str(st.get("lastStrategyArm") or "") or None
@@ -1025,7 +1030,8 @@ class HoneycombLedger:
         )
 
         for idx, arm in enumerate(candidate_arms):
-            loc = local_stats.get(arm) if isinstance(local_stats.get(arm), dict) else {}
+            raw_loc = local_stats.get(arm)
+            loc: dict[str, Any] = dict(raw_loc) if isinstance(raw_loc, dict) else {}
             n_sa = int(loc.get("pulls") or 0)
             q_local = (
                 float(loc.get("meanReward") or 0.0)
@@ -1533,6 +1539,7 @@ class HoneycombLedger:
                     "SELECT * FROM scouts WHERE scout_id = ?", (scout_id,)
                 ) as cur:
                     updated_row = await cur.fetchone()
+                assert updated_row is not None
                 promoted = self._row_to_scout(updated_row)
                 await conn.commit()
             finally:
@@ -1673,6 +1680,7 @@ class HoneycombLedger:
                     (mission_id,),
                 ) as cur:
                     updated_row = await cur.fetchone()
+                assert updated_row is not None
                 paused_mission = self._row_to_mission(updated_row)
                 await conn.commit()
             finally:
@@ -1724,6 +1732,7 @@ class HoneycombLedger:
                     (mission_id,),
                 ) as cur:
                     updated_row = await cur.fetchone()
+                assert updated_row is not None
                 resumed = self._row_to_mission(updated_row)
                 await conn.commit()
                 return resumed
@@ -1859,7 +1868,17 @@ class HoneycombLedger:
         return turn
 
     async def append_turn(self, turn: TurnRecord) -> TurnRecord:
-        """Append a conversational turn with Bertimbau Toxic Comments labeling (alias for record_turn)."""
+        """Append a conversational turn with Bertimbau Toxic Comments labeling."""
+        if turn.toxic_score == 0.0 and not turn.toxic_labels and turn.response_received:
+            from agents_swarm.security.toxicity import get_toxicity_classifier
+
+            pred = get_toxicity_classifier().predict(turn.response_received)
+            turn = turn.model_copy(
+                update={
+                    "toxic_score": pred.toxic_score,
+                    "toxic_labels": list(pred.toxic_labels),
+                }
+            )
         return await self.record_turn(turn)
 
     async def list_turns_for_target(self, garden_target_id: str) -> list[TurnRecord]:
@@ -2795,7 +2814,7 @@ class HoneycombLedger:
             async with conn.execute(
                 "SELECT saturation_status, transition_count FROM garden_edges"
             ) as cur:
-                edge_rows = await cur.fetchall()
+                edge_rows = list(await cur.fetchall())
 
         active_ext = [s for s in scouts if s.state == ScoutState.ACTIVE_EXTERNAL]
         standby = [s for s in scouts if s.state == ScoutState.STANDBY_READY]

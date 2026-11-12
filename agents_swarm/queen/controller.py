@@ -166,14 +166,21 @@ class QueenController:
     def __init__(
         self,
         ledger: HoneycombLedger,
-        incubator: IncubatorService,
+        incubator: IncubatorService | None = None,
         settings: HiveSettings | None = None,
         scout_runtime: ScoutAgentRuntime | None = None,
         genai_gateway: GenAIGateway | None = None,
     ) -> None:
         self.ledger = ledger
-        self.incubator = incubator
         self.settings = settings or HiveSettings()
+        if incubator is None:
+            from agents_swarm.crypto import IdentityVault
+            incubator = IncubatorService(
+                ledger=self.ledger,
+                vault=IdentityVault(self.settings.hive_master_key),
+                settings=self.settings,
+            )
+        self.incubator = incubator
         self.scout_runtime = scout_runtime
         self.genai = genai_gateway or GenAIGateway(self.settings)
         self.inspector = InspectorService(self.ledger, self.settings)
@@ -355,8 +362,9 @@ class QueenController:
         )
         if "selected_scout_id" in props:
             state["selected_scout_id"] = props.get("selected_scout_id")
-        if "executed_turn_summary" in props:
-            state["executed_turn_summary"] = props.get("executed_turn_summary")
+        raw_exec_sum = props.get("executed_turn_summary")
+        if isinstance(raw_exec_sum, dict):
+            state["executed_turn_summary"] = raw_exec_sum
         state["envelope"] = envelope
         state["session_id"] = envelope.session_id
         state["correlation_id"] = envelope.correlation_id
@@ -572,7 +580,8 @@ class QueenController:
                 has_num = bool(str(p.get("connectedWaNumber") or "").strip())
                 wa_sess = str(p.get("wahaSession") or "").lower()
                 name_low = str(p.get("name") or getattr(s, "scout_id", "")).lower()
-                cred = p.get("credentialProfile") if isinstance(p.get("credentialProfile"), dict) else {}
+                raw_c = p.get("credentialProfile")
+                cred: dict[str, Any] = dict(raw_c) if isinstance(raw_c, dict) else {}
                 is_cpf_ok = bool(
                     wa_sess in {"maya", "bia", "luna"}
                     or name_low in {"scout-001", "scout-002", "scout-003", "maya", "bia", "luna"}
@@ -1913,7 +1922,8 @@ class QueenController:
         global_arm_pulls: dict[str, int] = {a: 0 for a in BANDIT_ARM_IDS}
         global_arm_rewards: dict[str, float] = {a: 0.0 for a in BANDIT_ARM_IDS}
         for s in stages:
-            bstats = s.get("banditStats") if isinstance(s.get("banditStats"), dict) else {}
+            raw_bs = s.get("banditStats")
+            bstats: dict[str, Any] = dict(raw_bs) if isinstance(raw_bs, dict) else {}
             for arm_key, entry in bstats.items():
                 if isinstance(entry, dict):
                     pulls = int(entry.get("pulls") or 0)

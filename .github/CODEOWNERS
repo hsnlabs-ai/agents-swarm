@@ -1,3 +1,19 @@
-# Project Owner & Creator: Hugo S. Nascimento (@hugosnascimento)
+# Project Owner & Final Approver: Hugo S. Nascimento (@hugosnascimento)
 # Core Collaborator: Ednaldo B. Souza Jr. (@ebsj)
-* @hugosnascimento @ebsj
+
+* @hugosnascimento
+/scripts/ @hugosnascimento
+/.githooks/ @hugosnascimento
+/.github/ @hugosnascimento
+/tests/ @hugosnascimento
+/pyproject.toml @hugosnascimento
+/uv.lock @hugosnascimento
+/frontend/package.json @hugosnascimento
+/frontend/package-lock.json @hugosnascimento
+/whatsapp_bridge/package.json @hugosnascimento
+/whatsapp_bridge/package-lock.json @hugosnascimento
+/agents_swarm/server/ @hugosnascimento
+/agents_swarm/honeycomb/ @hugosnascimento
+/VERSION @hugosnascimento
+/VERSIONS.json @hugosnascimento
+/docs/ @hugosnascimento @ebsj

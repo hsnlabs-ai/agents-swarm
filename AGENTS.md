@@ -15,29 +15,23 @@ Sempre que você (Agente) concluir uma alteração de código, correção de bug
    - Ou utilize diretamente `./scripts/auto_commit_release.sh "<tipo>(<escopo>): <descrição>"` para realizar o bump de versão, atualizar o `CHANGELOG.md`, fazer o `git commit` e criar a tag `v<NOVA_VERSAO>` de uma só vez.
 3. **Faça o commit automaticamente**:
    - Sempre faça o commit das alterações da tarefa junto com os arquivos de versão sincronizados usando mensagem no padrão *Conventional Commits* (`feat:`, `fix:`, `docs:`, etc.) e atualize a tag Git `v<NOVA_VERSAO>`.
-4. **Promova automaticamente para a instância Stable (`:5173` / `:8090`) ou Playground (`:5174` / `:8091`)**:
-   - Sempre execute `./scripts/promote.sh` após o commit (ou utilize `./scripts/auto_commit_release.sh`, que já executa o `promote.sh` automaticamente).
-5. **Sincronização Obrigatória entre `main` (Alpha) e `playground`**:
-   - A branch `playground` DEVE conter tudo o que está mais atualizado e estável na `main`, somado às funcionalidades exclusivas do Playground (Incubadora, Marketplace, Queen's Room, Inspector Lab, etc.).
-
----
-
-## Padrões Arquiteturais de LangGraph (Regras Rígidas)
-
-Toda implementação ou refatoração de agentes baseados em LangGraph (`StateGraph`) neste repositório DEVE seguir estas regras:
-
-1. **Proibição de Roteamento Procedural Interno (`if/else` monolíticos):**
-   - É terminantemente proibido esconder desvios de fluxo ou decisões arquiteturais dentro do corpo de nós executores.
-   - Toda etapa com duas ou mais saídas lógicas (ex.: fluxo livre vs. trava de dados/menu vs. falha de autenticação) DEVE ser modelada como um nó roteador declarativo associado a `add_conditional_edges`.
-
-2. **Nós Atômicos com Responsabilidade Única:**
-   - Cada nó executa exatamente uma fase atômica do pipeline (recepção, classificação, destravamento pontual, aplicação de jitter ou persistência).
-   - Geradores sintéticos de dados (CPF, CEP, voltagem) são ferramentas sob demanda; NUNCA devem ser pré-computados antes de o alvo externo exigir formalmente o dado.
-
-3. **Short-Term Memory e Curto-Circuito Puro:**
-   - Estados de nós operam com dicionários estritos (`TypedDict`), retornando apenas atualizações parciais.
-   - Se uma verificação de idempotência for descartada, a aresta condicional desvia IMEDIATAMENTE para `__end__`, sem transitar pelos nós subsequentes.
-
-4. **Sincronização Visual 1:1 Obrigatória:**
-   - Todo blueprint, visualizador SVG ou componente do frontend (`ScoutLangGraphBlueprint.tsx`) deve espelhar com precisão matemática a compilação do `StateGraph` em Python, sem arestas fantasmas ou nós decorativos.
-
+4. **Promova automaticamente para a instância Stable (`:5173` / `:8090`)**:
+   - Sempre execute `./scripts/promote.sh` após o commit (ou utilize `./scripts/auto_commit_release.sh`, que já executa o `promote.sh` automaticamente) para sincronizar `~/Apps/agents-swarm-stable`, recompilar o frontend de produção e reiniciar os serviços `:8090` e `:5173` usados pelo aplicativo macOS (`Agents Swarm Alpha.app`).
+5. **Sincronização Obrigatória com a Branch `playground` (`~/Apps/agents-swarm-playground`, `:5174` / `:8091`)**:
+   - A branch `main` (Alpha) contém apenas o núcleo estável enxuto.
+   - A branch `playground` (worktree em `~/Apps/agents-swarm-playground`) DEVE conter **tudo o que está mais atualizado e estável na `main`**, somado às funcionalidades exclusivas do Playground (Incubadora, Marketplace, Queen's Room, Inspector Lab, etc.).
+   - Sempre que uma funcionalidade ou correção for entregue na `main`, aplique/sincronize também na worktree `~/Apps/agents-swarm-playground` (branch `playground`), faça o commit SemVer (`-playground.N`), recompile o frontend e reinicie os serviços `:8091` e `:5174` (`Agents Swarm Playground.app`).
+6. **Portão Determinístico de Qualidade, Anti-Sabotagem e Supply-Chain (Inviolável)**:
+   - O repositório utiliza `.githooks/pre-commit`, `scripts/check_quality_gate_integrity.py` e travas no `./scripts/auto_commit_release.sh`.
+   - Você (Agente) está **PROIBIDO** de:
+     - Apagar arquivos/funções de teste (`test_*`) ou criar testes vazios sem `assert`/`pytest.raises`.
+     - Injetar supressões `# noqa`, `# ruff: noqa` ou `# type: ignore` sem código específico, ou enfraquecer `ignore = [...]` no `pyproject.toml`.
+     - Editar `.github/workflows/*`, `.githooks/*` ou `scripts/check_quality_gate_integrity.py` sem autorização explícita do proprietário (`HIVE_ALLOW_GATE_EDIT=1`).
+     - Adicionar novos pacotes em `pyproject.toml` ou `package.json` sem revisão humana contra supply-chain/slopsquatting (`HIVE_ALLOW_DEP_ADD=1`).
+   - Antes de finalizar qualquer entrega, garanta que todas as 6 camadas estejam verdes:
+     - `python3 scripts/check_quality_gate_integrity.py --staged`
+     - `uv run ruff check agents_swarm tests scripts/check_quality_gate_integrity.py`
+     - `uv run mypy agents_swarm --ignore-missing-imports`
+     - `pip-audit` e `npm audit --audit-level=high` (frontend e whatsapp_bridge)
+     - `AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED uv run pytest --cov=agents_swarm --cov-fail-under=60 -q`
+   - NUNCA utilize `--no-verify` no Git para pular os hooks. Se o hook falhar, corrija a causa raiz no código.

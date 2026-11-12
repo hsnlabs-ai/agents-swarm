@@ -903,11 +903,13 @@ class MarketplaceValidator:
                             sleep_scale=jitter_scale,
                         )
                     else:
+                        from agents_swarm.models import P2PMediaType
+
                         reply = await transport.send_and_receive(
                             scout_id=safe_scout_session,
                             target_id=target_e164,
                             text=prompt,
-                            media_type="text",
+                            media_type=P2PMediaType.TEXT,
                         )
                     elapsed_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                     raw_dict = getattr(reply, "raw", None)
