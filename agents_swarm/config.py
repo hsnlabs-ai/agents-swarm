@@ -45,6 +45,11 @@ class HiveSettings(BaseSettings):
     auto_start_campaign_on_boot: bool = False
     enable_marketplace_homologation: bool = False
     enable_sandbox_p2p_warmup: bool = False
+    enable_incubator_computer_use: bool = False
+    incubator_cu_mode: str = "local_cdp"  # "simulated" | "local_cdp" | "remote_cdp"
+    incubator_cu_cdp_url: str = ""
+    incubator_cu_chrome_bin: str = ""
+    incubator_cu_allowed_hosts: str = "127.0.0.1,localhost"
     hive_env_file: str = ".env"
     hive_master_key: str = "dev-default-32-byte-secret-passphrase-for-hive"
     hive_api_key: str = ""

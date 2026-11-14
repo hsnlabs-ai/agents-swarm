@@ -1,9 +1,9 @@
 {
-  "platform_version": "1.31.0-playground.1",
-  "updated_at": "2026-11-12",
+  "platform_version": "1.32.0-playground.1",
+  "updated_at": "2026-11-14",
   "modules": {
     "garden_ui": {
-      "version": "1.6.0",
+      "version": "1.7.0",
       "label": "Garden Canvas & Field Journal",
       "scopes": [
         "garden",
@@ -18,7 +18,7 @@
         "frontend/src/components/ScoutProfileModal.tsx",
         "agents_swarm/gardens/"
       ],
-      "updated_at": "2026-11-12"
+      "updated_at": "2026-11-14"
     },
     "scouts_studio": {
       "version": "1.2.0",
@@ -70,7 +70,7 @@
       "updated_at": "2026-11-12"
     },
     "bridge": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "label": "WhatsApp Bridge & Incubator",
       "scopes": [
         "bridge",
@@ -84,7 +84,7 @@
         "agents_swarm/incubator/",
         "packages/swarm-self-healing/"
       ],
-      "updated_at": "2026-11-12"
+      "updated_at": "2026-11-14"
     },
     "inspector": {
       "version": "1.1.0",
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-12"
     },
     "platform": {
-      "version": "1.7.0",
+      "version": "1.8.0",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",
@@ -118,7 +118,7 @@
         "frontend/src/components/HiveSettingsView.tsx",
         "scripts/"
       ],
-      "updated_at": "2026-11-12"
+      "updated_at": "2026-11-14"
     }
   }
 }

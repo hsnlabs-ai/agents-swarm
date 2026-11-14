@@ -965,12 +965,6 @@ export const HiveWorkspace: React.FC = () => {
   const [editGardenBeeCount, setEditGardenBeeCount] = useState<1 | 3 | 5 | 8>(1);
   const [gardenSetupSavedNotice, setGardenSetupSavedNotice] = useState(false);
 
-  // "+ Incubate" inline form state in Incubator
-  const [showIncubateForm, setShowIncubateForm] = useState(false);
-  const [newBeeName, setNewBeeName] = useState("");
-  const [newBeeTemperament, setNewBeeTemperament] = useState<
-    "Explorer" | "Direct" | "Auditor" | "Coupons"
-  >("Explorer");
   const [switchingColonyMode, setSwitchingColonyMode] = useState(false);
 
   const [colonyBees, setColonyBees] = useState<PixelBeeActor[]>(() => {
@@ -1035,150 +1029,267 @@ export const HiveWorkspace: React.FC = () => {
     null
   );
 
-  // Queen -> Incubator Auth-Gate Credential Pool state
-  interface CredentialPoolOnboardingStep {
-    step: number;
-    id: string;
-    title: string;
-    status: string;
-    detail: string;
-  }
-  interface CredentialPoolProfile {
-    profile_id: string;
+  interface IncubatorQueueItem {
     scout_id: string;
-    scout_name: string;
     waha_session: string;
+    display_name: string;
     whatsapp_number: string;
-    region: string;
-    swarm_tier?: string;
-    tier_label?: string;
-    assigned_theses?: string[];
-    auth_status: string;
-    auth_badge: string;
-    cpf_mode: string;
-    cpf_value: string;
-    full_name: string;
-    birth_date: string;
+    reason: string;
+    action_kind: string;
+    bridge_status: string;
+    qr_data_url: string | null;
     email_address: string;
     cep: string;
-    otp_mode: string;
-    imap_host: string;
-    last_otp_code: string;
-    gate_detected: string;
-    gate_evidence: string;
-    current_step: number;
-    total_steps: number;
-    onboarding_steps: CredentialPoolOnboardingStep[];
-    updated_at?: string;
+    use_email?: boolean;
+    use_whatsapp?: boolean;
+    email_auth_status?: string;
+    whatsapp_auth_status?: string;
   }
-  const [credentialPool, setCredentialPool] = useState<CredentialPoolProfile[]>(
-    []
-  );
-  const [incubatingAuthSession, setIncubatingAuthSession] = useState<
+  interface IncubatorRecoveryLog {
+    log_id: string;
+    message: string;
+    timestamp: string;
+  }
+  interface IncubatorQueueResponse {
+    ok: boolean;
+    bridge_online: boolean;
+    pending: IncubatorQueueItem[];
+    active_count: number;
+    recent_recoveries: IncubatorRecoveryLog[];
+  }
+  interface IncubatorCuStatus {
+    hive_edition: string;
+    playground_only_guard: boolean;
+    enabled: boolean;
+    mode: string;
+    chrome_available: boolean;
+    chrome_path: string;
+    allowed_hosts: string[];
+  }
+  interface IncubatorCuStep {
+    step_index: number;
+    action: string;
+    target: string;
+    status: string;
+    detail: string;
+    elapsed_ms: number;
+  }
+  interface IncubatorCuProbeResult {
+    ok: boolean;
+    mode: string;
+    scout_id: string;
+    target_url: string;
+    page_title: string;
+    session_status: string;
+    qr_present: boolean;
+    interactive_elements: string[];
+    steps: IncubatorCuStep[];
+    screenshot_base64: string;
+    error?: string | null;
+    timestamp: string;
+  }
+
+  const [incubatorQueue, setIncubatorQueue] = useState<IncubatorQueueResponse>({
+    ok: true,
+    bridge_online: true,
+    pending: [],
+    active_count: 0,
+    recent_recoveries: [],
+  });
+  const [incubatorStep2Session, setIncubatorStep2Session] = useState<
     string | null
   >(null);
-  const [editingPoolSession, setEditingPoolSession] = useState<string | null>(
+  const [incubatorNewName, setIncubatorNewName] = useState("");
+  const [incubatorNewCep, setIncubatorNewCep] = useState("01310-100");
+  const [incubatorUseEmail, setIncubatorUseEmail] = useState(true);
+  const [incubatorNewEmail, setIncubatorNewEmail] = useState("");
+  const [incubatorUseWhatsapp, setIncubatorUseWhatsapp] = useState(true);
+  const [incubatorNewWhatsapp, setIncubatorNewWhatsapp] = useState("");
+  const [incubatorCreating, setIncubatorCreating] = useState(false);
+  const [incubatorEmailPassword, setIncubatorEmailPassword] = useState("");
+  const [incubatorEmailRunning, setIncubatorEmailRunning] = useState(false);
+  const [incubatorEmailNotice, setIncubatorEmailNotice] = useState<string | null>(
     null
   );
-  const [editPoolEmail, setEditPoolEmail] = useState("");
-  const [editPoolCpf, setEditPoolCpf] = useState("");
-  const [editPoolCpfMode, setEditPoolCpfMode] = useState("AUTHORIZED_QA_POOL");
-  const [editPoolCep, setEditPoolCep] = useState("");
-  const [editPoolOtp, setEditPoolOtp] = useState("");
-  const [queenAuthActionNotice, setQueenAuthActionNotice] = useState<
-    string | null
-  >(null);
+  const [incubatorPromoting, setIncubatorPromoting] = useState(false);
+  const [cuStatus, setCuStatus] = useState<IncubatorCuStatus | null>(null);
+  const [cuRunning, setCuRunning] = useState(false);
+  const [cuProbeResult, setCuProbeResult] =
+    useState<IncubatorCuProbeResult | null>(null);
+  const [cuErrorMsg, setCuErrorMsg] = useState<string | null>(null);
 
-  const fetchCredentialPool = useCallback(async () => {
+  const fetchIncubatorQueue = useCallback(async () => {
     try {
-      const res = await fetch(`/api/incubator/credential-pool?_t=${Date.now()}`, {
+      const res = await fetch(`/api/incubator/queue?_t=${Date.now()}`, {
         cache: "no-store",
       });
       if (!res.ok) return;
-      const data = (await res.json()) as {
-        ok?: boolean;
-        profiles?: CredentialPoolProfile[];
-      };
-      if (Array.isArray(data.profiles)) {
-        setCredentialPool(data.profiles);
+      const data = (await res.json()) as IncubatorQueueResponse;
+      if (Array.isArray(data.pending)) {
+        setIncubatorQueue(data);
       }
     } catch {
       // ignore offline
     }
   }, []);
 
-  useEffect(() => {
-    void fetchCredentialPool();
-  }, [fetchCredentialPool, snapshot.scouts.length]);
-
-  const handleQueenIncubateAuthGate = async (
-    sessionSlug: string,
-    stepAction = "PREPARE_ALL_OR_ADVANCE",
-    otpOverride?: string
-  ) => {
-    setIncubatingAuthSession(sessionSlug);
+  const fetchIncubatorCuStatus = useCallback(async () => {
     try {
-      const res = await fetch("/api/queen/incubate-auth-gate", {
+      const res = await fetch(
+        `/api/incubator/computer-use/status?_t=${Date.now()}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as IncubatorCuStatus;
+      setCuStatus(data);
+    } catch {
+      // ignore offline
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchIncubatorQueue();
+    void fetchIncubatorCuStatus();
+  }, [fetchIncubatorQueue, fetchIncubatorCuStatus, snapshot.scouts.length]);
+
+  const handleRunIncubatorCuProbe = async (
+    targetSession: string,
+    action: "inspect" | "reconnect_session" = "reconnect_session"
+  ) => {
+    setCuRunning(true);
+    setCuErrorMsg(null);
+    try {
+      if (cuStatus && !cuStatus.enabled) {
+        const toggleRes = await fetch("/api/incubator/computer-use/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: true }),
+        });
+        if (toggleRes.ok) {
+          const updatedStatus = (await toggleRes.json()) as IncubatorCuStatus;
+          setCuStatus(updatedStatus);
+        }
+      }
+      const res = await fetch("/api/incubator/computer-use/probe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          scout_id_or_session: sessionSlug,
-          step_action: stepAction,
-          otp_code_override: otpOverride || undefined,
+          scout_id: targetSession,
+          action,
         }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          message?: string;
-          profiles?: CredentialPoolProfile[];
-        };
-        if (Array.isArray(data.profiles)) {
-          setCredentialPool(data.profiles);
-        }
-        if (data.message) {
-          setQueenAuthActionNotice(data.message);
-        }
-        await fetchSnapshot();
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setCuErrorMsg(err.detail || "Falha ao executar navegador headless.");
+        return;
       }
+      const data = (await res.json()) as IncubatorCuProbeResult;
+      setCuProbeResult(data);
+      if (!data.ok && data.error) {
+        setCuErrorMsg(data.error);
+      }
+      await fetchIncubatorQueue();
+      await fetchSnapshot();
+    } catch {
+      setCuErrorMsg("Backend indisponível na porta 8091.");
     } finally {
-      setIncubatingAuthSession(null);
+      setCuRunning(false);
     }
   };
 
-  const handleSaveCredentialPoolSlot = async (
-    sessionSlug: string,
-    regenerateMod11 = false
-  ) => {
-    setIncubatingAuthSession(sessionSlug);
+  const handleIncubatorCreateAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!incubatorNewName.trim()) return;
+    setIncubatorCreating(true);
+    setCuErrorMsg(null);
+    setIncubatorEmailNotice(null);
     try {
-      const res = await fetch("/api/incubator/credential-pool", {
+      const res = await fetch("/api/incubator/agents", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          scout_id_or_session: sessionSlug,
-          email_address: editPoolEmail || undefined,
-          cpf_value: editPoolCpf || undefined,
-          cpf_mode: editPoolCpfMode || undefined,
-          cep: editPoolCep || undefined,
-          last_otp_code: editPoolOtp || undefined,
-          regenerate_mod11_cpf: regenerateMod11,
+          name: incubatorNewName.trim(),
+          cep: incubatorNewCep.trim() || "01310-100",
+          use_email: incubatorUseEmail,
+          email_address: incubatorNewEmail.trim(),
+          use_whatsapp: incubatorUseWhatsapp,
+          whatsapp_number: incubatorNewWhatsapp.trim(),
         }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          profiles?: CredentialPoolProfile[];
-        };
-        if (Array.isArray(data.profiles)) {
-          setCredentialPool(data.profiles);
-        }
-        setEditingPoolSession(null);
-        setQueenAuthActionNotice(
-          `Slot de credenciais de '${sessionSlug}' salvo no IdentityVault.`
-        );
-        await fetchSnapshot();
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setCuErrorMsg(err.detail || "Erro ao criar agente.");
+        return;
       }
+      const created = (await res.json()) as { waha_session: string };
+      setIncubatorNewName("");
+      setIncubatorNewEmail("");
+      setIncubatorNewWhatsapp("");
+      await fetchIncubatorQueue();
+      await fetchSnapshot();
+      setIncubatorStep2Session(created.waha_session);
+    } catch {
+      setCuErrorMsg("Backend indisponível ao criar agente.");
     } finally {
-      setIncubatingAuthSession(null);
+      setIncubatorCreating(false);
+    }
+  };
+
+  const handleIncubatorAuthEmail = async (
+    targetSession: string,
+    emailAddr: string
+  ) => {
+    setIncubatorEmailRunning(true);
+    setIncubatorEmailNotice(null);
+    setCuErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/incubator/agents/${encodeURIComponent(targetSession)}/authenticate-email`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email_address: emailAddr,
+            imap_password: incubatorEmailPassword.trim(),
+          }),
+        }
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setCuErrorMsg(err.detail || "Falha ao autenticar e-mail.");
+        return;
+      }
+      const data = (await res.json()) as { detail?: string };
+      setIncubatorEmailPassword("");
+      setIncubatorEmailNotice(data.detail || "E-mail autenticado.");
+      await fetchIncubatorQueue();
+      await fetchSnapshot();
+    } catch {
+      setCuErrorMsg("Backend indisponível ao autenticar e-mail.");
+    } finally {
+      setIncubatorEmailRunning(false);
+    }
+  };
+
+  const handleIncubatorPromoteSwarm = async (targetSession: string) => {
+    setIncubatorPromoting(true);
+    setCuErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/incubator/agents/${encodeURIComponent(targetSession)}/promote-swarm`,
+        { method: "POST" }
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setCuErrorMsg(err.detail || "Erro ao liberar agente para Swarm.");
+        return;
+      }
+      setIncubatorStep2Session(null);
+      await fetchIncubatorQueue();
+      await fetchSnapshot();
+      navigate({ macro: "hive", sub: "swarm" });
+    } finally {
+      setIncubatorPromoting(false);
     }
   };
 
@@ -1725,58 +1836,6 @@ export const HiveWorkspace: React.FC = () => {
     window.setTimeout(() => setGardenSetupSavedNotice(false), 2600);
   };
 
-  // Incubate a new scout in Phase 1 of the Incubator Kanban (persisted in SQLite scouts + identity_triads)
-  const handleIncubateNewBee = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const nextScoutNumber = String(colonyBees.length + 1).padStart(3, "0");
-    const picked = newBeeName.trim() || `Scout-${nextScoutNumber}`;
-    const temperamentNotes: Record<typeof newBeeTemperament, string> = {
-      Explorer: "Explores open questions and alternative branches.",
-      Direct: "Moves straight toward checkout and delivery SLAs.",
-      Auditor: "Verifies account gates, shipping rules, and receipts.",
-      Coupons: "Audits promo codes, CPF limits, and bag thresholds.",
-    };
-
-    const createdRecord = await incubateScout({
-      name: picked,
-      role: newBeeTemperament,
-      channel: "WhatsApp",
-      mission_focus: temperamentNotes[newBeeTemperament],
-    });
-
-    const newId =
-      createdRecord?.scout_id ?? `bee-${picked.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-    const newBee: PixelBeeActor = {
-      id: newId,
-      name: picked,
-      role: newBeeTemperament,
-      state: "INCUBATING",
-      jitter: "idle",
-      activity: "Wax Cocoon",
-      lastMessage: temperamentNotes[newBeeTemperament],
-      daysAlive: 1,
-      healthLabel: "Cocoon",
-      flowerId: "front-1-surface",
-      carryingPollen: false,
-      phaseOffset: (colonyBees.length * 1.3) % 6,
-    };
-    setColonyBees((prev) => {
-      if (prev.some((b) => b.id === newId)) {
-        return prev;
-      }
-      return [newBee, ...prev];
-    });
-    setBeeChecklists((prev) => ({
-      ...prev,
-      [newId]: DEFAULT_CHECKLISTS_BY_STATE.INCUBATING.map((item, idx) => ({
-        ...item,
-        done: idx === 0,
-      })),
-    }));
-    setNewBeeName("");
-    setShowIncubateForm(false);
-  };
-
   // Toggle a checklist item inside an Incubator Kanban card
   const handleToggleChecklistItem = (
     beeId: string,
@@ -1873,12 +1932,6 @@ export const HiveWorkspace: React.FC = () => {
   // Separate Swarm scouts (Active + Standby) vs Incubator scouts (Cocoon, Warmup, Adult Recovery)
   const swarmBees = colonyBees.filter(
     (b) => b.state === "ACTIVE_EXTERNAL" || b.state === "STANDBY_READY"
-  );
-  const incubatorBees = colonyBees.filter(
-    (b) =>
-      b.state === "INCUBATING" ||
-      b.state === "SANDBOX_MATURING" ||
-      b.state === "QUARANTINED"
   );
 
   // Currently selected Garden
@@ -2980,8 +3033,36 @@ export const HiveWorkspace: React.FC = () => {
               ================================================================ */}
           {route.macro === "hive" && route.sub === "swarm" && (
             <>
-              <div className="hf-screen-header">
+              <div
+                className="hf-screen-header"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
                 <h1 className="hf-display-title">Swarm</h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIncubatorStep2Session(null);
+                    navigate({ macro: "hive", sub: "incubator" });
+                  }}
+                  style={{
+                    border: "none",
+                    background: "var(--accent)",
+                    color: "#FFFFFF",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    padding: "9px 15px",
+                    borderRadius: 10,
+                    cursor: "pointer",
+                  }}
+                >
+                  + Novo agente
+                </button>
               </div>
 
               <section className="hf-gallery-shell">
@@ -3050,9 +3131,10 @@ export const HiveWorkspace: React.FC = () => {
                       >
                         <button
                           type="button"
-                          onClick={() =>
-                            navigate({ macro: "hive", sub: "incubator" })
-                          }
+                          onClick={() => {
+                            setIncubatorStep2Session(null);
+                            navigate({ macro: "hive", sub: "incubator" });
+                          }}
                           style={{
                             padding: "6px 12px",
                             borderRadius: 8,
@@ -3064,7 +3146,7 @@ export const HiveWorkspace: React.FC = () => {
                             cursor: "pointer",
                           }}
                         >
-                          Open Incubator →
+                          + Novo agente na Incubator →
                         </button>
                       </div>
                     </div>
@@ -3447,753 +3529,146 @@ export const HiveWorkspace: React.FC = () => {
           )}
 
           {/* ================================================================
-              HIVE -> 3. INCUBATOR (3-PHASE KANBAN + CHECKLISTS + ADULT RENEWAL)
+              HIVE -> 3. INCUBATOR (OPCAO A · IDENTIDADE + ROTEIRO LATERAL + ETAPA 2)
               ================================================================ */}
-          {route.macro === "hive" && route.sub === "incubator" && (
-            <>
-              <div
-                className="hf-screen-header"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 10,
-                }}
-              >
-                <h1 className="hf-display-title">Incubator</h1>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="hf-chip"
-                    onClick={() => setShowIncubateForm((prev) => !prev)}
-                    style={{ fontWeight: 700 }}
-                  >
-                    {showIncubateForm ? "Close" : "+ Incubate"}
-                  </button>
-                </div>
-              </div>
+          {route.macro === "hive" && route.sub === "incubator" && (() => {
+            const pendingList = incubatorQueue.pending;
+            const step2Agent = incubatorStep2Session
+              ? pendingList.find(
+                  (item) =>
+                    item.waha_session.toLowerCase() ===
+                      incubatorStep2Session.toLowerCase() ||
+                    item.scout_id.toLowerCase() ===
+                      incubatorStep2Session.toLowerCase()
+                ) ?? null
+              : null;
+            const activeProbeMatches =
+              cuProbeResult &&
+              step2Agent &&
+              cuProbeResult.scout_id.toLowerCase() ===
+                step2Agent.waha_session.toLowerCase()
+                ? cuProbeResult
+                : null;
 
-              {showIncubateForm && (
-                <form
-                  onSubmit={handleIncubateNewBee}
-                  className="hf-composer-card"
-                  style={{ maxWidth: 560, marginBottom: 16 }}
-                >
-                  <div className="hf-field-group">
-                    <label className="hf-field-label" htmlFor="bee-name-input">
-                      Scout Name
-                    </label>
-                    <input
-                      id="bee-name-input"
-                      type="text"
-                      className="hf-clean-input"
-                      value={newBeeName}
-                      onChange={(e) => setNewBeeName(e.target.value)}
-                      placeholder={`Scout-${String(colonyBees.length + 1).padStart(3, "0")} (auto-numbered if blank)`}
-                    />
-                  </div>
-
-                  <div className="hf-seq-strip">
-                    <div className="hf-seq-head">
-                      <span className="hf-seq-title">Temperament</span>
-                    </div>
-
-                    <div
-                      className="hf-squad-row"
-                      style={{
-                        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                      }}
-                    >
-                      {(
-                        ["Explorer", "Direct", "Auditor", "Coupons"] as const
-                      ).map((temp) => (
-                        <button
-                          key={temp}
-                          type="button"
-                          className={`hf-seq-tile ${
-                            newBeeTemperament === temp ? "is-filled" : ""
-                          }`}
-                          onClick={() => setNewBeeTemperament(temp)}
-                        >
-                          <strong>{temp}</strong>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <button type="submit" className="hf-cta-btn">
-                    Start Cocoon
-                  </button>
-                </form>
-              )}
-
-              {/* QUEEN -> INCUBATOR AUTH-GATE CREDENTIAL POOL (SPLIT-BRAIN BYPASS & AUTO-ONBOARDING) */}
-              <section
-                className="hf-composer-card"
-                aria-label="Queen Auth-Gate Credential Pool"
-                style={{
-                  marginBottom: 14,
-                  padding: "12px 14px",
-                  border: "1px solid rgba(180, 83, 9, 0.26)",
-                  background:
-                    "linear-gradient(180deg, rgba(254, 243, 199, 0.22), rgba(255, 255, 255, 0.98))",
-                }}
-              >
+            return (
+              <>
                 <div
+                  className="hf-screen-header"
                   style={{
                     display: "flex",
-                    alignItems: "center",
+                    alignItems: "flex-end",
                     justifyContent: "space-between",
                     flexWrap: "wrap",
-                    gap: 8,
-                    marginBottom: 10,
+                    gap: 14,
                   }}
                 >
-                  <span
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 800,
-                      color: "var(--ink)",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    Pool de Credenciais &amp; Auto-Incubação
-                  </span>
+                  <div>
+                    <h1 className="hf-display-title">Incubator</h1>
+                    <p
+                      style={{
+                        margin: "4px 0 0 2px",
+                        fontSize: 13.5,
+                        color: "var(--ink2)",
+                      }}
+                    >
+                      Defina identidade e região do agente para depois autenticar apenas os canais que ele precisa.
+                    </p>
+                  </div>
                 </div>
 
-                {queenAuthActionNotice && (
+                {step2Agent ? (
                   <div
                     style={{
-                      padding: "6px 10px",
-                      borderRadius: 7,
-                      background: "rgba(0, 122, 83, 0.10)",
-                      border: "1px solid rgba(0, 122, 83, 0.25)",
-                      color: "#005A3C",
-                      fontSize: 11,
-                      fontWeight: 700,
-                      marginBottom: 10,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 18,
                     }}
                   >
-                    {queenAuthActionNotice}
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: 10,
-                  }}
-                >
-                  {credentialPool.map((prof) => {
-                    const isVerified = prof.auth_status === "LINKED_VERIFIED";
-                    const isEditing = editingPoolSession === prof.waha_session;
-                    const isBusy = incubatingAuthSession === prof.waha_session;
-                    const compactBadge = isVerified
-                      ? "BYOC · 5/5 ✓"
-                      : prof.current_step >= 3 ||
-                        prof.auth_status === "READY_FOR_LIVE_BINDING"
-                      ? "INCUBADA 3/3 ✓"
-                      : prof.current_step > 0
-                      ? `PASSO ${prof.current_step}/3`
-                      : "GUEST / QA ✓";
-                    const compactRole = isVerified
-                      ? "Grafo Profundo · BYOC"
-                      : "Fronteira & Guest · Sem Login";
-                    const compactTheses = isVerified
-                      ? ["Catálogo", "Frete/Cupons", "Pós-Venda"]
-                      : ["Discovery", "Auth-Wall", "Guardrails"];
-                    const cleanCpf =
-                      String(prof.cpf_value || "")
-                        .replace(/\s*\(.*\)$/, "")
-                        .trim() || "—";
-                    const rawSteps = prof.onboarding_steps || [];
-                    const compactSteps = [
-                      {
-                        id: "form_4_fields",
-                        shortTitle: "1. Identidade & CPF",
-                        status: rawSteps[0]?.status || (isVerified ? "COMPLETED" : "READY_IN_POOL"),
-                        shortSummary: isVerified
-                          ? "Conta vinculada"
-                          : rawSteps[0]?.status === "COMPLETED" || prof.current_step >= 1
-                          ? "CPF + E-mail OK"
-                          : "Pool QA pronto",
-                        tooltip: rawSteps[0]?.detail || "",
-                      },
-                      {
-                        id: "email_otp",
-                        shortTitle: "2. Verificação OTP",
-                        status: rawSteps[1]?.status || (isVerified ? "COMPLETED" : "READY_IN_POOL"),
-                        shortSummary: isVerified
-                          ? "Sessão ativa"
-                          : prof.last_otp_code
-                          ? `OTP ${prof.last_otp_code}`
-                          : "IMAP / Fila",
-                        tooltip: rawSteps[1]?.detail || "",
-                      },
-                      {
-                        id: "cep_address",
-                        shortTitle: "3. CEP & Catálogo",
-                        status: rawSteps[2]?.status || (isVerified ? "COMPLETED" : "READY_IN_POOL"),
-                        shortSummary: isVerified
-                          ? `CEP ${prof.cep} · 5/5`
-                          : `CEP ${prof.cep}`,
-                        tooltip: rawSteps[2]?.detail || "",
-                      },
-                    ];
-
-                    return (
-                      <div
-                        key={prof.profile_id}
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 12,
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            fontSize: 16.5,
+                            fontWeight: 800,
+                            color: "var(--ink)",
+                          }}
+                        >
+                          Etapa 2 · Autenticar acessos de{" "}
+                          {step2Agent.display_name}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            color: "var(--ink2)",
+                            marginTop: 2,
+                          }}
+                        >
+                          CEP {step2Agent.cep} · Cada bloco funciona de forma
+                          independente e um não trava o outro.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIncubatorStep2Session(null);
+                          setCuErrorMsg(null);
+                          setIncubatorEmailNotice(null);
+                        }}
                         style={{
-                          background: "#FFFFFF",
-                          border: isVerified
-                            ? "1px solid rgba(0, 122, 83, 0.28)"
-                            : "1px solid rgba(180, 83, 9, 0.28)",
-                          borderRadius: 10,
-                          padding: "10px 11px",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 7,
-                          minWidth: 0,
+                          border: "1px solid var(--line-strong)",
+                          background: "var(--raised)",
+                          color: "var(--ink)",
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          padding: "8px 14px",
+                          borderRadius: 9,
+                          cursor: "pointer",
                         }}
                       >
-                        {/* Header: Scout Name + Compact Single-Line Status Pill */}
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            minWidth: 0,
-                          }}
-                        >
-                          <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontWeight: 800,
-                                fontSize: 13,
-                                color: "var(--ink)",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {formatScoutCode(prof.scout_name)}
-                            </div>
-                            <div
-                              style={{
-                                fontSize: 10.5,
-                                color: "var(--ink3)",
-                                fontFamily: "var(--font-mono, monospace)",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {prof.whatsapp_number} · {prof.region}
-                            </div>
-                          </div>
-                          <span
-                            title={prof.auth_badge}
-                            style={{
-                              fontSize: 9.5,
-                              fontWeight: 800,
-                              padding: "2px 7px",
-                              borderRadius: 999,
-                              whiteSpace: "nowrap",
-                              flexShrink: 0,
-                              background: isVerified
-                                ? "rgba(0, 122, 83, 0.12)"
-                                : "rgba(234, 88, 12, 0.13)",
-                              color: isVerified ? "#005A3C" : "#9A3412",
-                            }}
-                          >
-                            {compactBadge}
-                          </span>
-                        </div>
+                        ← Voltar para Etapa 1
+                      </button>
+                    </div>
 
-                        {/* Compact Role + Theses Strip */}
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            flexWrap: "wrap",
-                            gap: 4,
-                            padding: "4px 8px",
-                            borderRadius: 7,
-                            background: isVerified
-                              ? "rgba(0, 122, 83, 0.06)"
-                              : "rgba(180, 83, 9, 0.06)",
-                            border: isVerified
-                              ? "1px solid rgba(0, 122, 83, 0.16)"
-                              : "1px solid rgba(180, 83, 9, 0.20)",
-                          }}
-                        >
-                          <span
-                            style={{
-                              fontSize: 10,
-                              fontWeight: 800,
-                              color: isVerified ? "#005A3C" : "#92400E",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {compactRole}
-                          </span>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 3,
-                              flexWrap: "wrap",
-                            }}
-                          >
-                            {compactTheses.map((th) => (
-                              <span
-                                key={th}
-                                style={{
-                                  fontSize: 9,
-                                  fontWeight: 700,
-                                  padding: "1px 5px",
-                                  borderRadius: 4,
-                                  background: "#FFFFFF",
-                                  border: "1px solid var(--line)",
-                                  color: "var(--ink2)",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {th}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* 2x2 Credential Metadata Grid (Single-Line Values) */}
-                        <div
-                          style={{
-                            display: "grid",
-                            gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 0.95fr)",
-                            gap: "5px 10px",
-                            padding: "6px 8px",
-                            borderRadius: 7,
-                            background: "#FAF9F5",
-                            border: "1px solid var(--line)",
-                            fontSize: 10.5,
-                          }}
-                        >
-                          <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontSize: 9.5,
-                                fontWeight: 700,
-                                color: "var(--ink3)",
-                              }}
-                            >
-                              E-mail Base
-                            </div>
-                            <div
-                              title={prof.email_address}
-                              style={{
-                                fontWeight: 700,
-                                color: "var(--ink)",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {prof.email_address}
-                            </div>
-                          </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontSize: 9.5,
-                                fontWeight: 700,
-                                color: "var(--ink3)",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              CPF ({isVerified ? "Protegido" : prof.cpf_mode === "STAGING_MOD11_MOCK" ? "Mod-11" : "Pool QA"})
-                            </div>
-                            <div
-                              title={prof.cpf_value}
-                              style={{
-                                fontWeight: 700,
-                                color: "var(--ink)",
-                                fontFamily: "var(--font-mono, monospace)",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {cleanCpf}
-                            </div>
-                          </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontSize: 9.5,
-                                fontWeight: 700,
-                                color: "var(--ink3)",
-                              }}
-                            >
-                              CEP · Nasc.
-                            </div>
-                            <div
-                              style={{
-                                fontWeight: 700,
-                                color: "var(--ink)",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {prof.cep} · {prof.birth_date}
-                            </div>
-                          </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontSize: 9.5,
-                                fontWeight: 700,
-                                color: "var(--ink3)",
-                              }}
-                            >
-                              Código OTP
-                            </div>
-                            <div
-                              style={{
-                                fontWeight: 700,
-                                color: "var(--ink)",
-                                fontFamily: "var(--font-mono, monospace)",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {prof.last_otp_code || "IMAP / Fila"}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Compact 3-Step Single-Line Stepper */}
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 3,
-                            fontSize: 10.5,
-                          }}
-                        >
-                          {compactSteps.map((st) => {
-                            const done = st.status === "COMPLETED";
-                            const active =
-                              st.status === "IN_PROGRESS" ||
-                              st.status === "OTP_READY";
-                            return (
-                              <div
-                                key={st.id}
-                                title={st.tooltip}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: 6,
-                                  padding: "3px 7px",
-                                  borderRadius: 5,
-                                  background: done
-                                    ? "rgba(0, 122, 83, 0.07)"
-                                    : active
-                                    ? "rgba(245, 184, 46, 0.16)"
-                                    : "rgba(25, 25, 24, 0.03)",
-                                  border: done
-                                    ? "1px solid rgba(0, 122, 83, 0.20)"
-                                    : active
-                                    ? "1px solid rgba(180, 83, 9, 0.28)"
-                                    : "1px solid var(--line)",
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    fontWeight: 700,
-                                    whiteSpace: "nowrap",
-                                    color: done
-                                      ? "#005A3C"
-                                      : active
-                                      ? "#92400E"
-                                      : "var(--ink)",
-                                  }}
-                                >
-                                  {done ? "✓ " : active ? "● " : "○ "}
-                                  {st.shortTitle}
-                                </span>
-                                <span
-                                  style={{
-                                    color: "var(--ink2)",
-                                    fontSize: 10,
-                                    fontFamily: "var(--font-mono, monospace)",
-                                    whiteSpace: "nowrap",
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                  }}
-                                >
-                                  {st.shortSummary}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {isEditing && !isVerified && (
-                          <div
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 5,
-                              padding: 7,
-                              borderRadius: 7,
-                              background: "#FAF9F5",
-                              border: "1px solid var(--line-strong)",
-                            }}
-                          >
-                            <input
-                              type="text"
-                              className="hf-clean-input"
-                              placeholder="E-mail da base (ex: qa.bia@seudominio.com)"
-                              value={editPoolEmail}
-                              onChange={(e) => setEditPoolEmail(e.target.value)}
-                              style={{ fontSize: 11, padding: "4px 7px" }}
-                            />
-                            <div style={{ display: "flex", gap: 5 }}>
-                              <input
-                                type="text"
-                                className="hf-clean-input"
-                                placeholder="CPF de teste ou Mod-11"
-                                value={editPoolCpf}
-                                onChange={(e) => setEditPoolCpf(e.target.value)}
-                                style={{ fontSize: 11, padding: "4px 7px", flex: 1 }}
-                              />
-                              <input
-                                type="text"
-                                className="hf-clean-input"
-                                placeholder="CEP"
-                                value={editPoolCep}
-                                onChange={(e) => setEditPoolCep(e.target.value)}
-                                style={{ fontSize: 11, padding: "4px 7px", width: 96 }}
-                              />
-                            </div>
-                            <input
-                              type="text"
-                              className="hf-clean-input"
-                              placeholder="Código OTP de 6 dígitos (opcional)"
-                              value={editPoolOtp}
-                              onChange={(e) => setEditPoolOtp(e.target.value)}
-                              style={{ fontSize: 11, padding: "4px 7px" }}
-                            />
-                            <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void handleSaveCredentialPoolSlot(
-                                    prof.waha_session,
-                                    false
-                                  )
-                                }
-                                style={{
-                                  padding: "4px 8px",
-                                  borderRadius: 5,
-                                  background: "#007A53",
-                                  color: "#FFFFFF",
-                                  border: "none",
-                                  fontSize: 10.5,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Salvar
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void handleSaveCredentialPoolSlot(
-                                    prof.waha_session,
-                                    true
-                                  )
-                                }
-                                style={{
-                                  padding: "4px 8px",
-                                  borderRadius: 5,
-                                  background: "rgba(180, 83, 9, 0.14)",
-                                  color: "#92400E",
-                                  border: "1px solid rgba(180, 83, 9, 0.30)",
-                                  fontSize: 10.5,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                CPF Mod-11
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingPoolSession(null)}
-                                style={{
-                                  padding: "4px 8px",
-                                  borderRadius: 5,
-                                  background: "#FFFFFF",
-                                  color: "var(--ink2)",
-                                  border: "1px solid var(--line-strong)",
-                                  fontSize: 10.5,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Cancelar
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {isVerified ? (
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              marginTop: "auto",
-                              padding: "4px 7px",
-                              borderRadius: 6,
-                              background: "rgba(0, 122, 83, 0.05)",
-                              fontSize: 10,
-                              fontWeight: 700,
-                              color: "#005A3C",
-                            }}
-                          >
-                            <span>🛡️ Escudo Anti-Ban 5 Camadas</span>
-                            <span style={{ fontFamily: "var(--font-mono, monospace)" }}>
-                              BYOC Protegido
-                            </span>
-                          </div>
-                        ) : (
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 6,
-                              marginTop: "auto",
-                            }}
-                          >
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleQueenIncubateAuthGate(
-                                  prof.waha_session,
-                                  "PREPARE_ALL_OR_ADVANCE"
-                                )
-                              }
-                              style={{
-                                flex: 1,
-                                padding: "5px 9px",
-                                borderRadius: 6,
-                                border: "1px solid rgba(0, 122, 83, 0.32)",
-                                background: "#007A53",
-                                color: "#FFFFFF",
-                                fontSize: 11,
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {isBusy
-                                ? "Incubando..."
-                                : prof.current_step >= 3
-                                ? "✓ Re-validar (3/3)"
-                                : `Auto-Incubar (${prof.current_step + 1}/3) →`}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingPoolSession(prof.waha_session);
-                                setEditPoolEmail(prof.email_address);
-                                setEditPoolCpf(cleanCpf);
-                                setEditPoolCpfMode(prof.cpf_mode);
-                                setEditPoolCep(prof.cep);
-                                setEditPoolOtp(prof.last_otp_code);
-                              }}
-                              style={{
-                                padding: "5px 9px",
-                                borderRadius: 6,
-                                border: "1px solid var(--line-strong)",
-                                background: "#FAF9F5",
-                                color: "var(--ink)",
-                                fontSize: 11,
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              Editar Base
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* 3-PHASE INCUBATOR KANBAN (2-WORD TITLES MAX) */}
-              <section
-                className="hf-gallery-shell"
-                aria-label="Incubator Kanban"
-              >
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                    gap: 14,
-                    alignItems: "start",
-                  }}
-                >
-                  {(
-                    [
-                      {
-                        state: "INCUBATING" as const,
-                        phaseTitle: "Wax Cocoon",
-                        accentColor: "#B45309",
-                        accentBg: "rgba(245, 184, 46, 0.15)",
-                        nextState: "SANDBOX_MATURING" as const,
-                        actionLabel: "To Warmup →",
-                      },
-                      {
-                        state: "SANDBOX_MATURING" as const,
-                        phaseTitle: "Sandbox Warmup",
-                        accentColor: "#005A3C",
-                        accentBg: "rgba(0, 122, 83, 0.12)",
-                        nextState: "STANDBY_READY" as const,
-                        actionLabel: "To Swarm →",
-                      },
-                      {
-                        state: "QUARANTINED" as const,
-                        phaseTitle: "Adult Recovery",
-                        accentColor: "#9A3412",
-                        accentBg: "rgba(234, 88, 12, 0.12)",
-                        nextState: "STANDBY_READY" as const,
-                        actionLabel: "To Swarm →",
-                      },
-                    ] as const
-                  ).map((phase) => {
-                    const phaseBees = incubatorBees.filter(
-                      (b) => b.state === phase.state
-                    );
-                    return (
+                    {cuErrorMsg && (
                       <div
-                        key={phase.state}
                         style={{
-                          background: "#FAF9F5",
-                          border: "1px solid var(--line)",
-                          borderRadius: 14,
-                          padding: 14,
+                          fontSize: 12.5,
+                          color: "#991B1B",
+                          background: "rgba(220, 38, 38, 0.08)",
+                          border: "1px solid rgba(220, 38, 38, 0.22)",
+                          borderRadius: 10,
+                          padding: "10px 14px",
+                        }}
+                      >
+                        {cuErrorMsg}
+                      </div>
+                    )}
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns:
+                          "repeat(auto-fit, minmax(320px, 1fr))",
+                        gap: 18,
+                        alignItems: "stretch",
+                      }}
+                    >
+                      {/* BLOCO 1: AUTENTICACAO DE EMAIL */}
+                      <section
+                        style={{
+                          background: "var(--raised)",
+                          borderRadius: 16,
+                          boxShadow:
+                            "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                          padding: "18px 20px",
                           display: "flex",
                           flexDirection: "column",
                           gap: 12,
@@ -4202,377 +3677,939 @@ export const HiveWorkspace: React.FC = () => {
                         <div
                           style={{
                             display: "flex",
-                            alignItems: "center",
                             justifyContent: "space-between",
-                            gap: 8,
-                            paddingBottom: 10,
-                            borderBottom: "1px solid var(--line)",
+                            alignItems: "baseline",
+                            gap: 10,
                           }}
                         >
-                          <span
+                          <div
                             style={{
+                              fontSize: 14.5,
                               fontWeight: 700,
-                              fontSize: 13.5,
                               color: "var(--ink)",
                             }}
                           >
-                            {phase.phaseTitle}
-                          </span>
+                            1. Autenticação de E-mail
+                          </div>
                           <span
                             style={{
-                              fontSize: 11,
-                              fontWeight: 700,
-                              padding: "2px 8px",
-                              borderRadius: 999,
-                              background: phase.accentBg,
-                              color: phase.accentColor,
+                              fontSize: 12,
+                              color:
+                                step2Agent.email_auth_status === "VERIFIED"
+                                  ? "var(--accent)"
+                                  : "var(--ink3)",
+                              fontWeight: 600,
                             }}
                           >
-                            {phaseBees.length}
+                            {step2Agent.email_auth_status === "VERIFIED"
+                              ? "Autenticado"
+                              : step2Agent.email_address || "Opcional"}
                           </span>
                         </div>
 
-                        {phaseBees.length === 0 ? (
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            color: "var(--ink2)",
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          Necessário quando o agente precisa entrar no webmail ou ler códigos OTP enviados durante o fluxo.
+                        </div>
+
+                        <div
+                          style={{
+                            minHeight: 136,
+                            borderRadius: 10,
+                            background: "#14161B",
+                            color: "#E5E7EB",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 6,
+                            padding: 14,
+                            textAlign: "center",
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ fontWeight: 600, color: "#F9FAFB" }}>
+                            {step2Agent.email_auth_status === "VERIFIED"
+                              ? `Caixa ${step2Agent.email_address} validada`
+                              : "Pronto para autenticar caixa de e-mail"}
+                          </div>
+                          <div style={{ color: "#9CA3AF" }}>
+                            {incubatorEmailNotice ||
+                              "Valida leitura de códigos OTP por IMAP ou confirma o e-mail configurado"}
+                          </div>
+                        </div>
+
+                        <div className="hf-field-group">
+                          <label
+                            className="hf-field-label"
+                            htmlFor="step2-email-pass"
+                          >
+                            Senha de app IMAP opcional
+                          </label>
+                          <input
+                            id="step2-email-pass"
+                            type="password"
+                            className="hf-clean-input"
+                            value={incubatorEmailPassword}
+                            onChange={(e) =>
+                              setIncubatorEmailPassword(e.target.value)
+                            }
+                            placeholder="Deixe vazio para marcar acesso direto"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={incubatorEmailRunning}
+                          onClick={() =>
+                            void handleIncubatorAuthEmail(
+                              step2Agent.waha_session,
+                              step2Agent.email_address
+                            )
+                          }
+                          style={{
+                            marginTop: "auto",
+                            width: "100%",
+                            border: "none",
+                            background: "var(--accent)",
+                            color: "#FFFFFF",
+                            fontSize: 13,
+                            fontWeight: 600,
+                            padding: "10px 16px",
+                            borderRadius: 10,
+                            cursor: incubatorEmailRunning
+                              ? "not-allowed"
+                              : "pointer",
+                          }}
+                        >
+                          {incubatorEmailRunning
+                            ? "Autenticando e-mail..."
+                            : step2Agent.email_auth_status === "VERIFIED"
+                            ? "Revalidar E-mail"
+                            : "Autenticar E-mail"}
+                        </button>
+                      </section>
+
+                      {/* BLOCO 2: AUTENTICACAO DE WHATSAPP */}
+                      <section
+                        style={{
+                          background: "var(--raised)",
+                          borderRadius: 16,
+                          boxShadow:
+                            "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                          padding: "18px 20px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 12,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "baseline",
+                            gap: 10,
+                          }}
+                        >
                           <div
                             style={{
-                              padding: "12px 12px",
-                              borderRadius: 10,
-                              border: "1px dashed rgba(25, 25, 24, 0.18)",
-                              background: "rgba(255, 255, 255, 0.65)",
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 6,
+                              fontSize: 14.5,
+                              fontWeight: 700,
+                              color: "var(--ink)",
                             }}
                           >
+                            2. Autenticação de WhatsApp
+                          </div>
+                          <span
+                            style={{
+                              fontSize: 12,
+                              color:
+                                step2Agent.whatsapp_auth_status === "CONNECTED"
+                                  ? "var(--accent)"
+                                  : "var(--ink3)",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {step2Agent.whatsapp_auth_status === "CONNECTED"
+                              ? "Conectado"
+                              : step2Agent.whatsapp_number || "Opcional"}
+                          </span>
+                        </div>
+
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            color: "var(--ink2)",
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          Necessário quando este agente vai conversar em canais WhatsApp. Você pode conectar agora ou depois.
+                        </div>
+
+                        <div
+                          style={{
+                            minHeight: 174,
+                            borderRadius: 10,
+                            background: "#14161B",
+                            color: "#E5E7EB",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            overflow: "hidden",
+                            padding: activeProbeMatches?.screenshot_base64
+                              ? 0
+                              : 14,
+                            textAlign: "center",
+                            fontSize: 12,
+                            gap: 8,
+                          }}
+                        >
+                          {activeProbeMatches?.screenshot_base64 ? (
+                            <img
+                              src={`data:image/png;base64,${activeProbeMatches.screenshot_base64}`}
+                              alt={`Captura headless de ${step2Agent.display_name}`}
+                              style={{
+                                width: "100%",
+                                display: "block",
+                                objectFit: "contain",
+                              }}
+                            />
+                          ) : step2Agent.qr_data_url ? (
+                            <div
+                              style={{
+                                background: "#FFFFFF",
+                                padding: 8,
+                                borderRadius: 8,
+                              }}
+                            >
+                              <img
+                                src={step2Agent.qr_data_url}
+                                alt={`QR Code de ${step2Agent.display_name}`}
+                                style={{
+                                  width: 128,
+                                  height: 128,
+                                  display: "block",
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <>
+                              <div style={{ fontWeight: 600, color: "#F9FAFB" }}>
+                                {step2Agent.reason}
+                              </div>
+                              <div style={{ color: "#9CA3AF" }}>
+                                Abre a ponte local no navegador headless para reconectar ou gerar o QR Code
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {activeProbeMatches &&
+                          activeProbeMatches.steps.length > 0 && (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 4,
+                                fontSize: 11.5,
+                                color: "var(--ink2)",
+                              }}
+                            >
+                              {activeProbeMatches.steps.map((st) => (
+                                <div key={st.step_index}>
+                                  {st.step_index}. {st.detail}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                        <button
+                          type="button"
+                          disabled={cuRunning}
+                          onClick={() =>
+                            void handleRunIncubatorCuProbe(
+                              step2Agent.waha_session,
+                              "reconnect_session"
+                            )
+                          }
+                          style={{
+                            marginTop: "auto",
+                            width: "100%",
+                            border: "none",
+                            background: "var(--accent)",
+                            color: "#FFFFFF",
+                            fontSize: 13,
+                            fontWeight: 600,
+                            padding: "10px 16px",
+                            borderRadius: 10,
+                            cursor: cuRunning ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {cuRunning
+                            ? "Executando navegador headless..."
+                            : "Reestabelecer WhatsApp via Browser"}
+                        </button>
+                      </section>
+                    </div>
+
+                    <div
+                      style={{
+                        background: "var(--raised)",
+                        borderRadius: 16,
+                        boxShadow:
+                          "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                        padding: "14px 20px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ fontSize: 12.5, color: "var(--ink2)" }}>
+                        Assim que pelo menos um canal desejado estiver conectado, este agente já pode ir para o{" "}
+                        <strong>Swarm</strong>.
+                      </div>
+                      <button
+                        type="button"
+                        disabled={incubatorPromoting}
+                        onClick={() =>
+                          void handleIncubatorPromoteSwarm(
+                            step2Agent.waha_session
+                          )
+                        }
+                        style={{
+                          border: "1px solid var(--line-strong)",
+                          background: "var(--raised)",
+                          color: "var(--ink)",
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          padding: "8px 14px",
+                          borderRadius: 9,
+                          cursor: incubatorPromoting
+                            ? "not-allowed"
+                            : "pointer",
+                        }}
+                      >
+                        {incubatorPromoting
+                          ? "Liberando..."
+                          : "Concluir e ir para Swarm →"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 20,
+                    }}
+                  >
+                    {/* ETAPA 1 ACIMA DA DOBRA: CRIACAO + ROTEIRO LATERAL NAO SELECIONAVEL */}
+                    <section
+                      style={{
+                        background: "var(--raised)",
+                        borderRadius: 18,
+                        boxShadow:
+                          "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          padding: "16px 22px 12px 22px",
+                          display: "flex",
+                          alignItems: "baseline",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 12,
+                          borderBottom: "1px solid var(--line)",
+                        }}
+                      >
+                        <h2
+                          style={{
+                            margin: 0,
+                            fontSize: 14.5,
+                            fontWeight: 700,
+                            color: "var(--ink)",
+                          }}
+                        >
+                          Etapa 1 · Novo agente e região de tráfego
+                        </h2>
+                        <span style={{ fontSize: 12, color: "var(--ink3)" }}>
+                          Cada campo define como o agente opera
+                        </span>
+                      </div>
+
+                      <div
+                        style={{
+                          padding: "20px 22px",
+                          display: "grid",
+                          gridTemplateColumns:
+                            "minmax(0, 1.25fr) minmax(280px, 0.95fr)",
+                          gap: 24,
+                          alignItems: "start",
+                        }}
+                      >
+                        <form
+                          onSubmit={handleIncubatorCreateAgent}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 14,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                              gap: 14,
+                            }}
+                          >
+                            <div className="hf-field-group">
+                              <label
+                                className="hf-field-label"
+                                htmlFor="opt-a-name"
+                              >
+                                Nome do agente
+                              </label>
+                              <input
+                                id="opt-a-name"
+                                type="text"
+                                className="hf-clean-input"
+                                value={incubatorNewName}
+                                onChange={(e) =>
+                                  setIncubatorNewName(e.target.value)
+                                }
+                                placeholder="Ex: Flora"
+                                required
+                              />
+                              <span
+                                style={{ fontSize: 11.5, color: "var(--ink3)" }}
+                              >
+                                Identifica o agente nas sessões e relatórios.
+                              </span>
+                            </div>
+
+                            <div className="hf-field-group">
+                              <label
+                                className="hf-field-label"
+                                htmlFor="opt-a-cep"
+                              >
+                                CEP de origem
+                              </label>
+                              <input
+                                id="opt-a-cep"
+                                type="text"
+                                className="hf-clean-input"
+                                value={incubatorNewCep}
+                                onChange={(e) =>
+                                  setIncubatorNewCep(e.target.value)
+                                }
+                                placeholder="01310-100"
+                              />
+                              <span
+                                style={{ fontSize: 11.5, color: "var(--ink3)" }}
+                              >
+                                Define IP regional e endereço caso o alvo valide localização.
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="hf-field-group">
+                            <span className="hf-field-label">
+                              Quais acessos este agente vai precisar
+                            </span>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: 18,
+                                paddingTop: 2,
+                              }}
+                            >
+                              <label
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 7,
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  color: "var(--ink)",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={incubatorUseEmail}
+                                  onChange={(e) =>
+                                    setIncubatorUseEmail(e.target.checked)
+                                  }
+                                  style={{
+                                    width: 15,
+                                    height: 15,
+                                    accentColor: "var(--accent)",
+                                  }}
+                                />
+                                E-mail para OTP ou login web
+                              </label>
+                              <label
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 7,
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  color: "var(--ink)",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={incubatorUseWhatsapp}
+                                  onChange={(e) =>
+                                    setIncubatorUseWhatsapp(e.target.checked)
+                                  }
+                                  style={{
+                                    width: 15,
+                                    height: 15,
+                                    accentColor: "var(--accent)",
+                                  }}
+                                />
+                                WhatsApp para conversa
+                              </label>
+                            </div>
+                            <span
+                              style={{ fontSize: 11.5, color: "var(--ink3)" }}
+                            >
+                              Um acesso não trava o outro. Você autentica só o que marcar.
+                            </span>
+                          </div>
+
+                          {(incubatorUseEmail || incubatorUseWhatsapp) && (
+                            <div
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns:
+                                  "repeat(2, minmax(0, 1fr))",
+                                gap: 14,
+                              }}
+                            >
+                              {incubatorUseEmail && (
+                                <div className="hf-field-group">
+                                  <label
+                                    className="hf-field-label"
+                                    htmlFor="opt-a-email"
+                                  >
+                                    E-mail do agente
+                                  </label>
+                                  <input
+                                    id="opt-a-email"
+                                    type="email"
+                                    className="hf-clean-input"
+                                    value={incubatorNewEmail}
+                                    onChange={(e) =>
+                                      setIncubatorNewEmail(e.target.value)
+                                    }
+                                    placeholder="flora@suaempresa.com.br"
+                                  />
+                                </div>
+                              )}
+                              {incubatorUseWhatsapp && (
+                                <div className="hf-field-group">
+                                  <label
+                                    className="hf-field-label"
+                                    htmlFor="opt-a-whatsapp"
+                                  >
+                                    Número do WhatsApp
+                                  </label>
+                                  <input
+                                    id="opt-a-whatsapp"
+                                    type="text"
+                                    className="hf-clean-input"
+                                    value={incubatorNewWhatsapp}
+                                    onChange={(e) =>
+                                      setIncubatorNewWhatsapp(e.target.value)
+                                    }
+                                    placeholder="+55 11 99999-0000"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {cuErrorMsg && (
                             <div
                               style={{
                                 fontSize: 12,
-                                fontWeight: 700,
-                                color: "var(--ink)",
+                                color: "#991B1B",
+                                background: "rgba(220, 38, 38, 0.08)",
+                                border: "1px solid rgba(220, 38, 38, 0.22)",
+                                borderRadius: 8,
+                                padding: "8px 10px",
                               }}
                             >
-                              {phase.state === "INCUBATING"
-                                ? "0 Scouts in Wax Cocoon"
-                                : phase.state === "SANDBOX_MATURING"
-                                ? "0 Scouts in Sandbox Warmup"
-                                : "0 Scouts in Adult Recovery"}
+                              {cuErrorMsg}
                             </div>
-                            <div
+                          )}
+
+                          <div
+                            style={{
+                              paddingTop: 4,
+                              display: "flex",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              gap: 12,
+                            }}
+                          >
+                            <button
+                              type="submit"
+                              disabled={incubatorCreating}
                               style={{
-                                fontSize: 11,
-                                color: "var(--ink2)",
-                                lineHeight: 1.35,
+                                border: "none",
+                                background: "var(--accent)",
+                                color: "#FFFFFF",
+                                fontSize: 13,
+                                fontWeight: 600,
+                                padding: "10px 18px",
+                                borderRadius: 10,
+                                cursor: incubatorCreating
+                                  ? "not-allowed"
+                                  : "pointer",
                               }}
                             >
-                              {phase.state === "INCUBATING"
-                                ? "Pareamento inicial de identidade e sessão WhatsApp QR."
-                                : phase.state === "SANDBOX_MATURING"
-                                ? "Validação de cadência PT-BR e latência antes do enxame."
-                                : "Repouso de Scouts para resetar limites de taxa e sessão."}
+                              {incubatorCreating
+                                ? "Preparando..."
+                                : "Continuar para Autenticar →"}
+                            </button>
+                            <span
+                              style={{ fontSize: 12, color: "var(--ink3)" }}
+                            >
+                              Abre a etapa de login dos acessos marcados
+                            </span>
+                          </div>
+                        </form>
+
+                        {/* ROTEIRO LATERAL NAO SELECIONAVEL */}
+                        <div
+                          aria-label="Próximos passos da autenticação"
+                          style={{
+                            background: "#FAF9F6",
+                            border: "1px solid var(--line)",
+                            borderRadius: 12,
+                            padding: "16px 18px",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 12,
+                            userSelect: "none",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              textTransform: "uppercase",
+                              letterSpacing: "0.05em",
+                              color: "var(--ink3)",
+                            }}
+                          >
+                            O que acontece na etapa seguinte
+                          </div>
+
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: 10,
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 20,
+                                height: 20,
+                                borderRadius: 999,
+                                border: "1px solid var(--line-strong)",
+                                background: "#FFFFFF",
+                                color: "var(--ink2)",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                display: "grid",
+                                placeItems: "center",
+                                flexShrink: 0,
+                                marginTop: 1,
+                              }}
+                            >
+                              1
+                            </span>
+                            <div>
+                              <div
+                                style={{
+                                  fontSize: 13,
+                                  fontWeight: 700,
+                                  color: "var(--ink)",
+                                }}
+                              >
+                                Autenticar e-mail
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--ink2)",
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                Valida o acesso da caixa de entrada para ler códigos OTP ou confirmar cadastros enviados por link.
+                              </div>
                             </div>
-                            {phase.state === "INCUBATING" && (
+                          </div>
+
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: 10,
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 20,
+                                height: 20,
+                                borderRadius: 999,
+                                border: "1px solid var(--line-strong)",
+                                background: "#FFFFFF",
+                                color: "var(--ink2)",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                display: "grid",
+                                placeItems: "center",
+                                flexShrink: 0,
+                                marginTop: 1,
+                              }}
+                            >
+                              2
+                            </span>
+                            <div>
+                              <div
+                                style={{
+                                  fontSize: 13,
+                                  fontWeight: 700,
+                                  color: "var(--ink)",
+                                }}
+                              >
+                                Autenticar WhatsApp
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--ink2)",
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                Conecta o número informado por QR Code ou navegador headless na ponte local.
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: 10,
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 20,
+                                height: 20,
+                                borderRadius: 999,
+                                border: "1px solid var(--line-strong)",
+                                background: "#FFFFFF",
+                                color: "var(--ink2)",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                display: "grid",
+                                placeItems: "center",
+                                flexShrink: 0,
+                                marginTop: 1,
+                              }}
+                            >
+                              3
+                            </span>
+                            <div>
+                              <div
+                                style={{
+                                  fontSize: 13,
+                                  fontWeight: 700,
+                                  color: "var(--ink)",
+                                }}
+                              >
+                                Disponível no Swarm
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--ink2)",
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                Os acessos são independentes. Se este agente usar apenas e-mail ou apenas WhatsApp, ele já fica pronto ao concluir o canal escolhido.
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* ABAIXO: FILA DE QUEM PRECISA REAUTENTICAR */}
+                    <section
+                      style={{
+                        background: "var(--raised)",
+                        borderRadius: 18,
+                        boxShadow:
+                          "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          padding: "16px 22px 12px 22px",
+                          display: "flex",
+                          alignItems: "baseline",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          borderBottom: "1px solid var(--line)",
+                        }}
+                      >
+                        <h2
+                          style={{
+                            margin: 0,
+                            fontSize: 14.5,
+                            fontWeight: 700,
+                            color: "var(--ink)",
+                          }}
+                        >
+                          Precisando reautenticar
+                        </h2>
+                        <span style={{ fontSize: 12, color: "var(--ink3)" }}>
+                          {pendingList.length} pendentes ·{" "}
+                          {incubatorQueue.active_count} operando no Swarm
+                        </span>
+                      </div>
+
+                      {pendingList.length === 0 ? (
+                        <div
+                          style={{
+                            padding: "28px 22px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: 12,
+                          }}
+                        >
+                          <div
+                            style={{ fontSize: 13.5, color: "var(--ink2)" }}
+                          >
+                            Nenhum agente aguardando reautenticação agora.
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate({ macro: "hive", sub: "swarm" })
+                            }
+                            style={{
+                              background: "none",
+                              border: "none",
+                              padding: 0,
+                              fontSize: 13,
+                              fontWeight: 600,
+                              color: "var(--accent)",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Ir para Swarm →
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          {pendingList.map((item, idx) => (
+                            <div
+                              key={item.waha_session}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 16,
+                                padding: "14px 22px",
+                                borderBottom:
+                                  idx < pendingList.length - 1
+                                    ? "1px solid var(--line)"
+                                    : "none",
+                              }}
+                            >
                               <div
                                 style={{
                                   display: "flex",
-                                  gap: 6,
-                                  flexWrap: "wrap",
-                                  marginTop: 4,
+                                  flexDirection: "column",
+                                  gap: 2,
                                 }}
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickIncubateFirstScout()}
+                                <div
                                   style={{
-                                    padding: "6px 10px",
-                                    borderRadius: 7,
-                                    border: "1px solid rgba(180, 83, 9, 0.35)",
-                                    background: "rgba(245, 184, 46, 0.2)",
-                                    color: "#92400E",
-                                    fontSize: 11.5,
+                                    fontSize: 14,
                                     fontWeight: 700,
-                                    cursor: "pointer",
+                                    color: "var(--ink)",
                                   }}
                                 >
-                                  + Incubate First Scout
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setShowIncubateForm(true)}
+                                  {item.display_name}
+                                </div>
+                                <div
                                   style={{
-                                    padding: "6px 10px",
-                                    borderRadius: 7,
-                                    border: "1px solid var(--line-strong)",
-                                    background: "#FFFFFF",
+                                    fontSize: 12.5,
                                     color: "var(--ink2)",
-                                    fontSize: 11.5,
-                                    fontWeight: 700,
-                                    cursor: "pointer",
                                   }}
                                 >
-                                  Custom Scout...
-                                </button>
+                                  {item.reason}
+                                </div>
                               </div>
-                            )}
-                          </div>
-                        ) : (
-                          phaseBees.map((bee) => {
-                            const checklist =
-                              beeChecklists[bee.id] ??
-                              DEFAULT_CHECKLISTS_BY_STATE[phase.state];
-                            const completedCount = checklist.filter(
-                              (c) => c.done
-                            ).length;
-                            return (
-                              <div
-                                key={bee.id}
-                                className="hf-discovery-card"
-                                style={{ margin: 0, cursor: "pointer" }}
-                                onClick={() => openBeeProfile(bee.id)}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCuErrorMsg(null);
+                                  setIncubatorEmailNotice(null);
+                                  setIncubatorStep2Session(item.waha_session);
+                                }}
+                                style={{
+                                  border: "1px solid var(--line-strong)",
+                                  background: "var(--raised)",
+                                  color: "var(--ink)",
+                                  fontSize: 12.5,
+                                  fontWeight: 600,
+                                  padding: "8px 14px",
+                                  borderRadius: 9,
+                                  cursor: "pointer",
+                                  whiteSpace: "nowrap",
+                                }}
                               >
-                                <BeeHabitatMiniCanvas bee={bee} />
-
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "space-between",
-                                    marginTop: 4,
-                                  }}
-                                >
-                                  <div style={{ fontWeight: 700, fontSize: 15 }}>
-                                    {bee.name} · {bee.activeTaskBadge || bee.role}
-                                  </div>
-                                  <span
-                                    style={{
-                                      fontSize: 11,
-                                      fontWeight: 700,
-                                      color: phase.accentColor,
-                                      background: phase.accentBg,
-                                      padding: "2px 8px",
-                                      borderRadius: 999,
-                                    }}
-                                  >
-                                    {phase.state === "QUARANTINED"
-                                      ? `Day ${bee.daysAlive}`
-                                      : bee.healthLabel}
-                                  </span>
-                                </div>
-
-                                {/* Checklist inside the card */}
-                                <div
-                                  onClick={(e) => e.stopPropagation()}
-                                  style={{
-                                    marginTop: 6,
-                                    paddingTop: 8,
-                                    borderTop: "1px solid var(--line)",
-                                    display: "flex",
-                                    flexDirection: "column",
-                                    gap: 6,
-                                  }}
-                                >
-                                  <div
-                                    style={{
-                                      display: "flex",
-                                      alignItems: "center",
-                                      justifyContent: "space-between",
-                                      fontSize: 11,
-                                      fontWeight: 700,
-                                      color: "var(--ink3)",
-                                      textTransform: "uppercase",
-                                      letterSpacing: "0.04em",
-                                    }}
-                                  >
-                                    <span>Checklist</span>
-                                    <span>
-                                      {completedCount}/{checklist.length}
-                                    </span>
-                                  </div>
-
-                                  {/* RPG Maturity / XP 3-Segment Gauge */}
-                                  <div
-                                    aria-label={`Maturity progress ${Math.round(
-                                      (completedCount /
-                                        Math.max(1, checklist.length)) *
-                                        100
-                                    )}%`}
-                                    style={{
-                                      position: "relative",
-                                      height: 5,
-                                      borderRadius: 999,
-                                      background: "rgba(24, 24, 27, 0.09)",
-                                      border: "1px solid rgba(24, 24, 27, 0.12)",
-                                      overflow: "hidden",
-                                    }}
-                                  >
-                                    <div
-                                      style={{
-                                        height: "100%",
-                                        width: `${Math.round(
-                                          (completedCount /
-                                            Math.max(1, checklist.length)) *
-                                            100
-                                        )}%`,
-                                        background:
-                                          completedCount >=
-                                          Math.max(1, checklist.length)
-                                            ? "linear-gradient(90deg, #10b981 0%, #34d399 100%)"
-                                            : "linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)",
-                                        transition: "width 220ms ease-out",
-                                      }}
-                                    />
-                                    <span
-                                      aria-hidden="true"
-                                      style={{
-                                        position: "absolute",
-                                        top: 0,
-                                        bottom: 0,
-                                        left: "33.33%",
-                                        width: 1,
-                                        background: "rgba(255,255,255,0.68)",
-                                      }}
-                                    />
-                                    <span
-                                      aria-hidden="true"
-                                      style={{
-                                        position: "absolute",
-                                        top: 0,
-                                        bottom: 0,
-                                        left: "66.66%",
-                                        width: 1,
-                                        background: "rgba(255,255,255,0.68)",
-                                      }}
-                                    />
-                                  </div>
-
-                                  {checklist.map((item) => (
-                                    <label
-                                      key={item.id}
-                                      style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: 8,
-                                        fontSize: 12,
-                                        color: item.done
-                                          ? "var(--ink)"
-                                          : "var(--ink2)",
-                                        cursor: "pointer",
-                                        userSelect: "none",
-                                      }}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={item.done}
-                                        onChange={() =>
-                                          handleToggleChecklistItem(
-                                            bee.id,
-                                            item.id,
-                                            phase.state
-                                          )
-                                        }
-                                        style={{
-                                          accentColor: "#007A53",
-                                          width: 14,
-                                          height: 14,
-                                          cursor: "pointer",
-                                        }}
-                                      />
-                                      <span
-                                        style={{
-                                          fontWeight: item.done ? 600 : 400,
-                                        }}
-                                      >
-                                        {item.label}
-                                      </span>
-                                    </label>
-                                  ))}
-                                </div>
-
-                                <div
-                                  style={{
-                                    display: "grid",
-                                    gridTemplateColumns: "auto auto 1fr",
-                                    gap: 6,
-                                    marginTop: 6,
-                                  }}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openBeeProfile(bee.id);
-                                    }}
-                                    style={{
-                                      padding: "7px 10px",
-                                      borderRadius: 8,
-                                      border: "1px solid var(--line-strong)",
-                                      background: "#FAF9F5",
-                                      color: "var(--ink)",
-                                      fontSize: 12,
-                                      fontWeight: 700,
-                                      cursor: "pointer",
-                                    }}
-                                  >
-                                    Profile
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setSettingsOnboardingStep(2);
-                                      navigate({
-                                        macro: "settings",
-                                        sub: "onboarding",
-                                      });
-                                    }}
-                                    style={{
-                                      padding: "7px 10px",
-                                      borderRadius: 8,
-                                      border: "1px solid var(--line-strong)",
-                                      background: "#FFFFFF",
-                                      color: "var(--ink2)",
-                                      fontSize: 11,
-                                      fontWeight: 700,
-                                      cursor: "pointer",
-                                    }}
-                                    title="Pair WhatsApp QR session for this Scout"
-                                  >
-                                    Pair QR
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleTransitionBeeState(
-                                        bee.id,
-                                        phase.nextState
-                                      );
-                                    }}
-                                    style={{
-                                      width: "100%",
-                                      padding: "7px 10px",
-                                      borderRadius: 8,
-                                      border: "1px solid rgba(0, 122, 83, 0.24)",
-                                      background: "rgba(0, 122, 83, 0.09)",
-                                      color: "var(--accent-ink)",
-                                      fontSize: 12,
-                                      fontWeight: 700,
-                                      cursor: "pointer",
-                                    }}
-                                  >
-                                    {phase.actionLabel}
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            </>
-          )}
+                                Autenticar →
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           {/* ================================================================
               GARDENS -> + NEW GARDEN (GARDEN SETUP, MISSION & TARGET HANDSHAKE)

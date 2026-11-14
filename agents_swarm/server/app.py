@@ -36,6 +36,10 @@ from agents_swarm.crypto import IdentityVault
 from agents_swarm.gardens.sandbox_scheduler import SandboxGardenScheduler
 from agents_swarm.genai_client import GenAIGateway
 from agents_swarm.honeycomb.ledger import HoneycombLedger
+from agents_swarm.incubator.computer_use import (
+    ComputerUseProbeResult,
+    IncubatorComputerUseService,
+)
 from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
@@ -291,6 +295,33 @@ class QueenIncubateAuthGateRequest(BaseModel):
     imap_password: str | None = None
 
 
+class IncubatorComputerUseProbeRequest(BaseModel):
+    scout_id: str = "maya"
+    target_url: str = ""
+    action: str = "inspect"
+    mode_override: str | None = None
+
+
+class IncubatorComputerUseToggleRequest(BaseModel):
+    enabled: bool
+    mode: str | None = None
+
+
+class IncubatorCreateAgentRequest(BaseModel):
+    name: str
+    cep: str = "01310-100"
+    use_email: bool = True
+    email_address: str = ""
+    use_whatsapp: bool = True
+    whatsapp_number: str = ""
+
+
+class IncubatorEmailAuthRequest(BaseModel):
+    email_address: str = ""
+    imap_host: str = "imap.gmail.com"
+    imap_password: str = ""
+
+
 
 DEFAULT_CHECKLISTS_BY_STATE: dict[str, list[dict[str, Any]]] = {
     ScoutState.INCUBATING.value: [
@@ -380,6 +411,7 @@ def create_app(
         if (queen is not None and getattr(queen, "incubator", None) is not None)
         else IncubatorService(ledger=hive_ledger, vault=vault, settings=cfg)
     )
+    incubator_cu = IncubatorComputerUseService(settings=cfg, ledger=hive_ledger)
     hive_inspector = inspector or InspectorService(ledger=hive_ledger, settings=cfg)
     transport = HybridHiveTransport(settings=cfg, incubator=incubator)
     hybrid_transport = transport
@@ -1784,6 +1816,7 @@ def create_app(
     app.state.scheduler = hive_scheduler
     app.state.inspector = hive_inspector
     app.state.incubator = incubator
+    app.state.incubator_cu = incubator_cu
 
     @app.get("/api/version")
     async def get_version() -> dict[str, Any]:
@@ -2814,6 +2847,450 @@ def create_app(
             return res
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/incubator/computer-use/status")
+    async def get_incubator_computer_use_status() -> dict[str, Any]:
+        return incubator_cu.get_status()
+
+    @app.post("/api/incubator/computer-use/toggle")
+    async def post_incubator_computer_use_toggle(
+        body: IncubatorComputerUseToggleRequest,
+    ) -> dict[str, Any]:
+        edition = (cfg.hive_edition or "").strip().lower()
+        if edition != "playground":
+            raise HTTPException(
+                status_code=403,
+                detail=f"Computer Use is restricted to 'playground' edition (current: '{edition}').",
+            )
+        cfg.enable_incubator_computer_use = bool(body.enabled)
+        if body.mode is not None:
+            clean_mode = body.mode.strip().lower()
+            if clean_mode not in {"simulated", "local_cdp", "remote_cdp"}:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid mode; expected 'simulated', 'local_cdp', or 'remote_cdp'.",
+                )
+            cfg.incubator_cu_mode = clean_mode
+        return incubator_cu.get_status()
+
+    @app.post(
+        "/api/incubator/computer-use/probe",
+        response_model=ComputerUseProbeResult,
+    )
+    async def post_incubator_computer_use_probe(
+        body: IncubatorComputerUseProbeRequest,
+    ) -> ComputerUseProbeResult:
+        try:
+            return await incubator_cu.run_bridge_session_probe(
+                scout_id=body.scout_id,
+                target_url=body.target_url,
+                action=body.action,
+                mode_override=body.mode_override,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/incubator/queue")
+    async def get_incubator_queue() -> dict[str, Any]:
+        snap = await hive_ledger.get_hive_snapshot()
+        bridge_url = (cfg.waha_base_url or cfg.whatsapp_bridge_url).strip()
+        bridge_online, waha_sessions, _ = await hybrid_transport.list_waha_sessions(
+            bridge_url
+        )
+        sessions_by_key: dict[str, dict[str, Any]] = {
+            str(s.get("name") or s.get("scout_id") or "").strip().lower(): s
+            for s in waha_sessions
+            if isinstance(s, dict)
+        }
+
+        state_rank = {
+            ScoutState.ACTIVE_EXTERNAL: 5,
+            ScoutState.STANDBY_READY: 4,
+            ScoutState.SANDBOX_MATURING: 3,
+            ScoutState.QUARANTINED: 2,
+            ScoutState.INCUBATING: 1,
+        }
+        canonical_by_session: dict[str, tuple[ScoutRecord, dict[str, Any]]] = {}
+        for sc in snap.scouts:
+            try:
+                persona = json.loads(sc.persona_json or "{}")
+                if not isinstance(persona, dict):
+                    persona = {}
+            except json.JSONDecodeError:
+                persona = {}
+            raw_sess = str(
+                persona.get("wahaSession")
+                or CANONICAL_SCOUT_SESSION_MAP.get(sc.scout_id.lower(), "")
+                or CANONICAL_SCOUT_SESSION_MAP.get(
+                    str(persona.get("name") or "").strip().lower(), ""
+                )
+                or sc.scout_id
+            ).strip().lower()
+            existing = canonical_by_session.get(raw_sess)
+            if existing is None:
+                canonical_by_session[raw_sess] = (sc, persona)
+            else:
+                prev_sc, _ = existing
+                if (
+                    state_rank.get(sc.state, 0),
+                    sc.created_at,
+                ) > (
+                    state_rank.get(prev_sc.state, 0),
+                    prev_sc.created_at,
+                ):
+                    canonical_by_session[raw_sess] = (sc, persona)
+
+        friendly_names = {
+            "maya": "Maya",
+            "bia": "Bia",
+            "luna": "Luna",
+            "nina": "Nina",
+            "flora": "Flora",
+        }
+        pending_items: list[dict[str, Any]] = []
+        active_count = 0
+
+        for sess_key, (sc, persona) in canonical_by_session.items():
+            sess_info = sessions_by_key.get(sess_key, {})
+            raw_bridge_status = str(
+                sess_info.get("status") or sess_info.get("state") or "STOPPED"
+            ).upper()
+            is_connected_live = raw_bridge_status in {"WORKING", "CONNECTED"}
+            last_error = str(sess_info.get("last_error") or "").strip()
+            qr_data_url = sess_info.get("qr_data_url")
+
+            raw_cred_prof = persona.get("credentialProfile")
+            cred_prof: dict[str, Any] = (
+                dict(raw_cred_prof) if isinstance(raw_cred_prof, dict) else {}
+            )
+            use_email = bool(persona.get("useEmail", True))
+            use_whatsapp = bool(persona.get("useWhatsapp", True))
+            email_addr = str(cred_prof.get("email_address") or persona.get("emailAddress") or "")
+            raw_email_auth = str(persona.get("emailAuthStatus") or "").upper()
+            if not use_email:
+                email_auth_status = "NOT_REQUIRED"
+            elif raw_email_auth == "VERIFIED" or str(cred_prof.get("auth_status") or "").upper() == "LINKED_VERIFIED":
+                email_auth_status = "VERIFIED"
+            else:
+                email_auth_status = "PENDING"
+
+            if not use_whatsapp:
+                whatsapp_auth_status = "NOT_REQUIRED"
+            elif is_connected_live:
+                whatsapp_auth_status = "CONNECTED"
+            else:
+                whatsapp_auth_status = "PENDING"
+
+            auth_status = str(cred_prof.get("auth_status") or "").upper()
+            needs_auth_gate = auth_status in {
+                "GATE_BLOCKED_SPLIT_BRAIN",
+                "INCUBATING_STEP1_IDENTITY",
+                "INCUBATING_STEP2_OTP_WAIT",
+            }
+            in_recovery_or_cocoon = sc.state in {
+                ScoutState.INCUBATING,
+                ScoutState.QUARANTINED,
+            }
+
+            needs_attention = False
+            reason = ""
+            action_kind = "reconnect"
+
+            if use_whatsapp and bridge_online and not is_connected_live:
+                needs_attention = True
+                if raw_bridge_status == "SCAN_QR_CODE" or qr_data_url:
+                    reason = "Aguardando leitura do QR Code do WhatsApp"
+                elif last_error:
+                    reason = f"WhatsApp desconectado ({last_error})"
+                elif sc.state == ScoutState.INCUBATING:
+                    reason = "Aguardando primeira conexão do WhatsApp"
+                else:
+                    reason = "WhatsApp desconectado"
+                if use_email and email_auth_status != "VERIFIED":
+                    reason = f"{reason} · E-mail pendente"
+            elif use_email and email_auth_status != "VERIFIED" and in_recovery_or_cocoon:
+                needs_attention = True
+                action_kind = "credentials"
+                reason = "Aguardando autenticação do e-mail"
+            elif in_recovery_or_cocoon:
+                needs_attention = True
+                reason = (
+                    "Em recuperação após queda de sessão"
+                    if sc.state == ScoutState.QUARANTINED
+                    else "Aguardando conclusão da autenticação"
+                )
+            elif needs_auth_gate:
+                needs_attention = True
+                action_kind = "credentials"
+                reason = "Aguardando confirmação de credencial ou OTP"
+
+            if needs_attention:
+                raw_name = str(
+                    friendly_names.get(sess_key)
+                    or persona.get("displayName")
+                    or persona.get("name")
+                    or sess_key
+                )
+                wa_num = str(
+                    sess_info.get("wa_number")
+                    or persona.get("connectedWaNumber")
+                    or cred_prof.get("whatsapp_number")
+                    or ""
+                )
+                pending_items.append(
+                    {
+                        "scout_id": sc.scout_id,
+                        "waha_session": sess_key,
+                        "display_name": raw_name,
+                        "whatsapp_number": wa_num,
+                        "reason": reason,
+                        "action_kind": action_kind,
+                        "bridge_status": raw_bridge_status if bridge_online else "BRIDGE_OFFLINE",
+                        "qr_data_url": qr_data_url if isinstance(qr_data_url, str) else None,
+                        "email_address": email_addr,
+                        "cep": str(cred_prof.get("cep") or persona.get("cep") or "01310-100"),
+                        "use_email": use_email,
+                        "use_whatsapp": use_whatsapp,
+                        "email_auth_status": email_auth_status,
+                        "whatsapp_auth_status": whatsapp_auth_status,
+                    }
+                )
+            else:
+                active_count += 1
+
+        # Include bridge sessions that do not yet exist in HoneycombLedger
+        for sess_key, sess_info in sessions_by_key.items():
+            if sess_key in canonical_by_session:
+                continue
+            raw_bridge_status = str(
+                sess_info.get("status") or sess_info.get("state") or "STOPPED"
+            ).upper()
+            if raw_bridge_status in {"WORKING", "CONNECTED"}:
+                active_count += 1
+                continue
+            qr_data_url = sess_info.get("qr_data_url")
+            pending_items.append(
+                {
+                    "scout_id": sess_key,
+                    "waha_session": sess_key,
+                    "display_name": friendly_names.get(sess_key, sess_key.title()),
+                    "whatsapp_number": str(sess_info.get("wa_number") or ""),
+                    "reason": (
+                        "Aguardando leitura do QR Code do WhatsApp"
+                        if raw_bridge_status == "SCAN_QR_CODE" or qr_data_url
+                        else "Aguardando primeira conexão por QR Code"
+                    ),
+                    "action_kind": "reconnect",
+                    "bridge_status": raw_bridge_status,
+                    "qr_data_url": qr_data_url if isinstance(qr_data_url, str) else None,
+                    "email_address": "",
+                    "cep": "01310-100",
+                    "use_email": False,
+                    "use_whatsapp": True,
+                    "email_auth_status": "NOT_REQUIRED",
+                    "whatsapp_auth_status": "PENDING",
+                }
+            )
+
+        recovery_events = {
+            "INCUBATOR_COMPUTER_USE_PROBE",
+            "INCUBATOR_EMAIL_VERIFIED",
+            "CREDENTIAL_POOL_UPDATED",
+            "SCOUT_INCUBATED",
+        }
+        recent_recoveries = [
+            {
+                "log_id": log.log_id,
+                "message": log.message,
+                "timestamp": log.timestamp,
+            }
+            for log in snap.work_log
+            if log.event_type in recovery_events
+        ][:3]
+
+        return {
+            "ok": True,
+            "bridge_online": bridge_online,
+            "pending": pending_items,
+            "active_count": active_count,
+            "recent_recoveries": recent_recoveries,
+        }
+
+    @app.post("/api/incubator/agents")
+    async def post_incubator_create_agent(
+        body: IncubatorCreateAgentRequest,
+    ) -> dict[str, Any]:
+        clean_name = body.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Nome do agente é obrigatório.")
+        clean_cep = body.cep.strip() or "01310-100"
+        clean_email = body.email_address.strip()
+        clean_wa = "".join(ch for ch in body.whatsapp_number if ch.isdigit())
+        slug = re.sub(r"[^a-z0-9_-]+", "-", clean_name.lower()).strip("-") or f"scout-{uuid.uuid4().hex[:6]}"
+        persona = {
+            "name": clean_name,
+            "displayName": clean_name,
+            "wahaSession": slug,
+            "connectedWaNumber": clean_wa,
+            "emailAddress": clean_email,
+            "cep": clean_cep,
+            "useEmail": bool(body.use_email),
+            "useWhatsapp": bool(body.use_whatsapp),
+            "emailAuthStatus": "PENDING" if body.use_email else "NOT_REQUIRED",
+            "role": "Agente Incubado",
+            "channel": "WhatsApp & E-mail",
+            "region": "SP-BR",
+            "style": "colloquial_consumer",
+            "jitter": "idle",
+            "activity": "Wax Cocoon",
+            "lastMessage": f"Agente {clean_name} criado aguardando autenticação modular.",
+        }
+        scout_rec = await incubator.provision_new_scout(
+            persona=persona,
+            auto_dispatch_sandbox=False,
+        )
+        updates: dict[str, Any] = {"cep": clean_cep}
+        if clean_email:
+            updates["email_address"] = clean_email
+        await incubator.upsert_credential_profile(
+            scout_id_or_session=scout_rec.scout_id,
+            updates=updates,
+        )
+        hybrid_transport.set_scout_binding(
+            scout_rec.scout_id,
+            waha_url=(cfg.waha_base_url or cfg.whatsapp_bridge_url).strip(),
+            waha_session=slug,
+            wa_number=clean_wa,
+        )
+        return {
+            "ok": True,
+            "scout_id": scout_rec.scout_id,
+            "waha_session": slug,
+            "display_name": clean_name,
+            "cep": clean_cep,
+            "use_email": bool(body.use_email),
+            "email_address": clean_email,
+            "use_whatsapp": bool(body.use_whatsapp),
+            "whatsapp_number": body.whatsapp_number.strip(),
+            "email_auth_status": "PENDING" if body.use_email else "NOT_REQUIRED",
+            "whatsapp_auth_status": "PENDING" if body.use_whatsapp else "NOT_REQUIRED",
+        }
+
+    @app.post("/api/incubator/agents/{session_or_id}/authenticate-email")
+    async def post_incubator_authenticate_email(
+        session_or_id: str,
+        body: IncubatorEmailAuthRequest,
+    ) -> dict[str, Any]:
+        from agents_swarm.incubator.provisioner import extract_latest_otp_from_imap
+
+        snap = await hive_ledger.get_hive_snapshot()
+        needle = session_or_id.strip().lower()
+        target_scout: ScoutRecord | None = None
+        target_persona: dict[str, Any] = {}
+        for sc in snap.scouts:
+            try:
+                p = json.loads(sc.persona_json or "{}")
+                if not isinstance(p, dict):
+                    p = {}
+            except json.JSONDecodeError:
+                p = {}
+            if needle in {
+                sc.scout_id.lower(),
+                str(p.get("wahaSession") or "").lower(),
+                str(p.get("name") or "").lower(),
+            }:
+                target_scout = sc
+                target_persona = p
+                break
+        if target_scout is None:
+            raise HTTPException(status_code=404, detail=f"Agente '{session_or_id}' não encontrado.")
+
+        raw_cp = target_persona.get("credentialProfile")
+        cp: dict[str, Any] = dict(raw_cp) if isinstance(raw_cp, dict) else {}
+        effective_email = (
+            body.email_address.strip()
+            or str(cp.get("email_address") or target_persona.get("emailAddress") or "")
+        )
+        if not effective_email:
+            raise HTTPException(
+                status_code=400,
+                detail="Informe um endereço de e-mail para autenticar.",
+            )
+
+        imap_note = "E-mail autenticado para uso pelo agente."
+        if body.imap_password.strip():
+            imap_res = await asyncio.to_thread(
+                extract_latest_otp_from_imap,
+                imap_host=body.imap_host.strip() or "imap.gmail.com",
+                email_user=effective_email,
+                email_password=body.imap_password.strip(),
+            )
+            if not imap_res.get("ok") and "IMAP_ERROR" in str(imap_res.get("source") or ""):
+                raise HTTPException(
+                    status_code=400,
+                    detail=str(imap_res.get("detail") or "Falha ao autenticar IMAP."),
+                )
+            imap_note = str(imap_res.get("detail") or imap_note)
+
+        target_persona["useEmail"] = True
+        target_persona["emailAddress"] = effective_email
+        target_persona["emailAuthStatus"] = "VERIFIED"
+        cp["email_address"] = effective_email
+        target_persona["credentialProfile"] = cp
+        await hive_ledger.update_scout_persona(
+            scout_id=target_scout.scout_id,
+            persona_json=json.dumps(target_persona, ensure_ascii=False),
+            relationship_summary=f"E-mail {effective_email} autenticado na Incubadora.",
+        )
+        await hive_ledger.append_work_log(
+            actor="Incubator",
+            event_type="INCUBATOR_EMAIL_VERIFIED",
+            message=f"E-mail {effective_email} autenticado para '{target_persona.get('displayName', session_or_id)}'.",
+            metadata={"scout_id": target_scout.scout_id, "email_address": effective_email},
+        )
+        return {
+            "ok": True,
+            "scout_id": target_scout.scout_id,
+            "email_address": effective_email,
+            "email_auth_status": "VERIFIED",
+            "detail": imap_note,
+        }
+
+    @app.post("/api/incubator/agents/{session_or_id}/promote-swarm")
+    async def post_incubator_promote_to_swarm(session_or_id: str) -> dict[str, Any]:
+        snap = await hive_ledger.get_hive_snapshot()
+        needle = session_or_id.strip().lower()
+        target_scout: ScoutRecord | None = None
+        for sc in snap.scouts:
+            try:
+                p = json.loads(sc.persona_json or "{}")
+                if not isinstance(p, dict):
+                    p = {}
+            except json.JSONDecodeError:
+                p = {}
+            if needle in {
+                sc.scout_id.lower(),
+                str(p.get("wahaSession") or "").lower(),
+                str(p.get("name") or "").lower(),
+            }:
+                target_scout = sc
+                break
+        if target_scout is None:
+            raise HTTPException(status_code=404, detail=f"Agente '{session_or_id}' não encontrado.")
+
+        updated = await hive_ledger.transition_scout_state(
+            scout_id=target_scout.scout_id,
+            new_state=ScoutState.STANDBY_READY,
+            room_id=RoomId.STANDBY_CHAMBER,
+            reason="Autenticação concluída na Incubadora; agente liberado para o Swarm.",
+        )
+        return {
+            "ok": True,
+            "scout_id": updated.scout_id,
+            "state": updated.state.value,
+        }
 
 
     @app.get("/api/inspector/{garden_target_id}", response_model=DiagnosticReport)
