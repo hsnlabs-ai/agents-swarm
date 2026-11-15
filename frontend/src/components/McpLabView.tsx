@@ -537,9 +537,6 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
           <h1 id={`${baseId}-heading`} className="hf-mcp-title">
             MCP Lab
           </h1>
-          <span className="hf-mcp-endpoint-meta">
-            stdio · {serverHostPort}
-          </span>
         </div>
 
         <button
@@ -990,14 +987,6 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
                           </code>
                         </pre>
                       </details>
-
-                      <div className="hf-mcp-guardrail-strip">
-                        <span>✓ Compactado para LLM</span>
-                        <span>✓ Segredos mascarados</span>
-                        {!activeTool.read_only_hint && (
-                          <span>✓ Limites clamped</span>
-                        )}
-                      </div>
                     </form>
                   )}
 
@@ -1088,10 +1077,6 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
                             {simError}
                           </div>
                         )}
-
-                        <div className="hf-mcp-guardrail-strip">
-                          <span>✓ Leitura passiva (sem efeitos colaterais)</span>
-                        </div>
                       </div>
                     );
                   })()}
