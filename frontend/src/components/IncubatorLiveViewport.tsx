@@ -43,6 +43,14 @@ interface LiveSessionState {
   steps: LiveStep[];
   last_frame_b64?: string;
   error?: string | null;
+  blocked_reason?: string | null;
+}
+
+interface ComputerUseStatusResponse {
+  enabled?: boolean;
+  mode?: string;
+  remote_cdp_url?: string;
+  playground_only_guard?: boolean;
 }
 
 interface IncubatorLiveViewportProps {
@@ -104,6 +112,11 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
   const [wsConnected, setWsConnected] = useState(false);
   const [connecting, setConnecting] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [runtimeMode, setRuntimeMode] = useState<"local_cdp" | "remote_cdp">("local_cdp");
+  const [cdpUrlInput, setCdpUrlInput] = useState<string>("http://127.0.0.1:9222");
+  const [showRuntimeConfig, setShowRuntimeConfig] = useState(false);
+  const [switchingRuntime, setSwitchingRuntime] = useState(false);
+  const [sessionReloadNonce, setSessionReloadNonce] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const sessionIdRef = useRef<string | null>(null);
@@ -143,7 +156,17 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
 
         const statusRes = await fetch("/api/incubator/computer-use/status");
         if (statusRes.ok) {
-          const sData = (await statusRes.json()) as { enabled?: boolean; playground_only_guard?: boolean };
+          const sData = (await statusRes.json()) as ComputerUseStatusResponse;
+          if (!cancelled) {
+            if (sData.mode === "remote_cdp") {
+              setRuntimeMode("remote_cdp");
+            } else if (sData.mode === "local_cdp" || sData.mode === "simulated") {
+              setRuntimeMode("local_cdp");
+            }
+            if (sData.remote_cdp_url && sData.remote_cdp_url.trim()) {
+              setCdpUrlInput(sData.remote_cdp_url.trim());
+            }
+          }
           if (sData.playground_only_guard && !sData.enabled) {
             await fetch("/api/incubator/computer-use/toggle", {
               method: "POST",
@@ -273,7 +296,46 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
         wsRef.current = null;
       }
     };
-  }, [playgroundGuard]);
+  }, [playgroundGuard, sessionReloadNonce]);
+
+  const handleApplyRuntime = async (nextMode: "local_cdp" | "remote_cdp", customCdpUrl?: string) => {
+    setSwitchingRuntime(true);
+    setErrorMsg(null);
+    const trimmedCdp = (customCdpUrl ?? cdpUrlInput).trim();
+    if (nextMode === "remote_cdp" && !trimmedCdp) {
+      setErrorMsg("Informe o endpoint CDP HTTP (ex.: http://127.0.0.1:9222) para conectar ao Browser Externo.");
+      setSwitchingRuntime(false);
+      return;
+    }
+    try {
+      const res = await fetch("/api/incubator/computer-use/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: true,
+          mode: nextMode,
+          cdp_url: nextMode === "remote_cdp" ? trimmedCdp : "",
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setErrorMsg(err.detail || "Falha ao alternar o runtime CDP.");
+        setSwitchingRuntime(false);
+        return;
+      }
+      setRuntimeMode(nextMode);
+      setFrameDataUrl(null);
+      setWsConnected(false);
+      if (nextMode === "local_cdp") {
+        setShowRuntimeConfig(false);
+      }
+      setSessionReloadNonce((n) => n + 1);
+    } catch {
+      setErrorMsg("Erro de rede ao configurar o runtime CDP.");
+    } finally {
+      setSwitchingRuntime(false);
+    }
+  };
 
   useEffect(() => {
     if (!wsConnected || !sessionState) return;
@@ -371,6 +433,7 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
   const showLocalSandboxFallback =
     !frameDataUrl && (selectedPreset === "sandbox" || sessionState?.mode === "simulated");
   const steps = sessionState?.steps || [];
+  const blockedReason = sessionState?.blocked_reason || null;
 
   return (
     <section
@@ -400,7 +463,7 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               width: 9,
               height: 9,
               borderRadius: "50%",
-              background: isHuman ? "#F59E0B" : wsConnected ? "#10B981" : "#9CA3AF",
+              background: blockedReason ? "#D97706" : isHuman ? "#F59E0B" : wsConnected ? "#10B981" : "#9CA3AF",
               display: "inline-block",
             }}
           />
@@ -418,17 +481,126 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               color: "var(--ink2)",
             }}
           >
-            Playground · {sessionState?.mode || "local_cdp"}
+            Playground · {sessionState?.mode || runtimeMode}
           </span>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={() => setShowRuntimeConfig((prev) => !prev)}
+            style={{
+              border: runtimeMode === "remote_cdp" ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
+              background: runtimeMode === "remote_cdp" ? "rgba(16, 185, 129, 0.08)" : "var(--bg)",
+              color: "var(--ink)",
+              fontSize: 12,
+              fontWeight: 600,
+              padding: "4px 10px",
+              borderRadius: 999,
+              cursor: "pointer",
+            }}
+          >
+            {runtimeMode === "remote_cdp" ? "Browser Externo (CDP)" : "Chrome Local (Headless)"} · Configurar
+          </button>
           <span style={{ fontSize: 12, color: "var(--ink3)" }}>
             Agente: <strong style={{ color: "var(--ink)" }}>{sessionState?.scout_id || cleanScout}</strong> · CEP{" "}
             <strong style={{ color: "var(--ink)" }}>{sessionState?.cep || cleanCep}</strong>
           </span>
         </div>
       </div>
+
+      {showRuntimeConfig && (
+        <div
+          style={{
+            padding: "10px 18px",
+            background: "var(--bg)",
+            borderBottom: "1px solid var(--line)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "var(--ink2)" }}>Runtime:</span>
+            <button
+              type="button"
+              disabled={switchingRuntime}
+              onClick={() => void handleApplyRuntime("local_cdp")}
+              style={{
+                border: runtimeMode === "local_cdp" ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
+                background: runtimeMode === "local_cdp" ? "var(--accent)" : "var(--raised)",
+                color: runtimeMode === "local_cdp" ? "#FFFFFF" : "var(--ink)",
+                fontSize: 12,
+                fontWeight: 600,
+                padding: "5px 10px",
+                borderRadius: 8,
+                cursor: "pointer",
+              }}
+            >
+              Chrome Local (Headless)
+            </button>
+            <button
+              type="button"
+              disabled={switchingRuntime}
+              onClick={() => setRuntimeMode("remote_cdp")}
+              style={{
+                border: runtimeMode === "remote_cdp" ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
+                background: runtimeMode === "remote_cdp" ? "rgba(16, 185, 129, 0.12)" : "var(--raised)",
+                color: "var(--ink)",
+                fontSize: 12,
+                fontWeight: 600,
+                padding: "5px 10px",
+                borderRadius: 8,
+                cursor: "pointer",
+              }}
+            >
+              Browser Externo / Donut / Steel (CDP)
+            </button>
+            <input
+              type="url"
+              aria-label="Endpoint HTTP CDP externo"
+              value={cdpUrlInput}
+              onChange={(e) => setCdpUrlInput(e.target.value)}
+              placeholder="http://127.0.0.1:9222"
+              style={{
+                flex: 1,
+                minWidth: 210,
+                maxWidth: 320,
+                padding: "5px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--line-strong)",
+                background: "var(--raised)",
+                color: "var(--ink)",
+                fontSize: 12,
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              }}
+            />
+            <button
+              type="button"
+              disabled={switchingRuntime}
+              onClick={() => void handleApplyRuntime("remote_cdp", cdpUrlInput)}
+              style={{
+                border: "none",
+                background: "var(--accent)",
+                color: "#FFFFFF",
+                fontSize: 12,
+                fontWeight: 600,
+                padding: "6px 12px",
+                borderRadius: 8,
+                cursor: switchingRuntime ? "wait" : "pointer",
+              }}
+            >
+              {switchingRuntime ? "Conectando..." : "Conectar CDP"}
+            </button>
+          </div>
+          <span style={{ fontSize: 11.5, color: "var(--ink3)" }}>
+            Aponte para Donut Browser, Steel, Browserbase ou Chrome local visível com{" "}
+            <code>--remote-debugging-port=9222</code>.
+          </span>
+        </div>
+      )}
 
       {/* Browser Chrome Bar */}
       <div
@@ -526,23 +698,66 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
           {!isBot && !isHuman && (
             <button
               type="button"
+              disabled={Boolean(blockedReason)}
               onClick={handleStartMission}
               style={{
                 border: "none",
-                background: "var(--accent)",
+                background: blockedReason ? "#9CA3AF" : "var(--accent)",
                 color: "#FFFFFF",
                 fontSize: 12.5,
                 fontWeight: 600,
                 padding: "7px 14px",
                 borderRadius: 9,
-                cursor: "pointer",
+                cursor: blockedReason ? "not-allowed" : "pointer",
               }}
             >
-              Iniciar Bot no Chat →
+              {blockedReason ? "Bot Pausado (WAF)" : "Iniciar Bot no Chat →"}
             </button>
           )}
         </div>
       </div>
+
+      {blockedReason && (
+        <div
+          data-testid="incubator-waf-blocked-banner"
+          style={{
+            padding: "10px 18px",
+            background: "rgba(245, 158, 11, 0.12)",
+            borderBottom: "1px solid rgba(217, 119, 6, 0.35)",
+            color: "#92400E",
+            fontSize: 12.5,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+          }}
+        >
+          <div>
+            <strong>Proteção anti-bot detectada ({blockedReason}):</strong> o bot foi interrompido com
+            segurança e não tenta burlar CAPTCHA/WAF. Conecte um{" "}
+            <strong>Browser Externo (Donut / Steel / Chrome visível)</strong> com perfil persistente ou
+            use um alvo liberado (ex.: Sandbox ou Lojas Renner).
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowRuntimeConfig(true)}
+            style={{
+              border: "1px solid rgba(146, 64, 14, 0.35)",
+              background: "#FFFFFF",
+              color: "#92400E",
+              fontSize: 12,
+              fontWeight: 600,
+              padding: "5px 10px",
+              borderRadius: 8,
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            Configurar Browser Externo (CDP)
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div

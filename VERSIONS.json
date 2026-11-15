@@ -1,5 +1,5 @@
 {
-  "platform_version": "1.33.0-playground.2",
+  "platform_version": "1.34.0-playground.1",
   "updated_at": "2026-11-15",
   "modules": {
     "garden_ui": {
@@ -70,7 +70,7 @@
       "updated_at": "2026-11-12"
     },
     "bridge": {
-      "version": "1.3.1",
+      "version": "1.4.0",
       "label": "WhatsApp Bridge & Incubator",
       "scopes": [
         "bridge",
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-12"
     },
     "platform": {
-      "version": "1.9.1",
+      "version": "1.10.0",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",

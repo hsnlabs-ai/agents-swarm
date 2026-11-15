@@ -152,8 +152,56 @@ class LiveSessionSnapshot(BaseModel):
     cursor: LiveCursorState = Field(default_factory=LiveCursorState)
     steps: list[ComputerUseStep] = Field(default_factory=list)
     last_frame_b64: str = ""
+    blocked_reason: str | None = None
     error: str | None = None
     timestamp: str = Field(default_factory=_utc_now_iso)
+
+
+def detect_waf_or_captcha_gate(title: str, body_text: str) -> str | None:
+    """Detect third-party WAF blocks or human verification gates without attempting bypass."""
+    combined = f"{title or ''}\n{body_text or ''}".lower()
+    if (
+        "um momento" in combined
+        or "just a moment" in combined
+        or "confirme que é humano" in combined
+        or "verify you are human" in combined
+        or "challenges.cloudflare.com" in combined
+    ):
+        return (
+            "Verificação humana (Cloudflare Turnstile) detectada. A automação foi interrompida; "
+            "conecte um browser externo autorizado via CDP Remoto (ex.: Donut Browser / Steel) "
+            "ou assuma o controle manualmente."
+        )
+    if (
+        "access denied" in combined
+        or "edgesuite.net" in combined
+        or "you don't have permission to access" in combined
+    ):
+        return (
+            "Acesso negado pelo WAF (Akamai EdgeSuite). A automação foi interrompida; "
+            "use um browser externo autorizado via CDP Remoto ou ambiente de homologação liberado."
+        )
+    if "i'm not a robot" in combined or "não sou um robô" in combined:
+        return (
+            "Desafio CAPTCHA detectado. A automação foi interrompida por segurança; "
+            "conclua manualmente ou use um perfil autenticado via CDP Remoto."
+        )
+    return None
+
+
+def validate_remote_cdp_url(raw_url: str) -> str:
+    """Validate an external CDP endpoint URL (e.g., Donut Browser, Steel, Browserbase)."""
+    cleaned = (raw_url or "").strip().rstrip("/")
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError(
+            f"Unsupported remote CDP scheme '{parsed.scheme}'; expected http:// or https://."
+        )
+    if not (parsed.hostname or "").strip():
+        raise ValueError("Remote CDP URL must include a valid hostname.")
+    return cleaned
 
 
 def discover_local_chrome_binary(configured_path: str = "") -> str | None:
@@ -793,6 +841,15 @@ class LiveSimulatedSession(BaseLiveSessionDriver):
     async def start_mission(self, mission: str = "commerce_chat") -> LiveSessionSnapshot:
         _ = mission
         await self.stop_mission()
+        if self._state.blocked_reason:
+            self._append_step(
+                "mission_halted",
+                self._state.target_url,
+                "BLOCKED",
+                self._state.blocked_reason,
+            )
+            await self._emit_state()
+            return self.snapshot()
         self._state.control_owner = "bot"
         self._state.bot_running = True
         self._state.cursor.visible = True
@@ -873,6 +930,7 @@ class LiveCdpSession(BaseLiveSessionDriver):
         target_url: str,
         chrome_bin: str = "",
         remote_cdp_url: str = "",
+        profile_dir: str = "",
     ) -> None:
         super().__init__(
             session_id=session_id,
@@ -884,6 +942,7 @@ class LiveCdpSession(BaseLiveSessionDriver):
         )
         self._chrome_bin = chrome_bin
         self._remote_cdp_url = remote_cdp_url.strip().rstrip("/")
+        self._profile_dir = profile_dir.strip()
         self._proc: subprocess.Popen[bytes] | None = None
         self._temp_profile: tempfile.TemporaryDirectory[str] | None = None
         self._ws: Any = None
@@ -901,7 +960,12 @@ class LiveCdpSession(BaseLiveSessionDriver):
             if not exe:
                 raise RuntimeError("Chrome/Chromium executable not found on host.")
             port = _pick_free_port()
-            self._temp_profile = tempfile.TemporaryDirectory(prefix=f"swarm-live-{self._state.scout_id}-")
+            if self._profile_dir:
+                Path(self._profile_dir).mkdir(parents=True, exist_ok=True)
+                user_data_dir = self._profile_dir
+            else:
+                self._temp_profile = tempfile.TemporaryDirectory(prefix=f"swarm-live-{self._state.scout_id}-")
+                user_data_dir = self._temp_profile.name
             cmd = [
                 exe,
                 "--headless=new",
@@ -911,7 +975,7 @@ class LiveCdpSession(BaseLiveSessionDriver):
                 "--disable-extensions",
                 "--window-size=1280,800",
                 f"--remote-debugging-port={port}",
-                f"--user-data-dir={self._temp_profile.name}",
+                f"--user-data-dir={user_data_dir}",
                 "about:blank",
             ]
             self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1044,6 +1108,28 @@ class LiveCdpSession(BaseLiveSessionDriver):
                 break
             await asyncio.sleep(0.2)
         await asyncio.sleep(0.15)
+        gate_reason: str | None = None
+        with contextlib.suppress(Exception):
+            gate_res = await self._call(
+                "Runtime.evaluate",
+                {
+                    "expression": (
+                        "(() => ({"
+                        "title: document.title || '',"
+                        "text: (document.body && document.body.innerText ? document.body.innerText : '').slice(0, 1200)"
+                        "}))()"
+                    ),
+                    "returnByValue": True,
+                },
+            )
+            gate_val = gate_res.get("result", {}).get("value") or {}
+            if gate_val.get("title"):
+                self._state.page_title = str(gate_val["title"])
+            gate_reason = detect_waf_or_captcha_gate(
+                str(gate_val.get("title") or ""),
+                str(gate_val.get("text") or ""),
+            )
+        self._state.blocked_reason = gate_reason
         with contextlib.suppress(Exception):
             shot_res = await self._call("Page.captureScreenshot", {"format": "jpeg", "quality": 78})
             shot_b64 = str(shot_res.get("data") or "")
@@ -1057,13 +1143,22 @@ class LiveCdpSession(BaseLiveSessionDriver):
                         "timestamp": _utc_now_iso(),
                     }
                 )
-        self._append_step(
-            "navigate",
-            url,
-            "OK",
-            f"Página carregada ({self._state.page_title or url}).",
-            int((time.monotonic() - t0) * 1000),
-        )
+        if gate_reason:
+            self._append_step(
+                "waf_gate",
+                url,
+                "BLOCKED",
+                gate_reason,
+                int((time.monotonic() - t0) * 1000),
+            )
+        else:
+            self._append_step(
+                "navigate",
+                url,
+                "OK",
+                f"Página carregada ({self._state.page_title or url}).",
+                int((time.monotonic() - t0) * 1000),
+            )
         await self._emit_state()
 
     async def _get_element_center(self, selector: str) -> tuple[float, float] | None:
@@ -1132,6 +1227,15 @@ class LiveCdpSession(BaseLiveSessionDriver):
     async def start_mission(self, mission: str = "commerce_chat") -> LiveSessionSnapshot:
         _ = mission
         await self.stop_mission()
+        if self._state.blocked_reason:
+            self._append_step(
+                "mission_halted",
+                self._state.target_url,
+                "BLOCKED",
+                self._state.blocked_reason,
+            )
+            await self._emit_state()
+            return self.snapshot()
         self._state.control_owner = "bot"
         self._state.bot_running = True
         self._state.cursor.visible = True
@@ -1339,6 +1443,7 @@ class IncubatorComputerUseService:
             "chrome_available": bool(chrome_path),
             "chrome_path": chrome_path or "",
             "remote_cdp_configured": bool(self.settings.incubator_cu_cdp_url.strip()),
+            "remote_cdp_url": self.settings.incubator_cu_cdp_url.strip(),
             "allowed_hosts": [
                 h.strip()
                 for h in self.settings.incubator_cu_allowed_hosts.split(",")
@@ -1431,10 +1536,28 @@ class IncubatorComputerUseService:
 
         async with self._live_lock:
             self.cancel_idle_reap(session_id)
+            effective_mode = (
+                mode_override or self.settings.incubator_cu_mode or "local_cdp"
+            ).strip().lower()
             existing = self._live_sessions.get(session_id)
+            desired_remote_cdp = (
+                self.settings.incubator_cu_cdp_url.strip().rstrip("/")
+                if effective_mode == "remote_cdp"
+                else ""
+            )
+            if effective_mode == "remote_cdp" and not desired_remote_cdp:
+                raise ValueError(
+                    "Remote CDP URL is required when mode is 'remote_cdp' "
+                    "(ex.: http://127.0.0.1:9222 para Donut Browser, Steel ou Chrome visível)."
+                )
             if existing is not None:
-                if existing.is_alive():
-                    snap = existing.snapshot()
+                snap = existing.snapshot()
+                mode_changed = snap.mode != effective_mode
+                remote_changed = (
+                    isinstance(existing, LiveCdpSession)
+                    and existing._remote_cdp_url != desired_remote_cdp
+                )
+                if existing.is_alive() and not mode_changed and not remote_changed:
                     if snap.target_url != safe_url or snap.cep != clean_cep or snap.preset_id != resolved_preset:
                         await existing.navigate(safe_url, cep=clean_cep, preset_id=resolved_preset)
                     return existing
@@ -1442,9 +1565,6 @@ class IncubatorComputerUseService:
                 with contextlib.suppress(Exception):
                     await existing.close()
 
-            effective_mode = (
-                mode_override or self.settings.incubator_cu_mode or "local_cdp"
-            ).strip().lower()
             chrome_path = discover_local_chrome_binary(self.settings.incubator_cu_chrome_bin)
             if effective_mode == "simulated" or (
                 effective_mode == "local_cdp" and not chrome_path
@@ -1457,6 +1577,8 @@ class IncubatorComputerUseService:
                     target_url=safe_url,
                 )
             else:
+                db_parent = Path(self.settings.honeycomb_db_path or "./data/honeycomb.sqlite3").resolve().parent
+                persistent_profile = str(db_parent / "browser-profiles" / clean_scout)
                 driver = LiveCdpSession(
                     session_id=session_id,
                     scout_id=clean_scout,
@@ -1464,11 +1586,8 @@ class IncubatorComputerUseService:
                     preset_id=resolved_preset,
                     target_url=safe_url,
                     chrome_bin=self.settings.incubator_cu_chrome_bin,
-                    remote_cdp_url=(
-                        self.settings.incubator_cu_cdp_url
-                        if effective_mode == "remote_cdp"
-                        else ""
-                    ),
+                    remote_cdp_url=desired_remote_cdp,
+                    profile_dir=persistent_profile,
                 )
             await driver.start()
             self._live_sessions[session_id] = driver

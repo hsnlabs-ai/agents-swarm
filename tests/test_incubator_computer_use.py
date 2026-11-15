@@ -11,9 +11,11 @@ from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.incubator.computer_use import (
     IncubatorComputerUseService,
     SimulatedIncubatorBrowser,
+    detect_waf_or_captcha_gate,
     discover_local_chrome_binary,
     validate_incubator_target_url,
     validate_live_target_url,
+    validate_remote_cdp_url,
 )
 from agents_swarm.incubator.sandbox_webchat import render_sandbox_webchat_html
 from agents_swarm.server.app import create_app
@@ -402,5 +404,94 @@ async def test_live_session_idle_reaper_cancels_and_reaps(
     service.schedule_idle_reap(sid, delay_s=0.04)
     await asyncio.sleep(0.1)
     assert service.get_live_session(sid) is None
+
+
+def test_detect_waf_or_captcha_gate_identifies_turnstile_and_akamai() -> None:
+    turnstile_msg = detect_waf_or_captcha_gate(
+        "Um momento...",
+        "atendimento.magazineluiza.com.br Executando verificação de segurança Confirme que é humano",
+    )
+    assert turnstile_msg is not None
+    assert "Cloudflare Turnstile" in turnstile_msg
+
+    akamai_msg = detect_waf_or_captcha_gate(
+        "Access Denied",
+        "You don't have permission to access this server. https://errors.edgesuite.net/123",
+    )
+    assert akamai_msg is not None
+    assert "Akamai EdgeSuite" in akamai_msg
+
+    assert (
+        detect_waf_or_captcha_gate(
+            "Central de Ajuda",
+            "Lojas Renner · Qual a sua dúvida? Vale-troca e Reembolso",
+        )
+        is None
+    )
+
+
+def test_validate_remote_cdp_url_rules() -> None:
+    assert validate_remote_cdp_url("http://127.0.0.1:9222/") == "http://127.0.0.1:9222"
+    assert validate_remote_cdp_url("https://connect.steel.dev/v1") == "https://connect.steel.dev/v1"
+    assert validate_remote_cdp_url("") == ""
+    with pytest.raises(ValueError, match="expected http:// or https://"):
+        validate_remote_cdp_url("file:///tmp/cdp")
+
+
+@pytest.mark.asyncio
+async def test_blocked_mission_halts_without_bypass_and_toggle_accepts_remote_cdp(
+    temp_honeycomb_ledger: HoneycombLedger,
+    hive_settings: HiveSettings,
+) -> None:
+    hive_settings.hive_edition = "playground"
+    hive_settings.enable_incubator_computer_use = True
+    hive_settings.incubator_cu_mode = "simulated"
+    app = create_app(ledger=temp_honeycomb_ledger, settings=hive_settings)
+
+    with TestClient(app) as client:
+        service: IncubatorComputerUseService = app.state.incubator_cu
+        driver = await service.start_or_get_live_session(scout_id="flora", cep="01310-100")
+        # Simulate a WAF-blocked page on the active driver and verify start_mission halts cleanly
+        driver._state.blocked_reason = "Verificação humana (Cloudflare Turnstile) detectada."
+        await driver.start_mission("commerce_chat")
+        snap = driver.snapshot()
+        assert snap.bot_running is False
+        assert snap.blocked_reason is not None
+        assert "Cloudflare Turnstile" in snap.blocked_reason
+        assert snap.steps[-1].status == "BLOCKED"
+        assert snap.steps[-1].action == "mission_halted"
+
+        bad_toggle = client.post(
+            "/api/incubator/computer-use/toggle",
+            json={"enabled": True, "mode": "remote_cdp", "cdp_url": "file:///etc/passwd"},
+        )
+        assert bad_toggle.status_code == 400
+
+        ok_toggle = client.post(
+            "/api/incubator/computer-use/toggle",
+            json={
+                "enabled": True,
+                "mode": "remote_cdp",
+                "cdp_url": "http://127.0.0.1:9222/",
+            },
+        )
+        assert ok_toggle.status_code == 200
+        payload = ok_toggle.json()
+        assert payload["mode"] == "remote_cdp"
+        assert payload["remote_cdp_url"] == "http://127.0.0.1:9222"
+        # Switching runtime cleanly shuts down stale live sessions
+        assert service.get_live_session(snap.session_id) is None
+
+        # Remote CDP mode without URL fails explicitly on session/start
+        client.post(
+            "/api/incubator/computer-use/toggle",
+            json={"enabled": True, "mode": "remote_cdp", "cdp_url": ""},
+        )
+        missing_url_res = client.post(
+            "/api/incubator/computer-use/session/start",
+            json={"scout_id": "flora", "cep": "01310-100", "preset_id": "sandbox"},
+        )
+        assert missing_url_res.status_code == 400
+
 
 

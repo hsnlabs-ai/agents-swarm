@@ -41,6 +41,7 @@ from agents_swarm.incubator.computer_use import (
     ControlOwner,
     IncubatorComputerUseService,
     LiveSessionSnapshot,
+    validate_remote_cdp_url,
 )
 from agents_swarm.incubator.provisioner import IncubatorService
 from agents_swarm.incubator.sandbox_webchat import render_sandbox_webchat_html
@@ -308,6 +309,7 @@ class IncubatorComputerUseProbeRequest(BaseModel):
 class IncubatorComputerUseToggleRequest(BaseModel):
     enabled: bool
     mode: str | None = None
+    cdp_url: str | None = None
 
 
 class IncubatorLiveSessionStartRequest(BaseModel):
@@ -2884,6 +2886,8 @@ def create_app(
                 status_code=403,
                 detail=f"Computer Use is restricted to 'playground' edition (current: '{edition}').",
             )
+        prev_mode = cfg.incubator_cu_mode
+        prev_cdp = cfg.incubator_cu_cdp_url
         cfg.enable_incubator_computer_use = bool(body.enabled)
         if body.mode is not None:
             clean_mode = body.mode.strip().lower()
@@ -2893,6 +2897,13 @@ def create_app(
                     detail="Invalid mode; expected 'simulated', 'local_cdp', or 'remote_cdp'.",
                 )
             cfg.incubator_cu_mode = clean_mode
+        if body.cdp_url is not None:
+            try:
+                cfg.incubator_cu_cdp_url = validate_remote_cdp_url(body.cdp_url)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if cfg.incubator_cu_mode != prev_mode or cfg.incubator_cu_cdp_url != prev_cdp or not cfg.enable_incubator_computer_use:
+            await incubator_cu.shutdown_all_live_sessions()
         return incubator_cu.get_status()
 
     @app.post(
