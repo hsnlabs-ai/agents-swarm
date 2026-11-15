@@ -8,6 +8,8 @@ Can be executed as a CLI tool or queried via FastAPI REST API.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import importlib.util
 import os
 import platform
 import shutil
@@ -304,6 +306,58 @@ async def check_whatsapp_bridge(settings: HiveSettings) -> PreflightCheckItem:
     )
 
 
+async def check_incubator_computer_use(settings: HiveSettings) -> PreflightCheckItem:
+    """Verify local Chrome/Chromium CDP and websockets runtime for Playground Live Computer Use."""
+    t0 = time.monotonic()
+    edition = (getattr(settings, "hive_edition", "") or "").strip().lower()
+    if edition != "playground":
+        duration = round((time.monotonic() - t0) * 1000, 1)
+        return PreflightCheckItem(
+            id="incubator_computer_use",
+            title="Browser Computer Use (Chrome CDP)",
+            category="network",
+            status="info",
+            is_critical=False,
+            summary="Playground-only feature (disabled in Alpha).",
+            duration_ms=duration,
+        )
+
+    from agents_swarm.incubator.computer_use import discover_local_chrome_binary
+
+    chrome_bin = discover_local_chrome_binary(getattr(settings, "incubator_cu_chrome_bin", ""))
+    remote_cdp = (getattr(settings, "incubator_cu_cdp_url", "") or "").strip()
+    has_ws = importlib.util.find_spec("websockets") is not None
+    duration = round((time.monotonic() - t0) * 1000, 1)
+
+    if (chrome_bin or remote_cdp) and has_ws:
+        return PreflightCheckItem(
+            id="incubator_computer_use",
+            title="Browser Computer Use (Chrome CDP)",
+            category="network",
+            status="ok",
+            is_critical=False,
+            summary="Chrome CDP & WebSockets ready for live screencast.",
+            details=f"Runtime: {chrome_bin or remote_cdp}",
+            duration_ms=duration,
+        )
+
+    missing: list[str] = []
+    if not (chrome_bin or remote_cdp):
+        missing.append("Google Chrome / Chromium")
+    if not has_ws:
+        missing.append("websockets")
+    return PreflightCheckItem(
+        id="incubator_computer_use",
+        title="Browser Computer Use (Chrome CDP)",
+        category="network",
+        status="warning",
+        is_critical=False,
+        summary=f"Missing {', '.join(missing)} (Simulated fallback active).",
+        hint="Install Google Chrome or configure INCUBATOR_CU_CDP_URL for live browser screencast.",
+        duration_ms=duration,
+    )
+
+
 async def run_full_preflight(settings: HiveSettings | None = None) -> PreflightReport:
     """Run all preflight checks asynchronously and return a complete report."""
     if settings is None:
@@ -313,14 +367,17 @@ async def run_full_preflight(settings: HiveSettings | None = None) -> PreflightR
     docker_item, docker_running = await check_docker()
 
     # Run remaining checks in parallel
-    db_item, env_item, langfuse_item, wa_item = await asyncio.gather(
+    db_item, env_item, langfuse_item, wa_item, cu_item = await asyncio.gather(
         check_database(settings),
         check_environment(settings),
         check_langfuse(docker_running, settings),
         check_whatsapp_bridge(settings),
+        check_incubator_computer_use(settings),
     )
 
     checks = [db_item, env_item, docker_item, langfuse_item, wa_item]
+    if (getattr(settings, "hive_edition", "") or "").strip().lower() == "playground":
+        checks.append(cu_item)
 
     healthy = not any(c.status == "error" and c.is_critical for c in checks)
     has_warnings = any(c.status in ("warning", "error") for c in checks)

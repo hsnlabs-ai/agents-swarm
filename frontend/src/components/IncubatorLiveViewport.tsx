@@ -181,54 +181,81 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
         sessionIdRef.current = started.session_id;
         setSessionState(started);
         setCursor(started.cursor);
-        if (started.last_frame_b64 && started.last_frame_b64.length > 150) {
+        if (started.last_frame_b64 && started.last_frame_b64.length > 500) {
           setFrameDataUrl(`data:image/jpeg;base64,${started.last_frame_b64}`);
         }
 
-        const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const ws = new WebSocket(
-          `${wsProto}//${window.location.host}/ws/incubator/computer-use/${encodeURIComponent(started.session_id)}`
-        );
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          if (!cancelled) {
-            setWsConnected(true);
-            setConnecting(false);
-          }
-        };
-        ws.onmessage = (evt) => {
+        const connectSocket = (targetSid: string, retried = false) => {
           if (cancelled) return;
-          try {
-            const msg = JSON.parse(String(evt.data)) as {
-              type?: string;
-              data?: string;
-              fps?: number;
-              detail?: string;
-              payload?: LiveSessionState | LiveCursorState;
-            };
-            if (msg.type === "frame" && msg.data && msg.data.length > 150) {
-              setFrameDataUrl(`data:image/jpeg;base64,${msg.data}`);
-              if (typeof msg.fps === "number") {
-                setSessionState((prev) => (prev ? { ...prev, fps: msg.fps ?? prev.fps } : prev));
-              }
-            } else if (msg.type === "cursor" && msg.payload) {
-              setCursor(msg.payload as LiveCursorState);
-            } else if (msg.type === "state" && msg.payload) {
-              const nextState = msg.payload as LiveSessionState;
-              setSessionState(nextState);
-              if (nextState.cursor) setCursor(nextState.cursor);
-              if (nextState.error) setErrorMsg(nextState.error);
-            } else if (msg.type === "error" && msg.detail) {
-              setErrorMsg(msg.detail);
+          const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+          const ws = new WebSocket(
+            `${wsProto}//${window.location.host}/ws/incubator/computer-use/${encodeURIComponent(targetSid)}`
+          );
+          wsRef.current = ws;
+
+          ws.onopen = () => {
+            if (!cancelled) {
+              setWsConnected(true);
+              setConnecting(false);
+              setErrorMsg(null);
             }
-          } catch {
-            // ignore malformed socket message
-          }
+          };
+          ws.onmessage = (evt) => {
+            if (cancelled) return;
+            try {
+              const msg = JSON.parse(String(evt.data)) as {
+                type?: string;
+                data?: string;
+                fps?: number;
+                detail?: string;
+                payload?: LiveSessionState | LiveCursorState;
+              };
+              if (msg.type === "frame" && msg.data && msg.data.length > 500) {
+                setFrameDataUrl(`data:image/jpeg;base64,${msg.data}`);
+                if (typeof msg.fps === "number") {
+                  setSessionState((prev) => (prev ? { ...prev, fps: msg.fps ?? prev.fps } : prev));
+                }
+              } else if (msg.type === "cursor" && msg.payload) {
+                setCursor(msg.payload as LiveCursorState);
+              } else if (msg.type === "state" && msg.payload) {
+                const nextState = msg.payload as LiveSessionState;
+                setSessionState(nextState);
+                if (nextState.cursor) setCursor(nextState.cursor);
+                if (nextState.error) setErrorMsg(nextState.error);
+              } else if (msg.type === "error" && msg.detail) {
+                if (!retried && msg.detail.includes("not found")) {
+                  ws.close();
+                  void fetch("/api/incubator/computer-use/session/start", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      scout_id: cleanScout,
+                      cep: cleanCep,
+                      preset_id: selectedPreset,
+                    }),
+                  })
+                    .then((r) => (r.ok ? (r.json() as Promise<LiveSessionState>) : null))
+                    .then((restarted) => {
+                      if (!cancelled && restarted) {
+                        sessionIdRef.current = restarted.session_id;
+                        setSessionState(restarted);
+                        connectSocket(restarted.session_id, true);
+                      }
+                    });
+                  return;
+                }
+                setErrorMsg(msg.detail);
+              }
+            } catch {
+              // ignore malformed socket message
+            }
+          };
+          ws.onclose = () => {
+            if (!cancelled) setWsConnected(false);
+          };
         };
-        ws.onclose = () => {
-          if (!cancelled) setWsConnected(false);
-        };
+
+        connectSocket(started.session_id);
       } catch {
         if (!cancelled) {
           setErrorMsg("Backend indisponível para streaming CDP.");
@@ -245,22 +272,26 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
         wsRef.current.close();
         wsRef.current = null;
       }
-      const sid = sessionIdRef.current;
-      sessionIdRef.current = null;
-      if (sid) {
-        void fetch(`/api/incubator/computer-use/session/${encodeURIComponent(sid)}`, {
-          method: "DELETE",
-        });
-      }
     };
   }, [playgroundGuard]);
+
+  useEffect(() => {
+    if (!wsConnected || !sessionState) return;
+    if (sessionState.cep === cleanCep) return;
+    const timer = window.setTimeout(() => {
+      sendWs({
+        type: "navigate",
+        preset_id: selectedPreset,
+        cep: cleanCep,
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [cleanCep, selectedPreset, sendWs, sessionState, wsConnected]);
 
   const handlePresetChange = (nextPreset: string) => {
     setSelectedPreset(nextPreset);
     setErrorMsg(null);
-    if (nextPreset !== "sandbox") {
-      setFrameDataUrl(null);
-    }
+    setFrameDataUrl(null);
     sendWs({
       type: "navigate",
       preset_id: nextPreset,
@@ -393,8 +424,8 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12, color: "var(--ink3)" }}>
-            Agente: <strong style={{ color: "var(--ink)" }}>{cleanScout}</strong> · CEP{" "}
-            <strong style={{ color: "var(--ink)" }}>{cleanCep}</strong>
+            Agente: <strong style={{ color: "var(--ink)" }}>{sessionState?.scout_id || cleanScout}</strong> · CEP{" "}
+            <strong style={{ color: "var(--ink)" }}>{sessionState?.cep || cleanCep}</strong>
           </span>
         </div>
       </div>

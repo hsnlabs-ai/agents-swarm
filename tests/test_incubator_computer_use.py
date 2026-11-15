@@ -377,3 +377,30 @@ async def test_sandbox_webchat_blocked_in_alpha_edition(
         assert res.status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_live_session_idle_reaper_cancels_and_reaps(
+    temp_honeycomb_ledger: HoneycombLedger,
+) -> None:
+    import asyncio
+
+    cfg = HiveSettings(
+        hive_edition="playground",
+        enable_incubator_computer_use=True,
+        incubator_cu_mode="simulated",
+    )
+    service = IncubatorComputerUseService(settings=cfg, ledger=temp_honeycomb_ledger)
+    driver = await service.start_or_get_live_session(scout_id="flora", cep="01310-100")
+    sid = driver.snapshot().session_id
+
+    # Schedule reap and cancel quickly -> session stays alive
+    service.schedule_idle_reap(sid, delay_s=0.05)
+    service.cancel_idle_reap(sid)
+    await asyncio.sleep(0.08)
+    assert service.get_live_session(sid) is not None
+
+    # Schedule reap without cancelling -> session is reaped cleanly
+    service.schedule_idle_reap(sid, delay_s=0.04)
+    await asyncio.sleep(0.1)
+    assert service.get_live_session(sid) is None
+
+

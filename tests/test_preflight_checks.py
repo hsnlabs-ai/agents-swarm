@@ -9,6 +9,7 @@ from agents_swarm.preflight import (
     check_database,
     check_docker,
     check_environment,
+    check_incubator_computer_use,
     check_langfuse,
     check_whatsapp_bridge,
     execute_preflight_action,
@@ -78,6 +79,19 @@ async def test_execute_preflight_action_unknown():
     res = await execute_preflight_action("unknown_action_xyz")
     assert res["ok"] is False
     assert "Unknown action" in res["message"]
+
+
+@pytest.mark.asyncio
+async def test_check_incubator_computer_use_preflight():
+    alpha_item = await check_incubator_computer_use(HiveSettings(hive_edition="alpha"))
+    assert alpha_item.id == "incubator_computer_use"
+    assert alpha_item.status == "info"
+
+    play_settings = HiveSettings(hive_edition="playground")
+    play_report = await run_full_preflight(play_settings)
+    cu_checks = [c for c in play_report.checks if c.id == "incubator_computer_use"]
+    assert len(cu_checks) == 1
+    assert cu_checks[0].status in ("ok", "warning")
 
 
 @pytest.mark.asyncio

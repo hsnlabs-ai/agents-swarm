@@ -663,6 +663,12 @@ class BaseLiveSessionDriver:
     def unsubscribe(self, cb: LiveListener) -> None:
         self._listeners.discard(cb)
 
+    def subscriber_count(self) -> int:
+        return len(self._listeners)
+
+    def is_alive(self) -> bool:
+        return not self._closed
+
     async def _broadcast(self, event: dict[str, Any]) -> None:
         for cb in list(self._listeners):
             try:
@@ -920,12 +926,17 @@ class LiveCdpSession(BaseLiveSessionDriver):
         await self._call("Runtime.enable")
         await self._call("DOM.enable")
         await self._apply_cep_geolocation(self._state.cep)
-        await self._call(
-            "Page.startScreencast",
-            {"format": "jpeg", "quality": 72, "maxWidth": 1280, "maxHeight": 800, "everyNthFrame": 1},
-        )
         self._state.latency_ms = int((time.monotonic() - t0) * 1000)
         await self.navigate(self._state.target_url, cep=self._state.cep, preset_id=self._state.preset_id)
+        await self._call(
+            "Page.startScreencast",
+            {"format": "jpeg", "quality": 76, "maxWidth": 1280, "maxHeight": 800, "everyNthFrame": 1},
+        )
+
+    def is_alive(self) -> bool:
+        if self._closed or self._ws is None:
+            return False
+        return self._proc is None or self._proc.poll() is None
 
     async def _apply_cep_geolocation(self, cep: str) -> None:
         lat, lon = resolve_cep_geolocation(cep)
@@ -1032,6 +1043,20 @@ class LiveCdpSession(BaseLiveSessionDriver):
             if val.get("ready") == "complete":
                 break
             await asyncio.sleep(0.2)
+        await asyncio.sleep(0.15)
+        with contextlib.suppress(Exception):
+            shot_res = await self._call("Page.captureScreenshot", {"format": "jpeg", "quality": 78})
+            shot_b64 = str(shot_res.get("data") or "")
+            if shot_b64:
+                self._state.last_frame_b64 = shot_b64
+                await self._broadcast(
+                    {
+                        "type": "frame",
+                        "data": shot_b64,
+                        "fps": max(1, self._state.fps),
+                        "timestamp": _utc_now_iso(),
+                    }
+                )
         self._append_step(
             "navigate",
             url,
@@ -1269,7 +1294,27 @@ class IncubatorComputerUseService:
         self._host_lock = asyncio.Semaphore(1)
         self._last_result: ComputerUseProbeResult | None = None
         self._live_sessions: dict[str, BaseLiveSessionDriver] = {}
+        self._reap_tasks: dict[str, asyncio.Task[None]] = {}
         self._live_lock = asyncio.Lock()
+
+    def cancel_idle_reap(self, session_id: str) -> None:
+        task = self._reap_tasks.pop(session_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    def schedule_idle_reap(self, session_id: str, delay_s: float = 15.0) -> None:
+        self.cancel_idle_reap(session_id)
+
+        async def _reap_later() -> None:
+            try:
+                await asyncio.sleep(delay_s)
+                driver = self._live_sessions.get(session_id)
+                if driver is not None and driver.subscriber_count() == 0:
+                    await self.close_live_session(session_id)
+            except asyncio.CancelledError:
+                raise
+
+        self._reap_tasks[session_id] = asyncio.create_task(_reap_later())
 
     def _ensure_playground_enabled(self) -> None:
         edition = (self.settings.hive_edition or "").strip().lower()
@@ -1385,12 +1430,17 @@ class IncubatorComputerUseService:
         session_id = f"cu-{clean_scout}"
 
         async with self._live_lock:
+            self.cancel_idle_reap(session_id)
             existing = self._live_sessions.get(session_id)
             if existing is not None:
-                snap = existing.snapshot()
-                if snap.target_url != safe_url or snap.cep != clean_cep or snap.preset_id != resolved_preset:
-                    await existing.navigate(safe_url, cep=clean_cep, preset_id=resolved_preset)
-                return existing
+                if existing.is_alive():
+                    snap = existing.snapshot()
+                    if snap.target_url != safe_url or snap.cep != clean_cep or snap.preset_id != resolved_preset:
+                        await existing.navigate(safe_url, cep=clean_cep, preset_id=resolved_preset)
+                    return existing
+                self._live_sessions.pop(session_id, None)
+                with contextlib.suppress(Exception):
+                    await existing.close()
 
             effective_mode = (
                 mode_override or self.settings.incubator_cu_mode or "local_cdp"
@@ -1428,12 +1478,15 @@ class IncubatorComputerUseService:
         return self._live_sessions.get(session_id)
 
     async def close_live_session(self, session_id: str) -> None:
+        self.cancel_idle_reap(session_id)
         async with self._live_lock:
             driver = self._live_sessions.pop(session_id, None)
         if driver is not None:
             await driver.close()
 
     async def shutdown_all_live_sessions(self) -> None:
+        for sid in list(self._reap_tasks.keys()):
+            self.cancel_idle_reap(sid)
         async with self._live_lock:
             drivers = list(self._live_sessions.values())
             self._live_sessions.clear()

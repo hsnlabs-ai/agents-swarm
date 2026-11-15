@@ -4610,7 +4610,7 @@ export const HiveWorkspace: React.FC = () => {
                     {/* ABAIXO DE PRECISANDO REAUTENTICAR: VIEWPORT LIVE COMPUTER USE (PLAYGROUND) */}
                     {cuStatus?.playground_only_guard && (
                       <IncubatorLiveViewport
-                        scoutId={incubatorNewName.trim() || pendingList[0]?.waha_session || "flora"}
+                        scoutId={pendingList[0]?.waha_session || "flora"}
                         cep={incubatorNewCep.trim() || "01310-100"}
                         playgroundGuard={Boolean(cuStatus?.playground_only_guard)}
                       />

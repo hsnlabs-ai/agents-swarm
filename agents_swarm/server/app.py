@@ -5663,6 +5663,7 @@ def create_app(
             await ws.close(code=1008)
             return
 
+        incubator_cu.cancel_idle_reap(session_id)
         snap = driver.snapshot()
         await ws.send_json(
             {
@@ -5736,6 +5737,8 @@ def create_app(
             pass
         finally:
             driver.unsubscribe(_forward_cu_event)
+            if driver.subscriber_count() == 0:
+                incubator_cu.schedule_idle_reap(session_id, delay_s=15.0)
 
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_spa_or_static(full_path: str) -> Response:
