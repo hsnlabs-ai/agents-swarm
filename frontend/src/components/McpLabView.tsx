@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { McpLabTabId } from "../utils/routing";
 
 interface McpResourceItem {
@@ -11,6 +11,13 @@ interface McpResourceItem {
   learning_note_pt: string;
 }
 
+interface McpToolProperty {
+  type?: string;
+  minimum?: number;
+  maximum?: number;
+  default?: unknown;
+}
+
 interface McpToolItem {
   name: string;
   title: string;
@@ -21,7 +28,11 @@ interface McpToolItem {
   idempotent_hint: boolean;
   backend_method: string;
   backend_route: string;
-  input_schema: Record<string, unknown>;
+  input_schema: {
+    type?: string;
+    required?: string[];
+    properties?: Record<string, McpToolProperty>;
+  };
   example_args: Record<string, unknown>;
   learning_note_pt: string;
 }
@@ -89,49 +100,51 @@ interface McpSimulateResult {
   trace: McpTraceItem;
 }
 
+export interface KnownGardenOption {
+  garden_id: string;
+  garden_target_id: string;
+  name: string;
+}
+
 interface McpLabViewProps {
   activeTab: McpLabTabId;
   onTabChange: (tab: McpLabTabId) => void;
   appVersion: string;
+  knownGardens?: KnownGardenOption[];
 }
 
-const LAB_TABS: Array<{ id: McpLabTabId; label: string }> = [
-  { id: "overview", label: "Arquitetura" },
-  { id: "catalog", label: "Anatomia & Catálogo" },
-  { id: "simulator", label: "Simulador LLM" },
-  { id: "traces", label: "Raio-X Ao Vivo" },
-  { id: "setup", label: "Conectar & Segurança" },
+const MAIN_TABS: Array<{ id: McpLabTabId; label: string }> = [
+  { id: "workbench", label: "Workbench" },
+  { id: "setup", label: "Conexão & Segurança" },
 ];
 
 type ArchNodeId = "client" | "mcp" | "fastapi" | "honeycomb";
 
-const ARCH_NODE_INFO: Record<
-  ArchNodeId,
-  { title: string; subtitle: string; explanation: string }
-> = {
-  client: {
-    title: "1. Cliente MCP (Antigravity / Claude / Cursor)",
-    subtitle: "Onde você conversa em linguagem natural",
-    explanation:
-      "O cliente descobre as Tools, Resources e Prompts via JSON-RPC 2.0. Quando você pergunta algo sobre o enxame, a LLM decide qual tool chamar e envia os argumentos para o servidor MCP local.",
+const ARCH_NOTES: Record<ArchNodeId, string> = {
+  client:
+    "Cliente MCP (IDE/LLM): lê o catálogo via JSON-RPC e decide autonomamente qual Tool ou Resource chamar.",
+  mcp:
+    "agents-swarm-mcp (stdio): compacta payloads para economizar tokens, mascara chaves e marca dados externos como não confiáveis (logs vão só para stderr).",
+  fastapi:
+    "FastAPI Local: ponte HTTP via httpx para compartilhar em segurança a mesma QueenController em memória da UI.",
+  honeycomb:
+    "Honeycomb + Queen: SQLite WAL e Scouts operam no mesmo cofre, mantendo /reset-zero e /panic fora do alcance da LLM.",
+};
+
+type IdePresetId = "antigravity" | "claude" | "cursor";
+
+const IDE_HINTS: Record<IdePresetId, { label: string; hint: string }> = {
+  antigravity: {
+    label: "Antigravity",
+    hint: "Adicione em MCP Servers no Antigravity (ou ~/.gemini/antigravity/mcp_config.json).",
   },
-  mcp: {
-    title: "2. agents-swarm-mcp (Transporte stdio)",
-    subtitle: "Processo local sob demanda — sem Docker",
-    explanation:
-      "Roda localmente via stdin/stdout. Ele compacta snapshots longos para economizar tokens, mascara segredos e marca respostas externas como dados não confiáveis (defesa contra Indirect Prompt Injection). Todo log vai para stderr para nunca corromper o stdout JSON-RPC.",
+  claude: {
+    label: "Claude Desktop",
+    hint: "Cole em ~/Library/Application Support/Claude/claude_desktop_config.json.",
   },
-  fastapi: {
-    title: "3. FastAPI Hive Server (:8090 ou :8091)",
-    subtitle: "Ponte HTTP local via httpx",
-    explanation:
-      "Por que o MCP fala com a API HTTP em vez de abrir o SQLite direto? Porque QueenController e os Scouts em execução mantêm estado em memória no processo FastAPI. Passar por HTTP evita conflito de estado e ainda alimenta este Raio-X Ao Vivo.",
-  },
-  honeycomb: {
-    title: "4. Honeycomb Ledger & Queen",
-    subtitle: "SQLite WAL + Orquestração Estigmérgica",
-    explanation:
-      "As leituras e ações leves (start/stop/step) operam sobre o mesmo cofre Honeycomb usado pela interface web, com rotas destrutivas (/reset-zero, /panic, POST /settings) bloqueadas fora do alcance da LLM.",
+  cursor: {
+    label: "Cursor",
+    hint: "Cole em .cursor/mcp.json no workspace ou em Cursor Settings → MCP.",
   },
 };
 
@@ -139,10 +152,12 @@ function CopyTextButton({
   text,
   label,
   ariaLabel,
+  dark = false,
 }: {
   text: string;
   label: string;
   ariaLabel: string;
+  dark?: boolean;
 }) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
   const [announcement, setAnnouncement] = useState<string>("");
@@ -161,7 +176,7 @@ function CopyTextButton({
     } catch {
       ok = false;
     }
-    const baseMsg = ok ? "Copiado" : "Falha ao copiar";
+    const baseMsg = ok ? "Copiado" : "Erro";
     const nextMsg = baseMsg === lastMsgRef.current ? `${baseMsg}\u00A0` : baseMsg;
     lastMsgRef.current = baseMsg;
     setStatus(ok ? "copied" : "failed");
@@ -169,7 +184,7 @@ function CopyTextButton({
     timerRef.current = window.setTimeout(() => {
       setStatus("idle");
       setAnnouncement("");
-    }, 2200);
+    }, 2000);
   };
 
   useEffect(() => {
@@ -184,7 +199,7 @@ function CopyTextButton({
     <span className="hf-mcp-copy-wrap">
       <button
         type="button"
-        className="hf-mcp-copy-btn"
+        className={`hf-mcp-copy-btn ${dark ? "is-dark" : ""}`}
         aria-label={ariaLabel}
         data-copied={status === "copied" ? "" : undefined}
         data-failed={status === "failed" ? "" : undefined}
@@ -197,7 +212,10 @@ function CopyTextButton({
           {status === "copied" ? "Copiado" : status === "failed" ? "Erro" : label}
         </span>
       </button>
-      <span className="hf-mcp-copy-status" role="status">
+      <span
+        className={`hf-mcp-copy-status ${dark ? "is-dark" : ""}`}
+        role="status"
+      >
         {announcement}
       </span>
     </span>
@@ -208,35 +226,67 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
   activeTab,
   onTabChange,
   appVersion,
+  knownGardens = [],
 }) => {
   const baseId = useId();
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const mainTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const consoleTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
   const [catalog, setCatalog] = useState<McpCatalogPayload | null>(null);
   const [loadingCatalog, setLoadingCatalog] = useState<boolean>(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  const [selectedArchNode, setSelectedArchNode] = useState<ArchNodeId>("mcp");
-  const [primitiveFilter, setPrimitiveFilter] = useState<
-    "all" | "tools" | "resources" | "prompts"
-  >("all");
-  const [selectedToolName, setSelectedToolName] = useState<string>("get_hive_overview");
-  const [selectedResourceUri, setSelectedResourceUri] = useState<string>("hive://snapshot");
-  const [selectedPromptName, setSelectedPromptName] = useState<string>("diagnose_garden");
-  const [selectedKind, setSelectedKind] = useState<"tool" | "resource" | "prompt">("tool");
+  // Workbench state
+  const [activeArchNode, setActiveArchNode] = useState<ArchNodeId | null>(null);
+  const [packetPulse, setPacketPulse] = useState<boolean>(false);
+  const pulseTimerRef = useRef<number | null>(null);
 
-  // Simulator state
-  const [simToolName, setSimToolName] = useState<string>("get_hive_overview");
-  const [simArgsText, setSimArgsText] = useState<string>(
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [selectedKind, setSelectedKind] = useState<"tool" | "resource" | "prompt">("tool");
+  const [selectedKey, setSelectedKey] = useState<string>("get_hive_overview");
+
+  // Runner state
+  const [rawJsonMode, setRawJsonMode] = useState<boolean>(false);
+  const [formArgs, setFormArgs] = useState<Record<string, unknown>>({
+    max_turns: 6,
+    max_logs: 8,
+  });
+  const [rawArgsText, setRawArgsText] = useState<string>(
     JSON.stringify({ max_turns: 6, max_logs: 8 }, null, 2)
   );
   const [simRunning, setSimRunning] = useState<boolean>(false);
   const [simError, setSimError] = useState<string | null>(null);
   const [simResult, setSimResult] = useState<McpSimulateResult | null>(null);
 
-  // Traces state
+  // Console state
+  const [consoleTab, setConsoleTab] = useState<"response" | "traces">("response");
   const [traces, setTraces] = useState<McpTraceItem[]>([]);
+
+  // Setup state
+  const [idePreset, setIdePreset] = useState<IdePresetId>("antigravity");
   const [configMode, setConfigMode] = useState<"uv" | "venv">("uv");
   const [targetEnvPort, setTargetEnvPort] = useState<"8090" | "8091">("8090");
+
+  const triggerPacketPulse = useCallback(() => {
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    setPacketPulse(false);
+    window.requestAnimationFrame(() => {
+      setPacketPulse(true);
+      pulseTimerRef.current = window.setTimeout(() => {
+        setPacketPulse(false);
+      }, 1500);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+    };
+  }, []);
 
   const fetchCatalog = useCallback(async () => {
     try {
@@ -270,116 +320,174 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
       if (!res.ok) return;
       const data = (await res.json()) as { traces?: McpTraceItem[] };
       if (Array.isArray(data.traces)) {
-        setTraces(data.traces);
+        setTraces((prev) => {
+          const next = data.traces || [];
+          if (
+            next.length > prev.length &&
+            next[0]?.source === "external_mcp_client"
+          ) {
+            triggerPacketPulse();
+          }
+          return next;
+        });
       }
     } catch {
       // Ignore transient errors during background polling
     }
-  }, []);
+  }, [triggerPacketPulse]);
 
   useEffect(() => {
     void fetchCatalog();
   }, [fetchCatalog]);
 
   useEffect(() => {
-    if (activeTab !== "traces" && activeTab !== "overview") return;
+    if (activeTab !== "workbench") return;
     const timer = window.setInterval(() => {
       void fetchTraces();
     }, 3000);
     return () => window.clearInterval(timer);
   }, [activeTab, fetchTraces]);
 
-  const handleSelectSimTool = (name: string) => {
-    setSimToolName(name);
+  const selectTool = (tool: McpToolItem) => {
+    setSelectedKind("tool");
+    setSelectedKey(tool.name);
     setSimError(null);
-    const tool = catalog?.tools.find((t) => t.name === name);
-    if (tool) {
-      setSimArgsText(JSON.stringify(tool.example_args || {}, null, 2));
-    }
+    const defaults = { ...(tool.example_args || {}) };
+    setFormArgs(defaults);
+    setRawArgsText(JSON.stringify(defaults, null, 2));
   };
 
-  const handleRunSimulation = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const selectResource = (res: McpResourceItem) => {
+    setSelectedKind("resource");
+    setSelectedKey(res.uri);
     setSimError(null);
-    let parsedArgs: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(simArgsText.trim() || "{}");
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new Error("Os argumentos JSON devem ser um objeto { ... }.");
-      }
-      parsedArgs = parsed as Record<string, unknown>;
-    } catch (err) {
-      setSimError(
-        err instanceof Error ? err.message : "JSON inválido nos argumentos."
-      );
-      return;
-    }
+  };
 
+  const selectPrompt = (prompt: McpPromptItem) => {
+    setSelectedKind("prompt");
+    setSelectedKey(prompt.name);
+    setSimError(null);
+  };
+
+  const runTool = async (toolName: string, argsObj: Record<string, unknown>) => {
+    setSimError(null);
     setSimRunning(true);
+    triggerPacketPulse();
     try {
       const res = await fetch("/api/mcp/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tool_name: simToolName,
-          arguments: parsedArgs,
-        }),
+        body: JSON.stringify({ tool_name: toolName, arguments: argsObj }),
       });
       const data = (await res.json()) as McpSimulateResult & { detail?: string };
       if (!res.ok) {
         throw new Error(data.detail || `Erro HTTP ${res.status}`);
       }
       setSimResult(data);
+      setConsoleTab("response");
       setTraces((prev) => [data.trace, ...prev].slice(0, 60));
     } catch (err) {
       setSimError(
-        err instanceof Error ? err.message : "Falha ao simular tool MCP."
+        err instanceof Error ? err.message : "Falha ao executar tool MCP."
       );
     } finally {
       setSimRunning(false);
     }
   };
 
-  const handleTabKeyDown = (
+  const handleSubmitRunner = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTool) return;
+    let payloadArgs = formArgs;
+    if (rawJsonMode) {
+      try {
+        const parsed = JSON.parse(rawArgsText.trim() || "{}");
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          throw new Error("Os argumentos JSON devem ser um objeto { ... }.");
+        }
+        payloadArgs = parsed as Record<string, unknown>;
+      } catch (err) {
+        setSimError(
+          err instanceof Error ? err.message : "JSON inválido nos argumentos."
+        );
+        return;
+      }
+    }
+    void runTool(activeTool.name, payloadArgs);
+  };
+
+  const handleMainTabKeyDown = (
     e: React.KeyboardEvent<HTMLButtonElement>,
     idx: number
   ) => {
     let nextIdx: number | null = null;
-    if (e.key === "ArrowRight") {
-      nextIdx = (idx + 1) % LAB_TABS.length;
-    } else if (e.key === "ArrowLeft") {
-      nextIdx = (idx - 1 + LAB_TABS.length) % LAB_TABS.length;
-    } else if (e.key === "Home") {
-      nextIdx = 0;
-    } else if (e.key === "End") {
-      nextIdx = LAB_TABS.length - 1;
-    }
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % MAIN_TABS.length;
+    else if (e.key === "ArrowLeft")
+      nextIdx = (idx - 1 + MAIN_TABS.length) % MAIN_TABS.length;
     if (nextIdx !== null) {
       e.preventDefault();
-      const targetTab = LAB_TABS[nextIdx];
-      onTabChange(targetTab.id);
-      tabRefs.current[nextIdx]?.focus();
+      onTabChange(MAIN_TABS[nextIdx].id);
+      mainTabRefs.current[nextIdx]?.focus();
     }
   };
 
-  const readOnlyCount =
-    catalog?.tools.filter((t) => t.category === "read_only").length ?? 0;
-  const controlCount =
-    catalog?.tools.filter((t) => t.category !== "read_only").length ?? 0;
-  const externalTraceCount = traces.filter(
-    (t) => t.source === "external_mcp_client"
-  ).length;
+  const handleConsoleTabKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    idx: number
+  ) => {
+    const ids: Array<"response" | "traces"> = ["response", "traces"];
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const nextIdx = (idx + 1) % ids.length;
+      setConsoleTab(ids[nextIdx]);
+      consoleTabRefs.current[nextIdx]?.focus();
+    }
+  };
+
+  const queryNorm = searchQuery.trim().toLowerCase();
+  const filteredTools = useMemo(
+    () =>
+      (catalog?.tools || []).filter(
+        (t) =>
+          !queryNorm ||
+          t.name.toLowerCase().includes(queryNorm) ||
+          t.title.toLowerCase().includes(queryNorm)
+      ),
+    [catalog?.tools, queryNorm]
+  );
+  const filteredResources = useMemo(
+    () =>
+      (catalog?.resources || []).filter(
+        (r) =>
+          !queryNorm ||
+          r.uri.toLowerCase().includes(queryNorm) ||
+          r.title.toLowerCase().includes(queryNorm)
+      ),
+    [catalog?.resources, queryNorm]
+  );
+  const filteredPrompts = useMemo(
+    () =>
+      (catalog?.prompts || []).filter(
+        (p) =>
+          !queryNorm ||
+          p.name.toLowerCase().includes(queryNorm) ||
+          p.title.toLowerCase().includes(queryNorm)
+      ),
+    [catalog?.prompts, queryNorm]
+  );
 
   const activeTool =
-    catalog?.tools.find((t) => t.name === selectedToolName) || catalog?.tools[0];
+    catalog?.tools.find((t) => t.name === selectedKey) || catalog?.tools[0] || null;
   const activeResource =
-    catalog?.resources.find((r) => r.uri === selectedResourceUri) ||
-    catalog?.resources[0];
+    catalog?.resources.find((r) => r.uri === selectedKey) ||
+    catalog?.resources[0] ||
+    null;
   const activePrompt =
-    catalog?.prompts.find((p) => p.name === selectedPromptName) ||
-    catalog?.prompts[0];
+    catalog?.prompts.find((p) => p.name === selectedKey) ||
+    catalog?.prompts[0] ||
+    null;
 
-  const generatedConfigJson = React.useMemo(() => {
+  const generatedConfigJson = useMemo(() => {
     if (!catalog) return "{}";
     const baseObj =
       configMode === "uv"
@@ -398,59 +506,76 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
     return JSON.stringify(cloned, null, 2);
   }, [catalog, configMode, targetEnvPort]);
 
-  const activeArchInfo = ARCH_NODE_INFO[selectedArchNode];
+  const activeJsonRpcRequest = useMemo(() => {
+    if (!activeTool) return "{}";
+    return JSON.stringify(
+      {
+        jsonrpc: "2.0",
+        id: "preview",
+        method: "tools/call",
+        params: { name: activeTool.name, arguments: formArgs },
+      },
+      null,
+      2
+    );
+  }, [activeTool, formArgs]);
+
+  const consoleJsonText = useMemo(() => {
+    if (!simResult) return "";
+    return JSON.stringify(simResult.jsonrpc_response, null, 2);
+  }, [simResult]);
+
+  const externalCount = traces.filter(
+    (t) => t.source === "external_mcp_client"
+  ).length;
+  const serverHostPort = catalog?.server.base_url.replace("http://", "") || "127.0.0.1:8090";
 
   return (
     <section className="hf-mcp-lab" aria-labelledby={`${baseId}-heading`}>
-      <header className="hf-screen-header hf-mcp-header">
-        <div>
-          <div className="hf-mcp-eyebrow">
-            <span>Model Context Protocol · Local stdio</span>
-            <span className="hf-mcp-pill-ok">
-              v{catalog?.server.version || appVersion}
-            </span>
-          </div>
-          <h1 id={`${baseId}-heading`} className="hf-display-title">
+      {/* COMPACT 1-LINE HEADER */}
+      <header className="hf-mcp-topbar">
+        <div className="hf-mcp-topbar-left">
+          <h1 id={`${baseId}-heading`} className="hf-mcp-title">
             MCP Lab
           </h1>
-          <p className="hf-mcp-subtitle">
-            Laboratório visual para operar, simular e inspecionar em tempo real como IDEs e LLMs
-            conversam com o Agents Swarm via MCP local.
-          </p>
+          <span className="hf-mcp-status-pill" title="Transporte local stdio ativo">
+            <span className="hf-mcp-dot" aria-hidden="true" />
+            stdio · {serverHostPort}
+          </span>
+          <span className="hf-mcp-ver-pill">
+            v{catalog?.server.version || appVersion}
+          </span>
         </div>
 
-        <div className="hf-mcp-kpis">
-          <div className="hf-mcp-kpi">
-            <span className="hf-mcp-kpi-label">Resources</span>
-            <strong className="hf-mcp-kpi-value">
-              {catalog?.resources.length ?? 5}
-            </strong>
-          </div>
-          <div className="hf-mcp-kpi">
-            <span className="hf-mcp-kpi-label">Tools (Read / Control)</span>
-            <strong className="hf-mcp-kpi-value">
-              {readOnlyCount} / {controlCount}
-            </strong>
-          </div>
-          <div className="hf-mcp-kpi">
-            <span className="hf-mcp-kpi-label">Chamadas Externas</span>
-            <strong className="hf-mcp-kpi-value">{externalTraceCount}</strong>
-          </div>
+        <div className="hf-mcp-topbar-actions">
+          <button
+            type="button"
+            className="hf-mcp-action-pill is-warn"
+            onClick={() => onTabChange("setup")}
+          >
+            <span aria-hidden="true">🛡</span>
+            <span>{catalog?.blocked_routes.length ?? 4} Rotas Bloqueadas</span>
+          </button>
+          <button
+            type="button"
+            className="hf-mcp-action-pill is-primary"
+            onClick={() => onTabChange("setup")}
+          >
+            <span aria-hidden="true">&lt;/&gt;</span>
+            <span>Conectar IDE</span>
+          </button>
         </div>
       </header>
 
-      <div
-        className="hf-mcp-tablist"
-        role="tablist"
-        aria-label="Seções do MCP Lab"
-      >
-        {LAB_TABS.map((tab, idx) => {
+      {/* MAIN TABS (2 CLEAN MODES) */}
+      <div className="hf-mcp-tablist" role="tablist" aria-label="Modos do MCP Lab">
+        {MAIN_TABS.map((tab, idx) => {
           const isSelected = activeTab === tab.id;
           return (
             <button
               key={tab.id}
               ref={(el) => {
-                tabRefs.current[idx] = el;
+                mainTabRefs.current[idx] = el;
               }}
               type="button"
               role="tab"
@@ -459,11 +584,11 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
               tabIndex={isSelected ? 0 : -1}
               className="hf-mcp-tab"
               onClick={() => onTabChange(tab.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              onKeyDown={(e) => handleMainTabKeyDown(e, idx)}
             >
               {tab.label}
-              {tab.id === "traces" && traces.length > 0 && (
-                <span className="hf-mcp-tab-count">{traces.length}</span>
+              {tab.id === "workbench" && externalCount > 0 && (
+                <span className="hf-mcp-tab-count">{externalCount} ext</span>
               )}
             </button>
           );
@@ -472,542 +597,630 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
 
       {catalogError && (
         <div className="hf-mcp-alert" role="alert">
-          Não foi possível carregar `/api/mcp/catalog`: {catalogError}
+          Erro ao carregar `/api/mcp/catalog`: {catalogError}
         </div>
       )}
 
       {loadingCatalog && !catalog ? (
-        <div className="hf-mcp-card">Carregando catálogo MCP...</div>
+        <div className="hf-mcp-card">Carregando MCP Workbench...</div>
       ) : (
         <>
-          {/* TAB 1: ARQUITETURA */}
+          {/* TAB 1: WORKBENCH UNIFICADO */}
           <div
             role="tabpanel"
-            id={`${baseId}-panel-overview`}
-            aria-labelledby={`${baseId}-tab-overview`}
-            hidden={activeTab !== "overview"}
-            tabIndex={activeTab === "overview" ? 0 : undefined}
+            id={`${baseId}-panel-workbench`}
+            aria-labelledby={`${baseId}-tab-workbench`}
+            hidden={activeTab !== "workbench"}
+            tabIndex={activeTab === "workbench" ? 0 : undefined}
           >
             <div className="hf-mcp-panel-inner">
-              <div className="hf-mcp-card">
-                <h2 className="hf-mcp-h2">
-                  Mapa Vivo da Arquitetura (Clique em cada etapa para aprender)
-                </h2>
-                <p className="hf-mcp-muted">
-                  O servidor MCP local roda sem Docker e sem abrir portas externas. Ele traduz
-                  chamadas JSON-RPC (`stdio`) de uma IDE/LLM para a API HTTP local do enxame.
-                </p>
-
-                <div className="hf-mcp-arch-flow">
+              {/* COMPACT LIVE SVG PIPELINE STRIP */}
+              <div className="hf-mcp-pipeline-strip">
+                <div className="hf-mcp-pipeline-nodes">
                   {(
                     [
-                      { id: "client", title: "Cliente MCP", sub: "Antigravity / Claude / Cursor" },
-                      { id: "mcp", title: "agents-swarm-mcp", sub: "stdio JSON-RPC · Guardrails" },
-                      { id: "fastapi", title: "FastAPI Local", sub: catalog?.server.base_url || "http://127.0.0.1:8090" },
-                      { id: "honeycomb", title: "Honeycomb + Queen", sub: "SQLite WAL & Scouts" },
-                    ] as Array<{ id: ArchNodeId; title: string; sub: string }>
-                  ).map((node, i) => (
+                      {
+                        id: "client",
+                        icon: "💻",
+                        label: "Cliente LLM / IDE",
+                        sub: "Claude · Cursor · AGY",
+                      },
+                      {
+                        id: "mcp",
+                        icon: "⚡",
+                        label: "agents-swarm-mcp",
+                        sub: "stdio · compact · guard",
+                      },
+                      {
+                        id: "fastapi",
+                        icon: "🌐",
+                        label: "FastAPI Local",
+                        sub: serverHostPort,
+                      },
+                      {
+                        id: "honeycomb",
+                        icon: "🐝",
+                        label: "Honeycomb + Queen",
+                        sub: "SQLite WAL · Scouts",
+                      },
+                    ] as Array<{
+                      id: ArchNodeId;
+                      icon: string;
+                      label: string;
+                      sub: string;
+                    }>
+                  ).map((node, idx) => (
                     <React.Fragment key={node.id}>
                       <button
                         type="button"
-                        className={`hf-mcp-arch-node ${
-                          selectedArchNode === node.id ? "is-selected" : ""
-                        }`}
-                        aria-pressed={selectedArchNode === node.id}
-                        onClick={() => setSelectedArchNode(node.id)}
+                        className={`hf-mcp-pipe-node ${
+                          activeArchNode === node.id ? "is-selected" : ""
+                        } ${packetPulse ? "is-pulsing" : ""}`}
+                        aria-pressed={activeArchNode === node.id}
+                        onClick={() =>
+                          setActiveArchNode((prev) =>
+                            prev === node.id ? null : node.id
+                          )
+                        }
                       >
-                        <span className="hf-mcp-arch-title">{node.title}</span>
-                        <span className="hf-mcp-arch-sub">{node.sub}</span>
-                      </button>
-                      {i < 3 && (
-                        <span className="hf-mcp-arch-arrow" aria-hidden="true">
-                          →
+                        <span className="hf-mcp-pipe-icon" aria-hidden="true">
+                          {node.icon}
                         </span>
+                        <span className="hf-mcp-pipe-text">
+                          <strong>{node.label}</strong>
+                          <span>{node.sub}</span>
+                        </span>
+                      </button>
+
+                      {idx < 3 && (
+                        <svg
+                          className={`hf-mcp-pipe-wire ${
+                            packetPulse ? "is-pulsing" : ""
+                          }`}
+                          viewBox="0 0 48 16"
+                          aria-hidden="true"
+                        >
+                          <line
+                            x1="2"
+                            y1="8"
+                            x2="42"
+                            y2="8"
+                            className="hf-mcp-wire-line"
+                          />
+                          <polygon points="39,4 47,8 39,12" className="hf-mcp-wire-arrow" />
+                          <circle cx="6" cy="8" r="3" className="hf-mcp-wire-packet" />
+                        </svg>
                       )}
                     </React.Fragment>
                   ))}
                 </div>
 
-                <div className="hf-mcp-detail-box">
-                  <h3 className="hf-mcp-h3">{activeArchInfo.title}</h3>
-                  <div className="hf-mcp-detail-sub">{activeArchInfo.subtitle}</div>
-                  <p className="hf-mcp-detail-body">{activeArchInfo.explanation}</p>
-                </div>
+                {activeArchNode && (
+                  <div className="hf-mcp-pipe-caption">
+                    <span>{ARCH_NOTES[activeArchNode]}</span>
+                    <button
+                      type="button"
+                      className="hf-mcp-pipe-close"
+                      aria-label="Fechar explicação do nó"
+                      onClick={() => setActiveArchNode(null)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
               </div>
 
-              <div className="hf-mcp-grid-2">
-                <div className="hf-mcp-card">
-                  <h2 className="hf-mcp-h2">O que você consolida na prática</h2>
-                  <ul className="hf-mcp-list">
-                    <li>
-                      <strong>Resources vs. Tools vs. Prompts:</strong> contexto passivo, ações
-                      executáveis e roteiros reutilizáveis.
-                    </li>
-                    <li>
-                      <strong>Compactação de Contexto:</strong> por que o MCP resume{" "}
-                      <code>HiveSnapshot</code> e <code>DiagnosticReport</code> antes de enviar à LLM.
-                    </li>
-                    <li>
-                      <strong>Indirect Prompt Injection:</strong> isolamento de respostas externas
-                      dos alvos em envelopes <code>untrusted_external_data</code>.
-                    </li>
-                    <li>
-                      <strong>Separação de Privilégios:</strong> leitura livre + controle leve
-                      limitado, mantendo rotas destrutivas fora do MCP.
-                    </li>
-                  </ul>
-                </div>
+              {/* 3-COLUMN WORKBENCH */}
+              <div className="hf-mcp-workbench-grid">
+                {/* COLUMN 1: EXPLORER */}
+                <aside className="hf-mcp-col hf-mcp-explorer" aria-label="Explorador MCP">
+                  <div className="hf-mcp-col-head">
+                    <h2 className="hf-mcp-col-title">Explorador</h2>
+                    <span className="hf-mcp-count-badge">
+                      {(catalog?.tools.length ?? 0) +
+                        (catalog?.resources.length ?? 0) +
+                        (catalog?.prompts.length ?? 0)}
+                    </span>
+                  </div>
 
-                <div className="hf-mcp-card">
-                  <h2 className="hf-mcp-h2">Primeiros Passos Recomendados</h2>
-                  <ol className="hf-mcp-list">
-                    <li>
-                      Explore a aba <strong>Anatomia &amp; Catálogo</strong> para ver os schemas reais.
-                    </li>
-                    <li>
-                      Rode uma chamada na aba <strong>Simulador LLM</strong> para ver o JSON-RPC real.
-                    </li>
-                    <li>
-                      Copie a configuração na aba <strong>Conectar &amp; Segurança</strong> e plugue no
-                      Claude/Cursor/Antigravity.
-                    </li>
-                    <li>
-                      Converse com o cliente externo e observe as chamadas aparecerem ao vivo no{" "}
-                      <strong>Raio-X Ao Vivo</strong>.
-                    </li>
-                  </ol>
-                </div>
-              </div>
-            </div>
-          </div>
+                  <label className="visually-hidden" htmlFor={`${baseId}-search`}>
+                    Filtrar primitivas MCP
+                  </label>
+                  <input
+                    id={`${baseId}-search`}
+                    type="search"
+                    className="hf-mcp-search"
+                    placeholder="Buscar tool, resource..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
 
-          {/* TAB 2: ANATOMIA & CATÁLOGO */}
-          <div
-            role="tabpanel"
-            id={`${baseId}-panel-catalog`}
-            aria-labelledby={`${baseId}-tab-catalog`}
-            hidden={activeTab !== "catalog"}
-            tabIndex={activeTab === "catalog" ? 0 : undefined}
-          >
-            <div className="hf-mcp-panel-inner">
-              <div className="hf-mcp-filter-row">
-                {(
-                  [
-                    { id: "all", label: "Tudo" },
-                    { id: "tools", label: `Tools (${catalog?.tools.length ?? 0})` },
-                    { id: "resources", label: `Resources (${catalog?.resources.length ?? 0})` },
-                    { id: "prompts", label: `Prompts (${catalog?.prompts.length ?? 0})` },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`hf-chip ${primitiveFilter === item.id ? "is-active" : ""}`}
-                    aria-pressed={primitiveFilter === item.id}
-                    onClick={() => setPrimitiveFilter(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="hf-mcp-grid-catalog">
-                <div className="hf-mcp-card hf-mcp-list-col">
-                  {(primitiveFilter === "all" || primitiveFilter === "tools") && (
-                    <div className="hf-mcp-group">
-                      <h2 className="hf-mcp-h2">Tools (Ações que a LLM invoca)</h2>
-                      <div className="hf-mcp-items">
-                        {catalog?.tools.map((tool) => {
-                          const active =
-                            selectedKind === "tool" && selectedToolName === tool.name;
+                  <div className="hf-mcp-explorer-scroll">
+                    {filteredTools.length > 0 && (
+                      <div className="hf-mcp-group">
+                        <div className="hf-mcp-group-label">
+                          Tools ({filteredTools.length})
+                        </div>
+                        {filteredTools.map((tool) => {
+                          const isSelected =
+                            selectedKind === "tool" && selectedKey === tool.name;
                           return (
                             <button
                               key={tool.name}
                               type="button"
-                              className={`hf-mcp-item-btn ${active ? "is-selected" : ""}`}
-                              onClick={() => {
-                                setSelectedKind("tool");
-                                setSelectedToolName(tool.name);
-                              }}
+                              className={`hf-mcp-nav-item ${
+                                isSelected ? "is-selected" : ""
+                              }`}
+                              onClick={() => selectTool(tool)}
                             >
-                              <span className="hf-mcp-item-top">
-                                <code>{tool.name}</code>
-                                <span
-                                  className={`hf-mcp-badge ${
-                                    tool.read_only_hint ? "is-read" : "is-action"
-                                  }`}
-                                >
-                                  {tool.read_only_hint ? "READ-ONLY" : "AÇÃO LEVE"}
-                                </span>
+                              <code className="hf-mcp-nav-name">{tool.name}</code>
+                              <span
+                                className={`hf-mcp-micro-badge ${
+                                  tool.read_only_hint ? "is-read" : "is-action"
+                                }`}
+                              >
+                                {tool.read_only_hint ? "READ" : "AÇÃO"}
                               </span>
-                              <span className="hf-mcp-item-desc">{tool.title}</span>
                             </button>
                           );
                         })}
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {(primitiveFilter === "all" || primitiveFilter === "resources") && (
-                    <div className="hf-mcp-group">
-                      <h2 className="hf-mcp-h2">Resources (Contexto Passivo)</h2>
-                      <div className="hf-mcp-items">
-                        {catalog?.resources.map((res) => {
-                          const active =
-                            selectedKind === "resource" &&
-                            selectedResourceUri === res.uri;
+                    {filteredResources.length > 0 && (
+                      <div className="hf-mcp-group">
+                        <div className="hf-mcp-group-label">
+                          Resources ({filteredResources.length})
+                        </div>
+                        {filteredResources.map((res) => {
+                          const isSelected =
+                            selectedKind === "resource" && selectedKey === res.uri;
                           return (
                             <button
                               key={res.uri}
                               type="button"
-                              className={`hf-mcp-item-btn ${active ? "is-selected" : ""}`}
-                              onClick={() => {
-                                setSelectedKind("resource");
-                                setSelectedResourceUri(res.uri);
-                              }}
+                              className={`hf-mcp-nav-item ${
+                                isSelected ? "is-selected" : ""
+                              }`}
+                              onClick={() => selectResource(res)}
                             >
-                              <span className="hf-mcp-item-top">
-                                <code>{res.uri}</code>
-                                <span className="hf-mcp-badge is-resource">RESOURCE</span>
-                              </span>
-                              <span className="hf-mcp-item-desc">{res.title}</span>
+                              <code className="hf-mcp-nav-name">{res.uri}</code>
+                              <span className="hf-mcp-micro-badge is-uri">URI</span>
                             </button>
                           );
                         })}
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {(primitiveFilter === "all" || primitiveFilter === "prompts") && (
-                    <div className="hf-mcp-group">
-                      <h2 className="hf-mcp-h2">Prompts (Roteiros Prontos)</h2>
-                      <div className="hf-mcp-items">
-                        {catalog?.prompts.map((pr) => {
-                          const active =
-                            selectedKind === "prompt" && selectedPromptName === pr.name;
+                    {filteredPrompts.length > 0 && (
+                      <div className="hf-mcp-group">
+                        <div className="hf-mcp-group-label">
+                          Prompts ({filteredPrompts.length})
+                        </div>
+                        {filteredPrompts.map((pr) => {
+                          const isSelected =
+                            selectedKind === "prompt" && selectedKey === pr.name;
                           return (
                             <button
                               key={pr.name}
                               type="button"
-                              className={`hf-mcp-item-btn ${active ? "is-selected" : ""}`}
-                              onClick={() => {
-                                setSelectedKind("prompt");
-                                setSelectedPromptName(pr.name);
-                              }}
+                              className={`hf-mcp-nav-item ${
+                                isSelected ? "is-selected" : ""
+                              }`}
+                              onClick={() => selectPrompt(pr)}
                             >
-                              <span className="hf-mcp-item-top">
-                                <code>/{pr.name}</code>
-                                <span className="hf-mcp-badge is-prompt">PROMPT</span>
+                              <code className="hf-mcp-nav-name">/{pr.name}</code>
+                              <span className="hf-mcp-micro-badge is-prompt">
+                                PROMPT
                               </span>
-                              <span className="hf-mcp-item-desc">{pr.title}</span>
                             </button>
                           );
                         })}
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
+                </aside>
 
-                <div className="hf-mcp-card hf-mcp-inspector-col">
+                {/* COLUMN 2: INSPECTOR & RUNNER */}
+                <div className="hf-mcp-col hf-mcp-runner">
                   {selectedKind === "tool" && activeTool && (
-                    <>
-                      <div className="hf-mcp-inspector-head">
-                        <h2 className="hf-mcp-h2">
-                          <code>{activeTool.name}</code>
-                        </h2>
-                        <span
-                          className={`hf-mcp-badge ${
-                            activeTool.read_only_hint ? "is-read" : "is-action"
+                    <form
+                      className="hf-mcp-runner-form"
+                      onSubmit={handleSubmitRunner}
+                    >
+                      <div className="hf-mcp-runner-head">
+                        <div>
+                          <div className="hf-mcp-runner-badges">
+                            <span
+                              className={`hf-mcp-badge ${
+                                activeTool.read_only_hint ? "is-read" : "is-action"
+                              }`}
+                            >
+                              {activeTool.read_only_hint ? "READ-ONLY" : "AÇÃO LEVE"}
+                            </span>
+                            <code className="hf-mcp-route-tag">
+                              {activeTool.backend_method} {activeTool.backend_route}
+                            </code>
+                          </div>
+                          <h2 className="hf-mcp-runner-title">
+                            <code>{activeTool.name}</code>
+                          </h2>
+                        </div>
+
+                        <button
+                          type="button"
+                          className={`hf-mcp-mode-toggle ${
+                            rawJsonMode ? "is-active" : ""
                           }`}
+                          aria-pressed={rawJsonMode}
+                          onClick={() => {
+                            if (!rawJsonMode) {
+                              setRawArgsText(JSON.stringify(formArgs, null, 2));
+                            } else {
+                              try {
+                                const parsed = JSON.parse(rawArgsText || "{}");
+                                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                                  setFormArgs(parsed as Record<string, unknown>);
+                                }
+                              } catch {
+                                // Keep previous formArgs if raw JSON invalid
+                              }
+                            }
+                            setRawJsonMode((v) => !v);
+                          }}
                         >
-                          {activeTool.read_only_hint ? "READ-ONLY" : "AÇÃO LEVE"}
-                        </span>
+                          {rawJsonMode ? "Campos Visuais" : "{ } Raw JSON"}
+                        </button>
                       </div>
-                      <p>{activeTool.description}</p>
-                      <div className="hf-mcp-note-box">
-                        <strong>Por que existe / Conceito MCP:</strong>{" "}
-                        {activeTool.learning_note_pt}
+
+                      <p className="hf-mcp-one-liner">{activeTool.learning_note_pt}</p>
+
+                      {rawJsonMode ? (
+                        <div className="hf-field-group">
+                          <label
+                            className="hf-field-label"
+                            htmlFor={`${baseId}-raw-args`}
+                          >
+                            Argumentos JSON
+                          </label>
+                          <textarea
+                            id={`${baseId}-raw-args`}
+                            className="hf-clean-input hf-mcp-textarea"
+                            rows={6}
+                            value={rawArgsText}
+                            onChange={(e) => setRawArgsText(e.target.value)}
+                          />
+                        </div>
+                      ) : (
+                        <div className="hf-mcp-schema-fields">
+                          {Object.keys(activeTool.input_schema?.properties || {})
+                            .length === 0 ? (
+                            <div className="hf-mcp-no-args">
+                              Sem parâmetros obrigatórios — pronta para executar.
+                            </div>
+                          ) : (
+                            Object.entries(
+                              activeTool.input_schema?.properties || {}
+                            ).map(([propKey, propDef]) => {
+                              const inputId = `${baseId}-arg-${propKey}`;
+                              const val = formArgs[propKey];
+                              const isGardenField =
+                                propKey === "garden_target_id" ||
+                                propKey === "garden_id";
+
+                              if (isGardenField && knownGardens.length > 0) {
+                                return (
+                                  <div key={propKey} className="hf-field-group">
+                                    <label className="hf-field-label" htmlFor={inputId}>
+                                      {propKey}
+                                    </label>
+                                    <select
+                                      id={inputId}
+                                      className="hf-clean-input"
+                                      value={String(val ?? "")}
+                                      onChange={(e) =>
+                                        setFormArgs((prev) => ({
+                                          ...prev,
+                                          [propKey]: e.target.value,
+                                        }))
+                                      }
+                                    >
+                                      {knownGardens.map((g) => {
+                                        const optVal =
+                                          propKey === "garden_id"
+                                            ? g.garden_id
+                                            : g.garden_target_id;
+                                        return (
+                                          <option key={`${g.garden_id}-${optVal}`} value={optVal}>
+                                            {g.name} ({optVal})
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  </div>
+                                );
+                              }
+
+                              if (
+                                propDef.type === "integer" ||
+                                propDef.type === "number"
+                              ) {
+                                return (
+                                  <div key={propKey} className="hf-field-group">
+                                    <label className="hf-field-label" htmlFor={inputId}>
+                                      {propKey}
+                                      {propDef.minimum !== undefined &&
+                                        propDef.maximum !== undefined && (
+                                          <span className="hf-mcp-range-hint">
+                                            {" "}
+                                            ({propDef.minimum}–{propDef.maximum})
+                                          </span>
+                                        )}
+                                    </label>
+                                    <input
+                                      id={inputId}
+                                      type="number"
+                                      className="hf-clean-input"
+                                      min={propDef.minimum}
+                                      max={propDef.maximum}
+                                      value={String(val ?? propDef.default ?? "")}
+                                      onChange={(e) => {
+                                        const num = Number(e.target.value);
+                                        setFormArgs((prev) => ({
+                                          ...prev,
+                                          [propKey]: Number.isNaN(num) ? 0 : num,
+                                        }));
+                                      }}
+                                    />
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div key={propKey} className="hf-field-group">
+                                  <label className="hf-field-label" htmlFor={inputId}>
+                                    {propKey}
+                                  </label>
+                                  <input
+                                    id={inputId}
+                                    type="text"
+                                    className="hf-clean-input"
+                                    value={String(val ?? propDef.default ?? "")}
+                                    onChange={(e) =>
+                                      setFormArgs((prev) => ({
+                                        ...prev,
+                                        [propKey]: e.target.value,
+                                      }))
+                                    }
+                                  />
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+
+                      <div className="hf-mcp-runner-cta">
+                        <button
+                          type="submit"
+                          className="hf-cta-btn"
+                          disabled={simRunning}
+                        >
+                          {simRunning ? "Executando..." : "▶ Executar como LLM"}
+                        </button>
                       </div>
-                      <div className="hf-mcp-meta-row">
-                        <span>
-                          <strong>Rota FastAPI:</strong>{" "}
+
+                      {simError && (
+                        <div className="hf-mcp-alert" role="alert">
+                          {simError}
+                        </div>
+                      )}
+
+                      <details className="hf-mcp-details">
+                        <summary>Ver JSON-RPC Request &amp; Input Schema</summary>
+                        <pre className="hf-mcp-pre hf-mcp-pre-compact">
+                          <code>{activeJsonRpcRequest}</code>
+                        </pre>
+                        <pre className="hf-mcp-pre hf-mcp-pre-compact">
                           <code>
-                            {activeTool.backend_method} {activeTool.backend_route}
+                            {JSON.stringify(activeTool.input_schema, null, 2)}
                           </code>
-                        </span>
-                        <span>
-                          <strong>Idempotente:</strong>{" "}
-                          {activeTool.idempotent_hint ? "Sim" : "Não"}
-                        </span>
+                        </pre>
+                      </details>
+
+                      <div className="hf-mcp-guardrail-strip">
+                        <span>✓ Compactado para LLM</span>
+                        <span>✓ Segredos mascarados</span>
+                        {!activeTool.read_only_hint && (
+                          <span>✓ Limites clamped</span>
+                        )}
                       </div>
-                      <h3 className="hf-mcp-h3">Input Schema (o que a LLM enxerga)</h3>
-                      <pre className="hf-mcp-pre">
-                        <code>{JSON.stringify(activeTool.input_schema, null, 2)}</code>
-                      </pre>
-                      <button
-                        type="button"
-                        className="hf-cta-btn"
-                        onClick={() => {
-                          handleSelectSimTool(activeTool.name);
-                          onTabChange("simulator");
-                        }}
-                      >
-                        Abrir no Simulador LLM →
-                      </button>
-                    </>
+                    </form>
                   )}
 
                   {selectedKind === "resource" && activeResource && (
-                    <>
-                      <div className="hf-mcp-inspector-head">
-                        <h2 className="hf-mcp-h2">
-                          <code>{activeResource.uri}</code>
-                        </h2>
+                    <div className="hf-mcp-runner-form">
+                      <div className="hf-mcp-runner-badges">
                         <span className="hf-mcp-badge is-resource">RESOURCE</span>
+                        <code className="hf-mcp-route-tag">
+                          {activeResource.backend_route}
+                        </code>
                       </div>
-                      <p>{activeResource.description}</p>
-                      <div className="hf-mcp-note-box">
-                        <strong>Conceito MCP:</strong> {activeResource.learning_note_pt}
-                      </div>
-                      <div className="hf-mcp-meta-row">
-                        <span>
-                          <strong>Rota FastAPI:</strong>{" "}
-                          <code>{activeResource.backend_route}</code>
-                        </span>
+                      <h2 className="hf-mcp-runner-title">
+                        <code>{activeResource.uri}</code>
+                      </h2>
+                      <p className="hf-mcp-one-liner">
+                        {activeResource.learning_note_pt}
+                      </p>
+                      <div className="hf-mcp-detail-kv">
                         <span>
                           <strong>MIME:</strong> <code>{activeResource.mime_type}</code>
                         </span>
+                        <span>
+                          <strong>Nome:</strong> <code>{activeResource.name}</code>
+                        </span>
                       </div>
-                    </>
+                      <div className="hf-mcp-guardrail-strip">
+                        <span>✓ Leitura passiva (sem efeitos colaterais)</span>
+                      </div>
+                    </div>
                   )}
 
                   {selectedKind === "prompt" && activePrompt && (
-                    <>
-                      <div className="hf-mcp-inspector-head">
-                        <h2 className="hf-mcp-h2">
-                          <code>/{activePrompt.name}</code>
-                        </h2>
+                    <div className="hf-mcp-runner-form">
+                      <div className="hf-mcp-runner-badges">
                         <span className="hf-mcp-badge is-prompt">PROMPT</span>
                       </div>
-                      <p>{activePrompt.description}</p>
-                      <div className="hf-mcp-note-box">
-                        <strong>Conceito MCP:</strong> {activePrompt.learning_note_pt}
-                      </div>
-                      <h3 className="hf-mcp-h3">Argumentos</h3>
-                      <pre className="hf-mcp-pre">
-                        <code>{JSON.stringify(activePrompt.arguments, null, 2)}</code>
+                      <h2 className="hf-mcp-runner-title">
+                        <code>/{activePrompt.name}</code>
+                      </h2>
+                      <p className="hf-mcp-one-liner">
+                        {activePrompt.learning_note_pt}
+                      </p>
+                      <pre className="hf-mcp-pre hf-mcp-pre-compact">
+                        <code>
+                          {JSON.stringify(activePrompt.arguments, null, 2)}
+                        </code>
                       </pre>
-                    </>
+                    </div>
                   )}
                 </div>
-              </div>
-            </div>
-          </div>
 
-          {/* TAB 3: SIMULADOR LLM */}
-          <div
-            role="tabpanel"
-            id={`${baseId}-panel-simulator`}
-            aria-labelledby={`${baseId}-tab-simulator`}
-            hidden={activeTab !== "simulator"}
-            tabIndex={activeTab === "simulator" ? 0 : undefined}
-          >
-            <div className="hf-mcp-panel-inner">
-              <form className="hf-mcp-card" onSubmit={(e) => void handleRunSimulation(e)}>
-                <h2 className="hf-mcp-h2">Simulador: Executar Tool como uma LLM</h2>
-                <p className="hf-mcp-muted">
-                  Executa a mesma camada de validação, compactação e sanitização do{" "}
-                  <code>agents-swarm-mcp</code> contra o servidor local em execução.
-                </p>
-
-                <div className="hf-mcp-sim-form">
-                  <div className="hf-field-group">
-                    <label className="hf-field-label" htmlFor={`${baseId}-sim-tool`}>
-                      Tool MCP
-                    </label>
-                    <select
-                      id={`${baseId}-sim-tool`}
-                      className="hf-clean-input"
-                      value={simToolName}
-                      onChange={(e) => handleSelectSimTool(e.target.value)}
+                {/* COLUMN 3: DARK STUDIO CONSOLE */}
+                <div className="hf-mcp-col hf-mcp-console">
+                  <div className="hf-mcp-console-head">
+                    <div
+                      className="hf-mcp-console-tabs"
+                      role="tablist"
+                      aria-label="Saída do Console MCP"
                     >
-                      {catalog?.tools.map((t) => (
-                        <option key={t.name} value={t.name}>
-                          {t.name} ({t.read_only_hint ? "Read-Only" : "Ação Leve"})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="hf-field-group">
-                    <label className="hf-field-label" htmlFor={`${baseId}-sim-args`}>
-                      Argumentos JSON (<code>params.arguments</code>)
-                    </label>
-                    <textarea
-                      id={`${baseId}-sim-args`}
-                      className="hf-clean-input hf-mcp-textarea"
-                      rows={4}
-                      value={simArgsText}
-                      onChange={(e) => setSimArgsText(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="hf-mcp-sim-actions">
-                  <button
-                    type="submit"
-                    className="hf-cta-btn"
-                    disabled={simRunning}
-                  >
-                    {simRunning ? "Executando..." : "Executar Tool MCP"}
-                  </button>
-                  {simResult && (
-                    <span className="hf-mcp-sim-stats">
-                      <strong>{simResult.latency_ms} ms</strong> ·{" "}
-                      <strong>{simResult.compacted_bytes} bytes</strong> · ~
-                      <strong>{simResult.estimated_tokens} tokens</strong>
-                    </span>
-                  )}
-                </div>
-
-                {simError && (
-                  <div className="hf-mcp-alert" role="alert">
-                    {simError}
-                  </div>
-                )}
-              </form>
-
-              {simResult && (
-                <div className="hf-mcp-grid-2">
-                  <div className="hf-mcp-card">
-                    <div className="hf-mcp-code-head">
-                      <h3 className="hf-mcp-h3">JSON-RPC Request (IDE → MCP)</h3>
-                      <CopyTextButton
-                        text={JSON.stringify(simResult.jsonrpc_request, null, 2)}
-                        label="Copiar"
-                        ariaLabel="Copiar JSON-RPC Request"
-                      />
+                      <button
+                        ref={(el) => {
+                          consoleTabRefs.current[0] = el;
+                        }}
+                        type="button"
+                        role="tab"
+                        id={`${baseId}-ctab-response`}
+                        aria-selected={consoleTab === "response"}
+                        tabIndex={consoleTab === "response" ? 0 : -1}
+                        className="hf-mcp-console-tab"
+                        onClick={() => setConsoleTab("response")}
+                        onKeyDown={(e) => handleConsoleTabKeyDown(e, 0)}
+                      >
+                        Response
+                      </button>
+                      <button
+                        ref={(el) => {
+                          consoleTabRefs.current[1] = el;
+                        }}
+                        type="button"
+                        role="tab"
+                        id={`${baseId}-ctab-traces`}
+                        aria-selected={consoleTab === "traces"}
+                        tabIndex={consoleTab === "traces" ? 0 : -1}
+                        className="hf-mcp-console-tab"
+                        onClick={() => setConsoleTab("traces")}
+                        onKeyDown={(e) => handleConsoleTabKeyDown(e, 1)}
+                      >
+                        Raio-X ({traces.length})
+                      </button>
                     </div>
-                    <pre className="hf-mcp-pre">
-                      <code>
-                        {JSON.stringify(simResult.jsonrpc_request, null, 2)}
-                      </code>
-                    </pre>
-                    <div className="hf-mcp-note-box">
-                      <strong>Nota didática:</strong> {simResult.tool.learning_note_pt}
-                    </div>
-                  </div>
 
-                  <div className="hf-mcp-card">
-                    <div className="hf-mcp-code-head">
-                      <h3 className="hf-mcp-h3">JSON-RPC Response (MCP → LLM)</h3>
+                    {consoleTab === "response" && simResult && (
                       <CopyTextButton
-                        text={JSON.stringify(simResult.jsonrpc_response, null, 2)}
+                        text={consoleJsonText}
                         label="Copiar"
                         ariaLabel="Copiar JSON-RPC Response"
+                        dark
                       />
-                    </div>
-                    <pre className="hf-mcp-pre hf-mcp-pre-tall">
-                      <code>
-                        {JSON.stringify(simResult.jsonrpc_response, null, 2)}
-                      </code>
-                    </pre>
+                    )}
+                    {consoleTab === "traces" && (
+                      <button
+                        type="button"
+                        className="hf-mcp-dark-refresh"
+                        onClick={() => void fetchTraces()}
+                      >
+                        Atualizar
+                      </button>
+                    )}
                   </div>
-                </div>
-              )}
-            </div>
-          </div>
 
-          {/* TAB 4: RAIO-X AO VIVO */}
-          <div
-            role="tabpanel"
-            id={`${baseId}-panel-traces`}
-            aria-labelledby={`${baseId}-tab-traces`}
-            hidden={activeTab !== "traces"}
-            tabIndex={activeTab === "traces" ? 0 : undefined}
-          >
-            <div className="hf-mcp-panel-inner">
-              <div className="hf-mcp-card">
-                <div className="hf-mcp-code-head">
-                  <div>
-                    <h2 className="hf-mcp-h2">Raio-X Ao Vivo (Chamadas MCP)</h2>
-                    <p className="hf-mcp-muted">
-                      Atualiza a cada 3s. Mostra chamadas feitas tanto pelo Simulador quanto por
-                      clientes reais (Claude Desktop / Cursor / Antigravity) conectados ao{" "}
-                      <code>agents-swarm-mcp</code>.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="hf-chip"
-                    onClick={() => void fetchTraces()}
+                  {/* CONSOLE TAB: RESPONSE */}
+                  <div
+                    role="tabpanel"
+                    aria-labelledby={`${baseId}-ctab-response`}
+                    hidden={consoleTab !== "response"}
+                    className="hf-mcp-console-body-wrap"
                   >
-                    Atualizar Agora
-                  </button>
-                </div>
-
-                {traces.length === 0 ? (
-                  <div className="hf-mcp-empty">
-                    Nenhuma chamada MCP registrada ainda nesta sessão. Teste uma tool no{" "}
-                    <strong>Simulador LLM</strong> ou conecte sua IDE na aba{" "}
-                    <strong>Conectar &amp; Segurança</strong>.
+                    {simResult ? (
+                      <div className="hf-mcp-console-panel">
+                        <div className="hf-mcp-console-metrics">
+                          <span className="is-ok">200 OK</span>
+                          <span>{simResult.latency_ms} ms</span>
+                          <span>{simResult.compacted_bytes} B</span>
+                          <span>~{simResult.estimated_tokens} tokens</span>
+                        </div>
+                        <pre className="hf-mcp-console-pre">
+                          <code>{consoleJsonText}</code>
+                        </pre>
+                      </div>
+                    ) : (
+                      <div className="hf-mcp-console-empty">
+                        <span className="hf-mcp-console-prompt-mark">$</span>
+                        <span>
+                          Clique em <strong>▶ Executar como LLM</strong> para ver o JSON-RPC
+                          real compactado aqui.
+                        </span>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <div className="hf-mcp-table-wrap">
-                    <table className="hf-mcp-table">
-                      <caption>Histórico recente de invocações MCP</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col">Origem</th>
-                          <th scope="col">Tipo / Nome</th>
-                          <th scope="col">Rota HTTP</th>
-                          <th scope="col">Status</th>
-                          <th scope="col">Latência</th>
-                          <th scope="col">Payload</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {traces.map((tr) => (
-                          <tr key={tr.id}>
-                            <td>
+
+                  {/* CONSOLE TAB: LIVE TRACES */}
+                  <div
+                    role="tabpanel"
+                    aria-labelledby={`${baseId}-ctab-traces`}
+                    hidden={consoleTab !== "traces"}
+                    className="hf-mcp-console-body-wrap"
+                  >
+                    <div className="hf-mcp-console-panel">
+                      {traces.length === 0 ? (
+                        <div className="hf-mcp-console-empty">
+                          <span>
+                            Aguardando chamadas do Simulador ou de uma IDE conectada...
+                          </span>
+                        </div>
+                      ) : (
+                        <ul className="hf-mcp-trace-stream">
+                          {traces.map((tr) => (
+                            <li key={tr.id} className="hf-mcp-trace-line">
                               <span
-                                className={`hf-mcp-badge ${
+                                className={`hf-mcp-trace-src ${
                                   tr.source === "external_mcp_client"
-                                    ? "is-read"
-                                    : "is-resource"
+                                    ? "is-ext"
+                                    : "is-sim"
                                 }`}
                               >
-                                {tr.source === "external_mcp_client"
-                                  ? "IDE/LLM Real"
-                                  : "Simulador"}
+                                {tr.source === "external_mcp_client" ? "IDE" : "SIM"}
                               </span>
-                            </td>
-                            <td>
-                              <code>{tr.name}</code>
-                            </td>
-                            <td>
-                              <code>
-                                {tr.method} {tr.path}
-                              </code>
-                            </td>
-                            <td>{tr.status_code}</td>
-                            <td>{tr.latency_ms} ms</td>
-                            <td>
-                              {tr.response_bytes != null
-                                ? `${tr.response_bytes} B`
-                                : "—"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                              <code className="hf-mcp-trace-name">{tr.name}</code>
+                              <span className="hf-mcp-trace-meta">
+                                {tr.status_code} · {tr.latency_ms}ms
+                                {tr.response_bytes != null
+                                  ? ` · ${tr.response_bytes}B`
+                                  : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
                   </div>
-                )}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* TAB 5: CONECTAR & SEGURANÇA */}
+          {/* TAB 2: CONEXÃO & SEGURANÇA */}
           <div
             role="tabpanel"
             id={`${baseId}-panel-setup`}
@@ -1016,102 +1229,110 @@ export const McpLabView: React.FC<McpLabViewProps> = ({
             tabIndex={activeTab === "setup" ? 0 : undefined}
           >
             <div className="hf-mcp-panel-inner">
-              <div className="hf-mcp-card">
-                <div className="hf-mcp-code-head">
-                  <div>
-                    <h2 className="hf-mcp-h2">
-                      Configuração Plug-and-Play (<code>mcp_config.json</code>)
-                    </h2>
-                    <p className="hf-mcp-muted">
-                      Cole este JSON na configuração MCP do Claude Desktop, Cursor ou Antigravity.
-                    </p>
-                  </div>
-                  <CopyTextButton
-                    text={generatedConfigJson}
-                    label="Copiar JSON"
-                    ariaLabel="Copiar configuração JSON do servidor MCP"
-                  />
-                </div>
-
-                <div className="hf-mcp-filter-row">
-                  <button
-                    type="button"
-                    className={`hf-chip ${configMode === "uv" ? "is-active" : ""}`}
-                    aria-pressed={configMode === "uv"}
-                    onClick={() => setConfigMode("uv")}
-                  >
-                    Via uv (Recomendado)
-                  </button>
-                  <button
-                    type="button"
-                    className={`hf-chip ${configMode === "venv" ? "is-active" : ""}`}
-                    aria-pressed={configMode === "venv"}
-                    onClick={() => setConfigMode("venv")}
-                  >
-                    Binário .venv direto
-                  </button>
-                  <button
-                    type="button"
-                    className={`hf-chip ${targetEnvPort === "8090" ? "is-active" : ""}`}
-                    aria-pressed={targetEnvPort === "8090"}
-                    onClick={() => setTargetEnvPort("8090")}
-                  >
-                    Stable (:8090)
-                  </button>
-                  <button
-                    type="button"
-                    className={`hf-chip ${targetEnvPort === "8091" ? "is-active" : ""}`}
-                    aria-pressed={targetEnvPort === "8091"}
-                    onClick={() => setTargetEnvPort("8091")}
-                  >
-                    Playground (:8091)
-                  </button>
-                </div>
-
-                <pre className="hf-mcp-pre">
-                  <code>{generatedConfigJson}</code>
-                </pre>
-              </div>
-
               <div className="hf-mcp-grid-2">
+                {/* LEFT: CONNECT IDE */}
                 <div className="hf-mcp-card">
-                  <h2 className="hf-mcp-h2">Guardrails Ativos no MCP Local</h2>
-                  <ul className="hf-mcp-list">
-                    <li>
-                      <strong>Segredos mascarados:</strong> nenhuma tool lê <code>.env</code> e
-                      campos de API key passam por dupla redação.
-                    </li>
-                    <li>
-                      <strong>Anti-Prompt Injection:</strong> respostas de bots/alvos externos são
-                      encapsuladas em <code>untrusted_external_data</code>.
-                    </li>
-                    <li>
-                      <strong>Controle limitado:</strong> <code>start_campaign</code> restringe{" "}
-                      <code>max_waves</code> (1–60) e <code>interval_seconds</code> (5–300s).
-                    </li>
-                    <li>
-                      <strong>Logs isolados:</strong> apenas <code>stderr</code>; <code>stdout</code>{" "}
-                      fica reservado ao JSON-RPC.
-                    </li>
-                  </ul>
+                  <div className="hf-mcp-code-head">
+                    <div>
+                      <h2 className="hf-mcp-h2">Conectar Cliente MCP Local</h2>
+                      <p className="hf-mcp-muted">{IDE_HINTS[idePreset].hint}</p>
+                    </div>
+                    <CopyTextButton
+                      text={generatedConfigJson}
+                      label="Copiar JSON"
+                      ariaLabel="Copiar configuração JSON do servidor MCP"
+                    />
+                  </div>
+
+                  <div className="hf-mcp-filter-row">
+                    {(Object.keys(IDE_HINTS) as IdePresetId[]).map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`hf-chip ${idePreset === id ? "is-active" : ""}`}
+                        aria-pressed={idePreset === id}
+                        onClick={() => setIdePreset(id)}
+                      >
+                        {IDE_HINTS[id].label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="hf-mcp-filter-row">
+                    <button
+                      type="button"
+                      className={`hf-chip ${configMode === "uv" ? "is-active" : ""}`}
+                      aria-pressed={configMode === "uv"}
+                      onClick={() => setConfigMode("uv")}
+                    >
+                      Via uv
+                    </button>
+                    <button
+                      type="button"
+                      className={`hf-chip ${configMode === "venv" ? "is-active" : ""}`}
+                      aria-pressed={configMode === "venv"}
+                      onClick={() => setConfigMode("venv")}
+                    >
+                      Binário .venv
+                    </button>
+                    <button
+                      type="button"
+                      className={`hf-chip ${targetEnvPort === "8090" ? "is-active" : ""}`}
+                      aria-pressed={targetEnvPort === "8090"}
+                      onClick={() => setTargetEnvPort("8090")}
+                    >
+                      Stable :8090
+                    </button>
+                    <button
+                      type="button"
+                      className={`hf-chip ${targetEnvPort === "8091" ? "is-active" : ""}`}
+                      aria-pressed={targetEnvPort === "8091"}
+                      onClick={() => setTargetEnvPort("8091")}
+                    >
+                      Playground :8091
+                    </button>
+                  </div>
+
+                  <pre className="hf-mcp-pre">
+                    <code>{generatedConfigJson}</code>
+                  </pre>
                 </div>
 
+                {/* RIGHT: SECURITY MATRIX */}
                 <div className="hf-mcp-card">
-                  <h2 className="hf-mcp-h2">Rotas Bloqueadas Propositalmente</h2>
-                  <div className="hf-mcp-blocked-list">
-                    {catalog?.blocked_routes.map((blk) => (
-                      <div key={blk.route} className="hf-mcp-blocked-item">
-                        <div className="hf-mcp-item-top">
-                          <code>
-                            {blk.method} {blk.route}
-                          </code>
-                          <span className="hf-mcp-badge is-blocked">
-                            BLOQUEADA · {blk.risk_level}
-                          </span>
-                        </div>
-                        <p className="hf-mcp-blocked-reason">{blk.reason_pt}</p>
-                      </div>
-                    ))}
+                  <h2 className="hf-mcp-h2">Matriz de Guardrails &amp; Rotas</h2>
+                  <p className="hf-mcp-muted">
+                    Segredos mascarados, respostas externas isoladas e rotas destrutivas bloqueadas.
+                  </p>
+
+                  <div className="hf-mcp-table-wrap">
+                    <table className="hf-mcp-table">
+                      <caption>Rotas explicitamente bloqueadas no MCP</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Rota Bloqueada</th>
+                          <th scope="col">Risco</th>
+                          <th scope="col">Motivo</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {catalog?.blocked_routes.map((blk) => (
+                          <tr key={blk.route}>
+                            <td>
+                              <code>
+                                {blk.method} {blk.route}
+                              </code>
+                            </td>
+                            <td>
+                              <span className="hf-mcp-badge is-blocked">
+                                {blk.risk_level}
+                              </span>
+                            </td>
+                            <td>{blk.reason_pt}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               </div>
