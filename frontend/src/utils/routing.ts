@@ -1,6 +1,6 @@
 export type HiveSubTabId = "queen" | "swarm" | "incubator";
 export type SettingsTabId = "onboarding" | "ai_models" | "channels" | "swarm" | "general";
-export type McpLabTabId = "overview" | "catalog" | "simulator" | "traces" | "setup";
+export type McpLabTabId = "workbench" | "setup";
 
 export type ActiveRoute =
   | { macro: "hive"; sub: HiveSubTabId }
@@ -19,13 +19,7 @@ const SETTINGS_TABS = new Set<SettingsTabId>([
   "swarm",
   "general",
 ]);
-const MCP_TABS = new Set<McpLabTabId>([
-  "overview",
-  "catalog",
-  "simulator",
-  "traces",
-  "setup",
-]);
+const MCP_TABS = new Set<McpLabTabId>(["workbench", "setup"]);
 
 export function isSpatialPreviewLocation(loc: Pick<Location, "pathname" | "search">): boolean {
   const cleanPath = loc.pathname.replace(/\/+$/, "") || "/";
@@ -91,10 +85,15 @@ export function parseRouteFromLocation(
 
   if (segments[0] === "mcp") {
     if (segments.length === 1) {
-      return { macro: "mcp", sub: "overview" };
+      return { macro: "mcp", sub: "workbench" };
     }
-    if (segments.length === 2 && MCP_TABS.has(segments[1] as McpLabTabId)) {
-      return { macro: "mcp", sub: segments[1] as McpLabTabId };
+    if (segments.length === 2) {
+      if (MCP_TABS.has(segments[1] as McpLabTabId)) {
+        return { macro: "mcp", sub: segments[1] as McpLabTabId };
+      }
+      if (["overview", "catalog", "simulator", "traces"].includes(segments[1])) {
+        return { macro: "mcp", sub: "workbench" };
+      }
     }
     return { macro: "not_found", path: loc.pathname };
   }
@@ -153,10 +152,7 @@ const SETTINGS_TITLES: Record<SettingsTabId, string> = {
 };
 
 const MCP_TITLES: Record<McpLabTabId, string> = {
-  overview: "MCP Lab: Arquitetura — Agents Swarm",
-  catalog: "MCP Lab: Anatomia & Catálogo — Agents Swarm",
-  simulator: "MCP Lab: Simulador LLM — Agents Swarm",
-  traces: "MCP Lab: Raio-X Ao Vivo — Agents Swarm",
+  workbench: "MCP Lab: Workbench — Agents Swarm",
   setup: "MCP Lab: Conectar & Segurança — Agents Swarm",
 };
 

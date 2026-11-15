@@ -2573,7 +2573,7 @@ export const HiveWorkspace: React.FC = () => {
                   className={`hf-sidebar-link ${
                     route.macro === "mcp" ? "is-active" : ""
                   }`}
-                  onClick={() => navigate({ macro: "mcp", sub: "overview" })}
+                  onClick={() => navigate({ macro: "mcp", sub: "workbench" })}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -2716,6 +2716,19 @@ export const HiveWorkspace: React.FC = () => {
               activeTab={route.sub}
               onTabChange={(tab) => navigate({ macro: "mcp", sub: tab })}
               appVersion={appVersion}
+              knownGardens={
+                (snapshot.gardens && snapshot.gardens.length > 0
+                  ? snapshot.gardens.map((g) => ({
+                      garden_id: g.garden_id,
+                      garden_target_id: g.garden_target_id,
+                      name: g.name,
+                    }))
+                  : gardens.map((g) => ({
+                      garden_id: g.id,
+                      garden_target_id: g.id,
+                      name: g.name,
+                    })))
+              }
             />
           )}
 
