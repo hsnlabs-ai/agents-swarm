@@ -13,6 +13,14 @@ const proxyConfig = {
     target: `ws://127.0.0.1:${backendPort}`,
     ws: true,
   },
+  "/ws/incubator": {
+    target: `ws://127.0.0.1:${backendPort}`,
+    ws: true,
+  },
+  "/sandbox": {
+    target: `http://127.0.0.1:${backendPort}`,
+    changeOrigin: true,
+  },
   "/studio": {
     target: `http://127.0.0.1:${backendPort}`,
     changeOrigin: true,

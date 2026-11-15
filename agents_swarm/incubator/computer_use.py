@@ -1,7 +1,8 @@
-"""Playground-isolated Headless Browser Computer Use runner for the Scout Incubator."""
+"""Playground-isolated Headless Browser Computer Use runner and Live Screencast for the Incubator."""
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import os
 import shutil
@@ -9,10 +10,11 @@ import socket
 import subprocess
 import tempfile
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
-from urllib.parse import urlparse
+from typing import Any, Literal, Protocol, runtime_checkable
+from urllib.parse import quote, urlparse
 
 import httpx
 from pydantic import BaseModel, Field
@@ -35,9 +37,69 @@ _CHROME_CANDIDATES = (
     "/usr/bin/chromium-browser",
 )
 
+ControlOwner = Literal["idle", "bot", "human"]
+
+INCUBATOR_TARGET_PRESETS: dict[str, dict[str, str]] = {
+    "sandbox": {
+        "id": "sandbox",
+        "label": "Sandbox · Consultor de Compras (Local)",
+        "url": "/sandbox/webchat",
+        "host": "127.0.0.1",
+        "description": "Superfície local com loja e chat de vendas pronto para testar CEP e compras.",
+    },
+    "magalu": {
+        "id": "magalu",
+        "label": "Magalu · Televendas Chat",
+        "url": "https://atendimento.magazineluiza.com.br/hc/pt-br/p/contatos",
+        "host": "atendimento.magazineluiza.com.br",
+        "description": "Portal de atendimento Magazine Luiza com widget de compra no chat.",
+    },
+    "renner": {
+        "id": "renner",
+        "label": "Lojas Renner · Atendimento",
+        "url": "https://www.lojasrenner.com.br/atendimento",
+        "host": "www.lojasrenner.com.br",
+        "description": "Canal web de atendimento Lojas Renner.",
+    },
+    "boticario": {
+        "id": "boticario",
+        "label": "O Boticário · Atendimento",
+        "url": "https://www.boticario.com.br/atendimento",
+        "host": "www.boticario.com.br",
+        "description": "Canal web de atendimento O Boticário.",
+    },
+    "bridge": {
+        "id": "bridge",
+        "label": "WhatsApp Bridge (:3001)",
+        "url": "http://127.0.0.1:3001/",
+        "host": "127.0.0.1",
+        "description": "Painel local de sessões WhatsApp Baileys / QR Code.",
+    },
+}
+
+_CEP_GEO_MAP: dict[str, tuple[float, float]] = {
+    "0": (-23.5614, -46.6559),  # Grande SP
+    "1": (-22.9056, -47.0608),  # Interior SP
+    "2": (-22.9068, -43.1729),  # RJ / ES
+    "3": (-19.9167, -43.9345),  # MG
+    "4": (-12.9714, -38.5014),  # BA / SE
+    "5": (-8.0476, -34.8770),   # PE / AL / PB / RN
+    "6": (-3.7172, -38.5433),   # CE / Norte
+    "7": (-15.7939, -47.8828),  # DF / Centro-Oeste
+    "8": (-25.4284, -49.2733),  # PR / SC
+    "9": (-30.0346, -51.2177),  # RS
+}
+
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def resolve_cep_geolocation(cep: str) -> tuple[float, float]:
+    """Map Brazilian CEP first digit to approximate latitude/longitude."""
+    digits = "".join(ch for ch in (cep or "") if ch.isdigit())
+    first = digits[0] if digits else "0"
+    return _CEP_GEO_MAP.get(first, (-23.5614, -46.6559))
 
 
 class ComputerUseStep(BaseModel):
@@ -64,6 +126,36 @@ class ComputerUseProbeResult(BaseModel):
     timestamp: str = Field(default_factory=_utc_now_iso)
 
 
+class LiveCursorState(BaseModel):
+    x: float = 640.0
+    y: float = 400.0
+    visible: bool = False
+    clicking: bool = False
+    action: str = ""
+    label: str = "Bot"
+
+
+class LiveSessionSnapshot(BaseModel):
+    session_id: str
+    scout_id: str
+    cep: str = "01310-100"
+    preset_id: str = "sandbox"
+    target_url: str
+    page_title: str = ""
+    mode: str = "local_cdp"
+    control_owner: ControlOwner = "idle"
+    bot_running: bool = False
+    viewport_width: int = 1280
+    viewport_height: int = 800
+    fps: int = 0
+    latency_ms: int = 0
+    cursor: LiveCursorState = Field(default_factory=LiveCursorState)
+    steps: list[ComputerUseStep] = Field(default_factory=list)
+    last_frame_b64: str = ""
+    error: str | None = None
+    timestamp: str = Field(default_factory=_utc_now_iso)
+
+
 def discover_local_chrome_binary(configured_path: str = "") -> str | None:
     """Locate an installed Chrome or Chromium executable without downloading external runtimes."""
     candidates: list[str] = []
@@ -85,6 +177,24 @@ def discover_local_chrome_binary(configured_path: str = "") -> str | None:
     return None
 
 
+def _is_blocked_private_or_metadata_host(host: str) -> bool:
+    clean = (host or "").strip().lower()
+    if clean in {"127.0.0.1", "localhost"}:
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(clean)
+        return bool(
+            ip_obj.is_private
+            or ip_obj.is_link_local
+            or ip_obj.is_loopback
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+            or ip_obj.is_unspecified
+        )
+    except ValueError:
+        return clean in {"metadata.google.internal"}
+
+
 def validate_incubator_target_url(raw_url: str, allowed_hosts_csv: str) -> str:
     """Enforce http/https and strict host allowlist to prevent SSRF or local file access."""
     cleaned = (raw_url or "").strip()
@@ -96,6 +206,8 @@ def validate_incubator_target_url(raw_url: str, allowed_hosts_csv: str) -> str:
     host = (parsed.hostname or "").strip().lower()
     if not host:
         raise ValueError("Target URL must include a valid hostname.")
+    if _is_blocked_private_or_metadata_host(host):
+        raise ValueError(f"Host '{host}' is blocked by SSRF private/metadata network protection.")
     allowed = {
         item.strip().lower()
         for item in (allowed_hosts_csv or "").split(",")
@@ -106,6 +218,23 @@ def validate_incubator_target_url(raw_url: str, allowed_hosts_csv: str) -> str:
             f"Host '{host}' is blocked by incubator_cu_allowed_hosts allowlist ({sorted(allowed)})."
         )
     return cleaned
+
+
+def validate_live_target_url(
+    raw_url: str,
+    allowed_hosts_csv: str,
+    preset_id: str = "",
+) -> str:
+    """Validate URLs for live sessions, permitting explicit known Playground presets safely."""
+    clean_preset = (preset_id or "").strip().lower()
+    extra_hosts: list[str] = [
+        h.strip() for h in (allowed_hosts_csv or "").split(",") if h.strip()
+    ]
+    if clean_preset in INCUBATOR_TARGET_PRESETS:
+        preset_host = INCUBATOR_TARGET_PRESETS[clean_preset].get("host", "")
+        if preset_host and preset_host not in extra_hosts:
+            extra_hosts.append(preset_host)
+    return validate_incubator_target_url(raw_url, ",".join(extra_hosts))
 
 
 def _pick_free_port() -> int:
@@ -493,8 +622,640 @@ class HeadlessCdpIncubatorBrowser:
                     temp_profile.cleanup()
 
 
+LiveListener = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class BaseLiveSessionDriver:
+    """Shared state, subscriber broadcast, and bot/human mutual-exclusion lock."""
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        scout_id: str,
+        cep: str,
+        preset_id: str,
+        target_url: str,
+        mode: str,
+    ) -> None:
+        self._state = LiveSessionSnapshot(
+            session_id=session_id,
+            scout_id=scout_id,
+            cep=cep,
+            preset_id=preset_id,
+            target_url=target_url,
+            mode=mode,
+            control_owner="idle",
+            cursor=LiveCursorState(label=scout_id.capitalize() or "Bot"),
+        )
+        self._listeners: set[LiveListener] = set()
+        self._mission_task: asyncio.Task[None] | None = None
+        self._resume_event = asyncio.Event()
+        self._resume_event.set()
+        self._closed = False
+
+    def snapshot(self) -> LiveSessionSnapshot:
+        return self._state.model_copy(deep=True)
+
+    def subscribe(self, cb: LiveListener) -> None:
+        self._listeners.add(cb)
+
+    def unsubscribe(self, cb: LiveListener) -> None:
+        self._listeners.discard(cb)
+
+    async def _broadcast(self, event: dict[str, Any]) -> None:
+        for cb in list(self._listeners):
+            try:
+                await cb(event)
+            except Exception:
+                self._listeners.discard(cb)
+
+    async def _emit_state(self) -> None:
+        self._state.timestamp = _utc_now_iso()
+        await self._broadcast(
+            {"type": "state", "payload": self._state.model_dump(exclude={"last_frame_b64"})}
+        )
+
+    def _append_step(self, action: str, target: str, status: str, detail: str, elapsed_ms: int = 0) -> None:
+        step = ComputerUseStep(
+            step_index=len(self._state.steps) + 1,
+            action=action,
+            target=target,
+            status=status,
+            detail=detail,
+            elapsed_ms=elapsed_ms,
+        )
+        self._state.steps = [*self._state.steps[-14:], step]
+
+    async def set_control_owner(self, owner: ControlOwner) -> LiveSessionSnapshot:
+        if owner not in {"idle", "bot", "human"}:
+            raise ValueError("Invalid control_owner; expected 'idle', 'bot', or 'human'.")
+        self._state.control_owner = owner
+        if owner == "human":
+            self._resume_event.clear()
+            self._state.cursor.visible = False
+            self._append_step("takeover", "human", "PAUSED", "Controle assumido pelo operador humano.")
+        elif owner == "bot":
+            self._resume_event.set()
+            self._state.cursor.visible = self._state.bot_running
+            self._append_step("resume", "bot", "OK", "Controle devolvido ao bot.")
+        else:
+            self._resume_event.set()
+            await self.stop_mission()
+        await self._emit_state()
+        return self.snapshot()
+
+    async def stop_mission(self) -> LiveSessionSnapshot:
+        task = self._mission_task
+        self._mission_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._state.bot_running = False
+        self._state.cursor.visible = False
+        self._state.cursor.clicking = False
+        if self._state.control_owner == "bot":
+            self._state.control_owner = "idle"
+        await self._emit_state()
+        return self.snapshot()
+
+    async def _wait_if_human_paused(self) -> bool:
+        """Freeze bot loop while human holds lock; return False if session stopped."""
+        while not self._closed:
+            if self._state.control_owner == "bot":
+                return True
+            if self._state.control_owner == "idle":
+                return False
+            await self._resume_event.wait()
+        return False
+
+    async def start(self) -> None:
+        raise NotImplementedError
+
+    async def navigate(self, url: str, cep: str = "", preset_id: str = "") -> None:
+        raise NotImplementedError
+
+    async def start_mission(self, mission: str = "commerce_chat") -> LiveSessionSnapshot:
+        raise NotImplementedError
+
+    async def handle_human_input(self, payload: dict[str, Any]) -> bool:
+        raise NotImplementedError
+
+    async def close(self) -> None:
+        raise NotImplementedError
+
+
+class LiveSimulatedSession(BaseLiveSessionDriver):
+    """Offline deterministic live session driver for CI/pytest and no-Chrome fallback."""
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        scout_id: str,
+        cep: str,
+        preset_id: str,
+        target_url: str,
+    ) -> None:
+        super().__init__(
+            session_id=session_id,
+            scout_id=scout_id,
+            cep=cep,
+            preset_id=preset_id,
+            target_url=target_url,
+            mode="simulated",
+        )
+        self._state.page_title = "Atendimento > Compre com nosso consultor (Simulated)"
+        self._state.latency_ms = 12
+        self._state.fps = 15
+        self._state.last_frame_b64 = _SIMULATED_PNG_B64
+
+    async def start(self) -> None:
+        self._append_step("navigate", self._state.target_url, "OK", f"Superfície carregada ({self._state.preset_id}).", 14)
+        await self._emit_state()
+
+    async def navigate(self, url: str, cep: str = "", preset_id: str = "") -> None:
+        if cep:
+            self._state.cep = cep
+        if preset_id:
+            self._state.preset_id = preset_id
+        self._state.target_url = url
+        self._append_step("navigate", url, "OK", f"Navegou para {url} (CEP {self._state.cep}).", 18)
+        await self._emit_state()
+
+    async def start_mission(self, mission: str = "commerce_chat") -> LiveSessionSnapshot:
+        _ = mission
+        await self.stop_mission()
+        self._state.control_owner = "bot"
+        self._state.bot_running = True
+        self._state.cursor.visible = True
+        self._resume_event.set()
+        self._mission_task = asyncio.create_task(self._run_simulated_mission())
+        await self._emit_state()
+        return self.snapshot()
+
+    async def _run_simulated_mission(self) -> None:
+        script: list[tuple[float, float, bool, str, str, str]] = [
+            (920.0, 435.0, False, "mouse_move", "#btn-start-purchase", "Movendo cursor para 'Fazer uma compra'"),
+            (920.0, 435.0, True, "click", "#btn-start-purchase", "Clicou em 'Fazer uma compra'"),
+            (955.0, 742.0, False, "mouse_move", "#chat-input", "Focando caixa de mensagem do consultor"),
+            (955.0, 742.0, True, "type", "#chat-input", f"Digitando pedido com CEP {self._state.cep}"),
+            (1175.0, 742.0, True, "click", "#chat-send", "Enviou mensagem no chat ao vivo"),
+        ]
+        try:
+            for x, y, clicking, act, target, detail in script:
+                if not await self._wait_if_human_paused():
+                    return
+                self._state.cursor = LiveCursorState(
+                    x=x,
+                    y=y,
+                    visible=True,
+                    clicking=clicking,
+                    action=act,
+                    label=self._state.scout_id.capitalize() or "Bot",
+                )
+                self._append_step(act, target, "OK", detail, 45)
+                await self._broadcast({"type": "cursor", "payload": self._state.cursor.model_dump()})
+                await self._emit_state()
+                await asyncio.sleep(0.35)
+                if clicking:
+                    self._state.cursor.clicking = False
+                    await self._broadcast({"type": "cursor", "payload": self._state.cursor.model_dump()})
+            self._state.bot_running = False
+            self._state.cursor.visible = False
+            if self._state.control_owner == "bot":
+                self._state.control_owner = "idle"
+            await self._emit_state()
+        except asyncio.CancelledError:
+            raise
+
+    async def handle_human_input(self, payload: dict[str, Any]) -> bool:
+        if self._state.control_owner != "human":
+            return False
+        kind = str(payload.get("kind") or "")
+        if kind == "mouse":
+            x = float(payload.get("x") or 0.0)
+            y = float(payload.get("y") or 0.0)
+            evt = str(payload.get("event") or "move")
+            if evt == "down":
+                self._append_step("human_click", f"({int(x)}, {int(y)})", "OK", "Clique humano encaminhado (simulado).")
+                await self._emit_state()
+        elif kind == "key":
+            text = str(payload.get("text") or payload.get("key") or "")
+            if text:
+                self._append_step("human_key", "keyboard", "OK", f"Tecla humana '{text[:24]}' (simulado).")
+                await self._emit_state()
+        return True
+
+    async def close(self) -> None:
+        self._closed = True
+        self._resume_event.set()
+        await self.stop_mission()
+
+
+class LiveCdpSession(BaseLiveSessionDriver):
+    """Persistent Chrome CDP session with Page.startScreencast and human/bot input lock."""
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        scout_id: str,
+        cep: str,
+        preset_id: str,
+        target_url: str,
+        chrome_bin: str = "",
+        remote_cdp_url: str = "",
+    ) -> None:
+        super().__init__(
+            session_id=session_id,
+            scout_id=scout_id,
+            cep=cep,
+            preset_id=preset_id,
+            target_url=target_url,
+            mode="remote_cdp" if remote_cdp_url.strip() else "local_cdp",
+        )
+        self._chrome_bin = chrome_bin
+        self._remote_cdp_url = remote_cdp_url.strip().rstrip("/")
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._temp_profile: tempfile.TemporaryDirectory[str] | None = None
+        self._ws: Any = None
+        self._reader_task: asyncio.Task[None] | None = None
+        self._req_seq = 0
+        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._frame_times: list[float] = []
+
+    async def start(self) -> None:
+        t0 = time.monotonic()
+        if self._remote_cdp_url:
+            cdp_http = self._remote_cdp_url
+        else:
+            exe = discover_local_chrome_binary(self._chrome_bin)
+            if not exe:
+                raise RuntimeError("Chrome/Chromium executable not found on host.")
+            port = _pick_free_port()
+            self._temp_profile = tempfile.TemporaryDirectory(prefix=f"swarm-live-{self._state.scout_id}-")
+            cmd = [
+                exe,
+                "--headless=new",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--window-size=1280,800",
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={self._temp_profile.name}",
+                "about:blank",
+            ]
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            cdp_http = f"http://127.0.0.1:{port}"
+
+        helper = HeadlessCdpIncubatorBrowser(chrome_bin=self._chrome_bin, remote_cdp_url=self._remote_cdp_url)
+        ws_url = await helper._wait_for_cdp_endpoint(cdp_http, timeout_s=8.0)
+        self._ws = await ws_connect(ws_url, max_size=16 * 1024 * 1024)
+        self._reader_task = asyncio.create_task(self._reader_loop())
+
+        await self._call("Page.enable")
+        await self._call("Runtime.enable")
+        await self._call("DOM.enable")
+        await self._apply_cep_geolocation(self._state.cep)
+        await self._call(
+            "Page.startScreencast",
+            {"format": "jpeg", "quality": 72, "maxWidth": 1280, "maxHeight": 800, "everyNthFrame": 1},
+        )
+        self._state.latency_ms = int((time.monotonic() - t0) * 1000)
+        await self.navigate(self._state.target_url, cep=self._state.cep, preset_id=self._state.preset_id)
+
+    async def _apply_cep_geolocation(self, cep: str) -> None:
+        lat, lon = resolve_cep_geolocation(cep)
+        with contextlib.suppress(Exception):
+            await self._call(
+                "Emulation.setGeolocationOverride",
+                {"latitude": lat, "longitude": lon, "accuracy": 50},
+            )
+
+    async def _call(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        timeout_s: float = 10.0,
+    ) -> dict[str, Any]:
+        if self._ws is None:
+            raise RuntimeError("CDP WebSocket is not connected.")
+        self._req_seq += 1
+        req_id = self._req_seq
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending[req_id] = fut
+        await self._ws.send(json.dumps({"id": req_id, "method": method, "params": params or {}}))
+        try:
+            return await asyncio.wait_for(fut, timeout=timeout_s)
+        finally:
+            self._pending.pop(req_id, None)
+
+    async def _reader_loop(self) -> None:
+        try:
+            async for raw in self._ws:
+                msg = json.loads(raw)
+                msg_id = msg.get("id")
+                if msg_id is not None and msg_id in self._pending:
+                    fut = self._pending[msg_id]
+                    if not fut.done():
+                        if "error" in msg:
+                            fut.set_exception(RuntimeError(f"CDP error: {msg['error']}"))
+                        else:
+                            res = msg.get("result")
+                            fut.set_result(dict(res) if isinstance(res, dict) else {})
+                    continue
+
+                method = msg.get("method")
+                params = msg.get("params") or {}
+                if method == "Page.screencastFrame":
+                    frame_b64 = str(params.get("data") or "")
+                    session_ack_id = params.get("sessionId")
+                    if session_ack_id is not None:
+                        asyncio.create_task(
+                            self._ack_screencast_frame(int(session_ack_id))
+                        )
+                    if frame_b64:
+                        now = time.monotonic()
+                        self._frame_times = [t for t in self._frame_times if now - t <= 1.0]
+                        self._frame_times.append(now)
+                        self._state.fps = len(self._frame_times)
+                        self._state.last_frame_b64 = frame_b64
+                        await self._broadcast(
+                            {
+                                "type": "frame",
+                                "data": frame_b64,
+                                "fps": self._state.fps,
+                                "timestamp": _utc_now_iso(),
+                            }
+                        )
+                elif method == "Page.frameNavigated":
+                    frame = params.get("frame") or {}
+                    if not frame.get("parentId") and frame.get("url"):
+                        self._state.target_url = str(frame["url"])
+                        await self._emit_state()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._state.error = str(exc)
+            for fut in self._pending.values():
+                if not fut.done():
+                    fut.set_exception(exc)
+
+    async def _ack_screencast_frame(self, session_ack_id: int) -> None:
+        with contextlib.suppress(Exception):
+            await self._call("Page.screencastFrameAck", {"sessionId": session_ack_id}, timeout_s=3.0)
+
+    async def navigate(self, url: str, cep: str = "", preset_id: str = "") -> None:
+        t0 = time.monotonic()
+        if cep:
+            self._state.cep = cep
+            await self._apply_cep_geolocation(cep)
+        if preset_id:
+            self._state.preset_id = preset_id
+        self._state.target_url = url
+        await self._call("Page.navigate", {"url": url})
+        for _ in range(25):
+            ready_res = await self._call(
+                "Runtime.evaluate",
+                {
+                    "expression": "({ready: document.readyState, title: document.title || ''})",
+                    "returnByValue": True,
+                },
+            )
+            val = ready_res.get("result", {}).get("value") or {}
+            if val.get("title"):
+                self._state.page_title = str(val["title"])
+            if val.get("ready") == "complete":
+                break
+            await asyncio.sleep(0.2)
+        self._append_step(
+            "navigate",
+            url,
+            "OK",
+            f"Página carregada ({self._state.page_title or url}).",
+            int((time.monotonic() - t0) * 1000),
+        )
+        await self._emit_state()
+
+    async def _get_element_center(self, selector: str) -> tuple[float, float] | None:
+        expr = (
+            "(() => {"
+            f"const el = document.querySelector({json.dumps(selector)});"
+            "if (!el) return null;"
+            "el.scrollIntoView({block: 'center', inline: 'center'});"
+            "const r = el.getBoundingClientRect();"
+            "if (r.width <= 0 || r.height <= 0) return null;"
+            "return {x: r.left + r.width / 2, y: r.top + r.height / 2};"
+            "})()"
+        )
+        res = await self._call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+        val = res.get("result", {}).get("value")
+        if isinstance(val, dict) and "x" in val and "y" in val:
+            return float(val["x"]), float(val["y"])
+        return None
+
+    async def _move_cursor_smoothly(self, to_x: float, to_y: float, action: str) -> None:
+        from_x = self._state.cursor.x
+        from_y = self._state.cursor.y
+        steps = 6
+        for idx in range(1, steps + 1):
+            if not await self._wait_if_human_paused():
+                return
+            ratio = idx / steps
+            nx = from_x + (to_x - from_x) * ratio
+            ny = from_y + (to_y - from_y) * ratio
+            await self._call(
+                "Input.dispatchMouseEvent",
+                {"type": "mouseMoved", "x": nx, "y": ny},
+            )
+            self._state.cursor.x = nx
+            self._state.cursor.y = ny
+            self._state.cursor.visible = True
+            self._state.cursor.clicking = False
+            self._state.cursor.action = action
+            await self._broadcast({"type": "cursor", "payload": self._state.cursor.model_dump()})
+            await asyncio.sleep(0.04)
+
+    async def _click_at(self, x: float, y: float) -> None:
+        self._state.cursor.clicking = True
+        await self._broadcast({"type": "cursor", "payload": self._state.cursor.model_dump()})
+        await self._call(
+            "Input.dispatchMouseEvent",
+            {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1},
+        )
+        await asyncio.sleep(0.05)
+        await self._call(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1},
+        )
+        await asyncio.sleep(0.18)
+        self._state.cursor.clicking = False
+        await self._broadcast({"type": "cursor", "payload": self._state.cursor.model_dump()})
+
+    async def _type_text(self, text: str) -> None:
+        chunk_size = 3
+        for idx in range(0, len(text), chunk_size):
+            if not await self._wait_if_human_paused():
+                return
+            await self._call("Input.insertText", {"text": text[idx : idx + chunk_size]})
+            await asyncio.sleep(0.055)
+
+    async def start_mission(self, mission: str = "commerce_chat") -> LiveSessionSnapshot:
+        _ = mission
+        await self.stop_mission()
+        self._state.control_owner = "bot"
+        self._state.bot_running = True
+        self._state.cursor.visible = True
+        self._resume_event.set()
+        self._mission_task = asyncio.create_task(self._run_cdp_mission())
+        await self._emit_state()
+        return self.snapshot()
+
+    async def _run_cdp_mission(self) -> None:
+        try:
+            if not await self._wait_if_human_paused():
+                return
+            buy_coords = await self._get_element_center("#btn-start-purchase")
+            if buy_coords is not None:
+                await self._move_cursor_smoothly(buy_coords[0], buy_coords[1], "mouse_move")
+                self._append_step("mouse_move", "#btn-start-purchase", "OK", "Cursor movido para 'Fazer uma compra'.")
+                await self._emit_state()
+                if not await self._wait_if_human_paused():
+                    return
+                await self._click_at(buy_coords[0], buy_coords[1])
+                self._append_step("click", "#btn-start-purchase", "OK", "Clicou em 'Fazer uma compra' no chat.")
+                await self._emit_state()
+                await asyncio.sleep(0.6)
+
+            input_coords = await self._get_element_center("#chat-input")
+            if input_coords is None:
+                input_coords = await self._get_element_center("input[placeholder*='message' i], textarea")
+            if input_coords is not None:
+                if not await self._wait_if_human_paused():
+                    return
+                await self._move_cursor_smoothly(input_coords[0], input_coords[1], "mouse_move")
+                await self._click_at(input_coords[0], input_coords[1])
+                msg_text = f"Quero comprar uma Smart TV para o CEP {self._state.cep}"
+                self._append_step("type", "#chat-input", "OK", f"Digitando: '{msg_text}'.")
+                await self._emit_state()
+                await self._type_text(msg_text)
+
+                send_coords = await self._get_element_center("#chat-send")
+                if send_coords is not None and await self._wait_if_human_paused():
+                    await self._move_cursor_smoothly(send_coords[0], send_coords[1], "click")
+                    await self._click_at(send_coords[0], send_coords[1])
+                else:
+                    await self._call(
+                        "Input.dispatchKeyEvent",
+                        {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13},
+                    )
+                    await self._call(
+                        "Input.dispatchKeyEvent",
+                        {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13},
+                    )
+                self._append_step("send_message", "#chat-send", "OK", "Mensagem enviada no widget de vendas.")
+                await self._emit_state()
+                await asyncio.sleep(0.7)
+            else:
+                self._append_step("inspect", "dom", "SKIPPED", "Widget de chat não localizado automaticamente nesta URL.")
+                await self._emit_state()
+
+            self._state.bot_running = False
+            self._state.cursor.visible = False
+            if self._state.control_owner == "bot":
+                self._state.control_owner = "idle"
+            await self._emit_state()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._state.error = str(exc)
+            self._state.bot_running = False
+            self._state.cursor.visible = False
+            self._state.control_owner = "idle"
+            await self._emit_state()
+
+    async def handle_human_input(self, payload: dict[str, Any]) -> bool:
+        if self._state.control_owner != "human":
+            return False
+        kind = str(payload.get("kind") or "")
+        if kind == "mouse":
+            x = max(0.0, min(float(self._state.viewport_width), float(payload.get("x") or 0.0)))
+            y = max(0.0, min(float(self._state.viewport_height), float(payload.get("y") or 0.0)))
+            evt = str(payload.get("event") or "move")
+            if evt == "move":
+                await self._call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+            elif evt == "down":
+                await self._call(
+                    "Input.dispatchMouseEvent",
+                    {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1},
+                )
+            elif evt == "up":
+                await self._call(
+                    "Input.dispatchMouseEvent",
+                    {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1},
+                )
+            elif evt == "wheel":
+                dy = float(payload.get("delta_y") or 0.0)
+                await self._call(
+                    "Input.dispatchMouseEvent",
+                    {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy},
+                )
+            return True
+        if kind == "key":
+            text = str(payload.get("text") or "")
+            key = str(payload.get("key") or "")
+            if text and len(text) == 1 and ord(text) >= 32:
+                await self._call("Input.insertText", {"text": text})
+                return True
+            key_codes = {"Enter": 13, "Backspace": 8, "Tab": 9, "Escape": 27}
+            if key in key_codes:
+                code_num = key_codes[key]
+                await self._call(
+                    "Input.dispatchKeyEvent",
+                    {"type": "keyDown", "key": key, "code": key, "windowsVirtualKeyCode": code_num},
+                )
+                await self._call(
+                    "Input.dispatchKeyEvent",
+                    {"type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": code_num},
+                )
+                return True
+        return False
+
+    async def close(self) -> None:
+        self._closed = True
+        self._resume_event.set()
+        await self.stop_mission()
+        if self._ws is not None:
+            with contextlib.suppress(Exception):
+                await self._call("Page.stopScreencast", timeout_s=2.0)
+            with contextlib.suppress(Exception):
+                await self._ws.close()
+            self._ws = None
+        if self._reader_task is not None and not self._reader_task.done():
+            self._reader_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._reader_task
+            self._reader_task = None
+        if self._proc is not None and self._proc.poll() is None:
+            with contextlib.suppress(Exception):
+                self._proc.terminate()
+                self._proc.wait(timeout=3)
+            if self._proc.poll() is None:
+                with contextlib.suppress(Exception):
+                    self._proc.kill()
+            self._proc = None
+        if self._temp_profile is not None:
+            with contextlib.suppress(Exception):
+                self._temp_profile.cleanup()
+            self._temp_profile = None
+
+
 class IncubatorComputerUseService:
-    """Playground-only orchestrator for headless browser probes inside the Incubator."""
+    """Playground-only orchestrator for headless browser probes and live screencast sessions."""
 
     def __init__(
         self,
@@ -507,6 +1268,19 @@ class IncubatorComputerUseService:
         self.browser_port = browser_port
         self._host_lock = asyncio.Semaphore(1)
         self._last_result: ComputerUseProbeResult | None = None
+        self._live_sessions: dict[str, BaseLiveSessionDriver] = {}
+        self._live_lock = asyncio.Lock()
+
+    def _ensure_playground_enabled(self) -> None:
+        edition = (self.settings.hive_edition or "").strip().lower()
+        if edition != "playground":
+            raise PermissionError(
+                f"Incubator Computer Use is restricted to 'playground' edition (current: '{edition}')."
+            )
+        if not self.settings.enable_incubator_computer_use:
+            raise PermissionError(
+                "Incubator Computer Use is disabled (enable_incubator_computer_use=False)."
+            )
 
     def get_status(self) -> dict[str, Any]:
         chrome_path = discover_local_chrome_binary(self.settings.incubator_cu_chrome_bin)
@@ -525,8 +1299,147 @@ class IncubatorComputerUseService:
                 for h in self.settings.incubator_cu_allowed_hosts.split(",")
                 if h.strip()
             ],
+            "active_live_sessions": len(self._live_sessions),
             "last_probe_at": self._last_result.timestamp if self._last_result else None,
         }
+
+    def _normalize_local_base_url(self, base_url: str) -> str:
+        clean_base = (base_url or "http://127.0.0.1:8091").strip().rstrip("/")
+        parsed = urlparse(clean_base)
+        if (parsed.hostname or "").lower() == "testserver":
+            return "http://127.0.0.1:8091"
+        return clean_base
+
+    def get_presets(
+        self,
+        *,
+        base_url: str = "http://127.0.0.1:8091",
+        cep: str = "01310-100",
+        scout_id: str = "flora",
+    ) -> list[dict[str, str]]:
+        clean_base = self._normalize_local_base_url(base_url)
+        items: list[dict[str, str]] = []
+        for preset in INCUBATOR_TARGET_PRESETS.values():
+            url = preset["url"]
+            if url.startswith("/"):
+                url = f"{clean_base}{url}?cep={quote(cep)}&agent={quote(scout_id)}"
+            items.append(
+                {
+                    "id": preset["id"],
+                    "label": preset["label"],
+                    "url": url,
+                    "description": preset["description"],
+                }
+            )
+        return items
+
+    def resolve_preset_url(
+        self,
+        *,
+        preset_id: str = "sandbox",
+        target_url: str = "",
+        cep: str = "01310-100",
+        scout_id: str = "flora",
+        base_url: str = "http://127.0.0.1:8091",
+    ) -> tuple[str, str]:
+        clean_preset = (preset_id or "sandbox").strip().lower()
+        clean_base = self._normalize_local_base_url(base_url)
+        if target_url.strip():
+            safe = validate_live_target_url(
+                target_url.strip(),
+                self.settings.incubator_cu_allowed_hosts,
+                preset_id=clean_preset,
+            )
+            return clean_preset, safe
+        preset = INCUBATOR_TARGET_PRESETS.get(clean_preset, INCUBATOR_TARGET_PRESETS["sandbox"])
+        raw = preset["url"]
+        if raw.startswith("/"):
+            raw = f"{clean_base}{raw}?cep={quote(cep)}&agent={quote(scout_id)}"
+        safe = validate_live_target_url(
+            raw,
+            self.settings.incubator_cu_allowed_hosts,
+            preset_id=preset["id"],
+        )
+        return preset["id"], safe
+
+    async def start_or_get_live_session(
+        self,
+        *,
+        scout_id: str = "flora",
+        cep: str = "01310-100",
+        preset_id: str = "sandbox",
+        target_url: str = "",
+        mode_override: str | None = None,
+        base_url: str = "http://127.0.0.1:8091",
+    ) -> BaseLiveSessionDriver:
+        self._ensure_playground_enabled()
+        clean_scout = (scout_id or "flora").strip().lower() or "flora"
+        clean_cep = (cep or "01310-100").strip() or "01310-100"
+        resolved_preset, safe_url = self.resolve_preset_url(
+            preset_id=preset_id,
+            target_url=target_url,
+            cep=clean_cep,
+            scout_id=clean_scout,
+            base_url=base_url,
+        )
+        session_id = f"cu-{clean_scout}"
+
+        async with self._live_lock:
+            existing = self._live_sessions.get(session_id)
+            if existing is not None:
+                snap = existing.snapshot()
+                if snap.target_url != safe_url or snap.cep != clean_cep or snap.preset_id != resolved_preset:
+                    await existing.navigate(safe_url, cep=clean_cep, preset_id=resolved_preset)
+                return existing
+
+            effective_mode = (
+                mode_override or self.settings.incubator_cu_mode or "local_cdp"
+            ).strip().lower()
+            chrome_path = discover_local_chrome_binary(self.settings.incubator_cu_chrome_bin)
+            if effective_mode == "simulated" or (
+                effective_mode == "local_cdp" and not chrome_path
+            ):
+                driver: BaseLiveSessionDriver = LiveSimulatedSession(
+                    session_id=session_id,
+                    scout_id=clean_scout,
+                    cep=clean_cep,
+                    preset_id=resolved_preset,
+                    target_url=safe_url,
+                )
+            else:
+                driver = LiveCdpSession(
+                    session_id=session_id,
+                    scout_id=clean_scout,
+                    cep=clean_cep,
+                    preset_id=resolved_preset,
+                    target_url=safe_url,
+                    chrome_bin=self.settings.incubator_cu_chrome_bin,
+                    remote_cdp_url=(
+                        self.settings.incubator_cu_cdp_url
+                        if effective_mode == "remote_cdp"
+                        else ""
+                    ),
+                )
+            await driver.start()
+            self._live_sessions[session_id] = driver
+            return driver
+
+    def get_live_session(self, session_id: str) -> BaseLiveSessionDriver | None:
+        return self._live_sessions.get(session_id)
+
+    async def close_live_session(self, session_id: str) -> None:
+        async with self._live_lock:
+            driver = self._live_sessions.pop(session_id, None)
+        if driver is not None:
+            await driver.close()
+
+    async def shutdown_all_live_sessions(self) -> None:
+        async with self._live_lock:
+            drivers = list(self._live_sessions.values())
+            self._live_sessions.clear()
+        for driver in drivers:
+            with contextlib.suppress(Exception):
+                await driver.close()
 
     def _resolve_browser(self, mode_override: str | None = None) -> IncubatorBrowserPort:
         if self.browser_port is not None:
@@ -550,15 +1463,7 @@ class IncubatorComputerUseService:
         action: str = "inspect",
         mode_override: str | None = None,
     ) -> ComputerUseProbeResult:
-        edition = (self.settings.hive_edition or "").strip().lower()
-        if edition != "playground":
-            raise PermissionError(
-                f"Incubator Computer Use is restricted to 'playground' edition (current: '{edition}')."
-            )
-        if not self.settings.enable_incubator_computer_use:
-            raise PermissionError(
-                "Incubator Computer Use is disabled (enable_incubator_computer_use=False)."
-            )
+        self._ensure_playground_enabled()
 
         clean_action = (action or "inspect").strip().lower()
         if clean_action not in {"inspect", "reconnect_session"}:

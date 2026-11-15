@@ -38,9 +38,12 @@ from agents_swarm.genai_client import GenAIGateway
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.incubator.computer_use import (
     ComputerUseProbeResult,
+    ControlOwner,
     IncubatorComputerUseService,
+    LiveSessionSnapshot,
 )
 from agents_swarm.incubator.provisioner import IncubatorService
+from agents_swarm.incubator.sandbox_webchat import render_sandbox_webchat_html
 from agents_swarm.inspector.analyzer import InspectorService
 from agents_swarm.models import (
     CANONICAL_SCOUT_SESSION_MAP,
@@ -305,6 +308,23 @@ class IncubatorComputerUseProbeRequest(BaseModel):
 class IncubatorComputerUseToggleRequest(BaseModel):
     enabled: bool
     mode: str | None = None
+
+
+class IncubatorLiveSessionStartRequest(BaseModel):
+    scout_id: str = "flora"
+    cep: str = "01310-100"
+    preset_id: str = "sandbox"
+    target_url: str = ""
+    mode_override: str | None = None
+
+
+class IncubatorLiveSessionControlRequest(BaseModel):
+    action: str  # "set_control" | "start_mission" | "stop_mission" | "navigate"
+    owner: ControlOwner | None = None
+    mission: str = "commerce_chat"
+    preset_id: str = ""
+    target_url: str = ""
+    cep: str = ""
 
 
 class IncubatorCreateAgentRequest(BaseModel):
@@ -1683,6 +1703,8 @@ def create_app(
             with contextlib.suppress(Exception):
                 await marketplace_homologation_queue.shutdown()
             with contextlib.suppress(Exception):
+                await incubator_cu.shutdown_all_live_sessions()
+            with contextlib.suppress(Exception):
                 await hive_queen.stop_autonomous_campaign()
             with contextlib.suppress(Exception):
                 await hive_ledger.reclaim_expired_scout_tasks()
@@ -2891,6 +2913,111 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/sandbox/webchat", response_class=HTMLResponse, include_in_schema=False)
+    async def get_incubator_sandbox_webchat(
+        cep: str = "01310-100",
+        agent: str = "flora",
+        brand: str = "magalu-sandbox",
+    ) -> HTMLResponse:
+        edition = (cfg.hive_edition or "").strip().lower()
+        if edition != "playground":
+            raise HTTPException(
+                status_code=403,
+                detail="Sandbox webchat is restricted to 'playground' edition.",
+            )
+        return HTMLResponse(
+            content=render_sandbox_webchat_html(cep=cep, agent=agent, brand=brand)
+        )
+
+    @app.get("/api/incubator/computer-use/presets")
+    async def get_incubator_computer_use_presets(
+        request: Request,
+        cep: str = "01310-100",
+        scout_id: str = "flora",
+    ) -> dict[str, Any]:
+        base_url = str(request.base_url).rstrip("/")
+        return {
+            "ok": True,
+            "presets": incubator_cu.get_presets(
+                base_url=base_url,
+                cep=cep,
+                scout_id=scout_id,
+            ),
+        }
+
+    @app.post(
+        "/api/incubator/computer-use/session/start",
+        response_model=LiveSessionSnapshot,
+    )
+    async def post_incubator_computer_use_session_start(
+        request: Request,
+        body: IncubatorLiveSessionStartRequest,
+    ) -> LiveSessionSnapshot:
+        base_url = str(request.base_url).rstrip("/")
+        try:
+            driver = await incubator_cu.start_or_get_live_session(
+                scout_id=body.scout_id,
+                cep=body.cep,
+                preset_id=body.preset_id,
+                target_url=body.target_url,
+                mode_override=body.mode_override,
+                base_url=base_url,
+            )
+            return driver.snapshot()
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post(
+        "/api/incubator/computer-use/session/{session_id}/control",
+        response_model=LiveSessionSnapshot,
+    )
+    async def post_incubator_computer_use_session_control(
+        request: Request,
+        session_id: str,
+        body: IncubatorLiveSessionControlRequest,
+    ) -> LiveSessionSnapshot:
+        driver = incubator_cu.get_live_session(session_id)
+        if driver is None:
+            raise HTTPException(status_code=404, detail=f"Live session '{session_id}' not found.")
+        act = (body.action or "").strip().lower()
+        try:
+            if act == "set_control":
+                if body.owner is None:
+                    raise ValueError("owner is required for 'set_control'.")
+                return await driver.set_control_owner(body.owner)
+            if act == "start_mission":
+                return await driver.start_mission(mission=body.mission)
+            if act == "stop_mission":
+                return await driver.stop_mission()
+            if act == "navigate":
+                snap = driver.snapshot()
+                base_url = str(request.base_url).rstrip("/")
+                resolved_preset, safe_url = incubator_cu.resolve_preset_url(
+                    preset_id=body.preset_id or snap.preset_id,
+                    target_url=body.target_url,
+                    cep=body.cep or snap.cep,
+                    scout_id=snap.scout_id,
+                    base_url=base_url,
+                )
+                await driver.navigate(
+                    safe_url,
+                    cep=body.cep or snap.cep,
+                    preset_id=resolved_preset,
+                )
+                return driver.snapshot()
+            raise ValueError(f"Unsupported control action '{act}'.")
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/incubator/computer-use/session/{session_id}")
+    async def delete_incubator_computer_use_session(session_id: str) -> dict[str, Any]:
+        await incubator_cu.close_live_session(session_id)
+        return {"ok": True, "session_id": session_id}
 
     @app.get("/api/incubator/queue")
     async def get_incubator_queue() -> dict[str, Any]:
@@ -5510,6 +5637,105 @@ def create_app(
             pass
         finally:
             hive_ledger.unsubscribe(_forward_event)
+
+    @app.websocket("/ws/incubator/computer-use/{session_id}")
+    async def websocket_incubator_computer_use(
+        ws: WebSocket,
+        session_id: str,
+    ) -> None:
+        await ws.accept()
+        edition = (cfg.hive_edition or "").strip().lower()
+        if edition != "playground" or not cfg.enable_incubator_computer_use:
+            await ws.send_json(
+                {
+                    "type": "error",
+                    "detail": "Incubator Computer Use is only available in enabled Playground mode.",
+                }
+            )
+            await ws.close(code=1008)
+            return
+
+        driver = incubator_cu.get_live_session(session_id)
+        if driver is None:
+            await ws.send_json(
+                {"type": "error", "detail": f"Live session '{session_id}' not found."}
+            )
+            await ws.close(code=1008)
+            return
+
+        snap = driver.snapshot()
+        await ws.send_json(
+            {
+                "type": "state",
+                "payload": snap.model_dump(exclude={"last_frame_b64"}),
+            }
+        )
+        if snap.last_frame_b64:
+            await ws.send_json(
+                {
+                    "type": "frame",
+                    "data": snap.last_frame_b64,
+                    "fps": snap.fps,
+                    "timestamp": snap.timestamp,
+                }
+            )
+
+        async def _forward_cu_event(event: dict[str, Any]) -> None:
+            await ws.send_json(event)
+
+        driver.subscribe(_forward_cu_event)
+        try:
+            while True:
+                raw = await ws.receive_text()
+                if raw.strip().lower() == "ping":
+                    await ws.send_json({"type": "pong", "timestamp": _utc_now_iso()})
+                    continue
+                try:
+                    cmd = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(cmd, dict):
+                    continue
+                msg_type = str(cmd.get("type") or "").strip().lower()
+                if msg_type == "set_control":
+                    owner_val = str(cmd.get("owner") or "idle").strip().lower()
+                    if owner_val in {"idle", "bot", "human"}:
+                        typed_owner: ControlOwner = (
+                            "human"
+                            if owner_val == "human"
+                            else ("bot" if owner_val == "bot" else "idle")
+                        )
+                        await driver.set_control_owner(typed_owner)
+                elif msg_type == "start_mission":
+                    await driver.start_mission(mission=str(cmd.get("mission") or "commerce_chat"))
+                elif msg_type == "stop_mission":
+                    await driver.stop_mission()
+                elif msg_type == "navigate":
+                    cur = driver.snapshot()
+                    scheme = ws.url.scheme.replace("ws", "http")
+                    host_hdr = ws.headers.get("host") or "127.0.0.1:8091"
+                    base_http = f"{scheme}://{host_hdr}"
+                    try:
+                        resolved_preset, safe_url = incubator_cu.resolve_preset_url(
+                            preset_id=str(cmd.get("preset_id") or cur.preset_id),
+                            target_url=str(cmd.get("target_url") or ""),
+                            cep=str(cmd.get("cep") or cur.cep),
+                            scout_id=cur.scout_id,
+                            base_url=base_http,
+                        )
+                        await driver.navigate(
+                            safe_url,
+                            cep=str(cmd.get("cep") or cur.cep),
+                            preset_id=resolved_preset,
+                        )
+                    except Exception as exc:
+                        await ws.send_json({"type": "error", "detail": str(exc)})
+                elif msg_type == "human_input":
+                    await driver.handle_human_input(cmd)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            driver.unsubscribe(_forward_cu_event)
 
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_spa_or_static(full_path: str) -> Response:

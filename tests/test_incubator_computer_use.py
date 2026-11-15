@@ -13,7 +13,9 @@ from agents_swarm.incubator.computer_use import (
     SimulatedIncubatorBrowser,
     discover_local_chrome_binary,
     validate_incubator_target_url,
+    validate_live_target_url,
 )
+from agents_swarm.incubator.sandbox_webchat import render_sandbox_webchat_html
 from agents_swarm.server.app import create_app
 
 
@@ -267,4 +269,111 @@ async def test_incubator_queue_deduplicates_scouts_and_creates_agent(
         assert queue_res_3.status_code == 200
         pending_final = [item["waha_session"] for item in queue_res_3.json()["pending"]]
         assert "flora" not in pending_final
+
+
+def test_validate_live_target_url_and_sandbox_html() -> None:
+    safe_magalu = validate_live_target_url(
+        "https://atendimento.magazineluiza.com.br/hc/pt-br/p/contatos",
+        "127.0.0.1,localhost",
+        preset_id="magalu",
+    )
+    assert safe_magalu.startswith("https://atendimento.magazineluiza.com.br/")
+
+    with pytest.raises(ValueError, match="SSRF|blocked"):
+        validate_live_target_url(
+            "http://10.0.0.5/internal",
+            "127.0.0.1,localhost,10.0.0.5",
+            preset_id="sandbox",
+        )
+
+    with pytest.raises(ValueError, match="scheme"):
+        validate_live_target_url("chrome://settings", "127.0.0.1,localhost", preset_id="sandbox")
+
+    rendered = render_sandbox_webchat_html(cep="50030-230", agent="flora<script>")
+    assert "50030-230" in rendered
+    assert "flora&lt;script&gt;" in rendered
+    assert 'id="btn-start-purchase"' in rendered
+    assert 'id="chat-input"' in rendered
+    assert 'id="chat-send"' in rendered
+
+
+@pytest.mark.asyncio
+async def test_live_session_screencast_ws_and_human_lock(
+    temp_honeycomb_ledger: HoneycombLedger,
+    hive_settings: HiveSettings,
+) -> None:
+    hive_settings.hive_edition = "playground"
+    hive_settings.enable_incubator_computer_use = True
+    hive_settings.incubator_cu_mode = "simulated"
+
+    app = create_app(ledger=temp_honeycomb_ledger, settings=hive_settings)
+    with TestClient(app) as client:
+        sandbox_res = client.get("/sandbox/webchat?cep=01310-100&agent=flora")
+        assert sandbox_res.status_code == 200
+        assert "Compre com nosso consultor" in sandbox_res.text
+
+        presets_res = client.get("/api/incubator/computer-use/presets?cep=01310-100&scout_id=flora")
+        assert presets_res.status_code == 200
+        preset_ids = [p["id"] for p in presets_res.json()["presets"]]
+        assert preset_ids[:2] == ["sandbox", "magalu"]
+
+        start_res = client.post(
+            "/api/incubator/computer-use/session/start",
+            json={"scout_id": "flora", "cep": "01310-100", "preset_id": "sandbox"},
+        )
+        assert start_res.status_code == 200
+        session_data = start_res.json()
+        session_id = session_data["session_id"]
+        assert session_id == "cu-flora"
+        assert session_data["control_owner"] == "idle"
+        assert session_data["preset_id"] == "sandbox"
+
+        driver = app.state.incubator_cu.get_live_session(session_id)
+        assert driver is not None
+
+        # Human input rejected while control_owner != 'human'
+        assert await driver.handle_human_input({"kind": "mouse", "event": "down", "x": 100, "y": 100}) is False
+
+        # Switch to human control -> human input accepted
+        ctrl_human = client.post(
+            f"/api/incubator/computer-use/session/{session_id}/control",
+            json={"action": "set_control", "owner": "human"},
+        )
+        assert ctrl_human.status_code == 200
+        assert ctrl_human.json()["control_owner"] == "human"
+        assert await driver.handle_human_input({"kind": "mouse", "event": "down", "x": 220, "y": 310}) is True
+
+        # WebSocket streams initial state, frame, and executes mission
+        with client.websocket_connect(f"/ws/incubator/computer-use/{session_id}") as ws:
+            msg_state = ws.receive_json()
+            assert msg_state["type"] == "state"
+            msg_frame = ws.receive_json()
+            assert msg_frame["type"] == "frame"
+            assert len(msg_frame["data"]) > 10
+
+            ws.send_json({"type": "start_mission", "mission": "commerce_chat"})
+            seen_cursor = False
+            for _ in range(12):
+                evt = ws.receive_json()
+                if evt.get("type") == "cursor":
+                    seen_cursor = True
+                    break
+            assert seen_cursor is True
+
+        del_res = client.delete(f"/api/incubator/computer-use/session/{session_id}")
+        assert del_res.status_code == 200
+        assert app.state.incubator_cu.get_live_session(session_id) is None
+
+
+@pytest.mark.asyncio
+async def test_sandbox_webchat_blocked_in_alpha_edition(
+    temp_honeycomb_ledger: HoneycombLedger,
+    hive_settings: HiveSettings,
+) -> None:
+    hive_settings.hive_edition = "alpha"
+    app = create_app(ledger=temp_honeycomb_ledger, settings=hive_settings)
+    with TestClient(app) as client:
+        res = client.get("/sandbox/webchat")
+        assert res.status_code == 403
+
 
