@@ -412,27 +412,57 @@ class HeadlessCdpIncubatorBrowser:
                 return dict(result) if isinstance(result, dict) else {}
         raise TimeoutError(f"CDP call '{method}' timed out after {timeout_s}s.")
 
-    async def _wait_for_cdp_endpoint(self, base_http_url: str, timeout_s: float = 8.0) -> str:
+    async def _open_cdp_target(
+        self,
+        base_http_url: str,
+        timeout_s: float = 8.0,
+        *,
+        prefer_new_tab: bool = False,
+    ) -> tuple[str, str]:
         deadline = time.monotonic() + timeout_s
+        clean_base = base_http_url.strip().rstrip("/")
         async with httpx.AsyncClient(timeout=2.0) as client:
             while time.monotonic() < deadline:
                 try:
-                    res = await client.get(f"{base_http_url}/json/list")
+                    if prefer_new_tab:
+                        for method_name in ("PUT", "GET"):
+                            create_res = await client.request(
+                                method_name, f"{clean_base}/json/new?about:blank"
+                            )
+                            if create_res.status_code == 200:
+                                created = create_res.json()
+                                if isinstance(created, dict) and created.get("webSocketDebuggerUrl"):
+                                    return str(created["webSocketDebuggerUrl"]), str(created.get("id") or "")
+                    res = await client.get(f"{clean_base}/json/list")
                     if res.status_code == 200:
                         targets = res.json()
                         if isinstance(targets, list):
                             for tgt in targets:
                                 if tgt.get("type") == "page" and tgt.get("webSocketDebuggerUrl"):
-                                    return str(tgt["webSocketDebuggerUrl"])
-                            create_res = await client.put(f"{base_http_url}/json/new?about:blank")
+                                    return str(tgt["webSocketDebuggerUrl"]), str(tgt.get("id") or "")
+                            create_res = await client.put(f"{clean_base}/json/new?about:blank")
                             if create_res.status_code == 200:
                                 created = create_res.json()
-                                if created.get("webSocketDebuggerUrl"):
-                                    return str(created["webSocketDebuggerUrl"])
+                                if isinstance(created, dict) and created.get("webSocketDebuggerUrl"):
+                                    return str(created["webSocketDebuggerUrl"]), str(created.get("id") or "")
                 except Exception:
                     pass
                 await asyncio.sleep(0.2)
         raise RuntimeError(f"Headless browser CDP endpoint not ready at {base_http_url}.")
+
+    async def _wait_for_cdp_endpoint(
+        self,
+        base_http_url: str,
+        timeout_s: float = 8.0,
+        *,
+        prefer_new_tab: bool = False,
+    ) -> str:
+        ws_url, _target_id = await self._open_cdp_target(
+            base_http_url,
+            timeout_s=timeout_s,
+            prefer_new_tab=prefer_new_tab,
+        )
+        return ws_url
 
     async def run_bridge_probe(
         self,
@@ -942,11 +972,14 @@ class LiveCdpSession(BaseLiveSessionDriver):
         )
         self._chrome_bin = chrome_bin
         self._remote_cdp_url = remote_cdp_url.strip().rstrip("/")
+        self._remote_target_id: str = ""
         self._profile_dir = profile_dir.strip()
         self._proc: subprocess.Popen[bytes] | None = None
         self._temp_profile: tempfile.TemporaryDirectory[str] | None = None
         self._ws: Any = None
         self._reader_task: asyncio.Task[None] | None = None
+        self._gate_refresh_task: asyncio.Task[None] | None = None
+        self._navigating = False
         self._req_seq = 0
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._frame_times: list[float] = []
@@ -982,7 +1015,13 @@ class LiveCdpSession(BaseLiveSessionDriver):
             cdp_http = f"http://127.0.0.1:{port}"
 
         helper = HeadlessCdpIncubatorBrowser(chrome_bin=self._chrome_bin, remote_cdp_url=self._remote_cdp_url)
-        ws_url = await helper._wait_for_cdp_endpoint(cdp_http, timeout_s=8.0)
+        ws_url, target_id = await helper._open_cdp_target(
+            cdp_http,
+            timeout_s=8.0,
+            prefer_new_tab=bool(self._remote_cdp_url),
+        )
+        if self._remote_cdp_url:
+            self._remote_target_id = target_id
         self._ws = await ws_connect(ws_url, max_size=16 * 1024 * 1024)
         self._reader_task = asyncio.create_task(self._reader_loop())
 
@@ -1072,6 +1111,10 @@ class LiveCdpSession(BaseLiveSessionDriver):
                     if not frame.get("parentId") and frame.get("url"):
                         self._state.target_url = str(frame["url"])
                         await self._emit_state()
+                        if not self._navigating and (
+                            self._state.control_owner == "human" or self._state.blocked_reason is not None
+                        ):
+                            self._schedule_gate_refresh(delay_s=0.4)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1084,31 +1127,9 @@ class LiveCdpSession(BaseLiveSessionDriver):
         with contextlib.suppress(Exception):
             await self._call("Page.screencastFrameAck", {"sessionId": session_ack_id}, timeout_s=3.0)
 
-    async def navigate(self, url: str, cep: str = "", preset_id: str = "") -> None:
-        t0 = time.monotonic()
-        if cep:
-            self._state.cep = cep
-            await self._apply_cep_geolocation(cep)
-        if preset_id:
-            self._state.preset_id = preset_id
-        self._state.target_url = url
-        await self._call("Page.navigate", {"url": url})
-        for _ in range(25):
-            ready_res = await self._call(
-                "Runtime.evaluate",
-                {
-                    "expression": "({ready: document.readyState, title: document.title || ''})",
-                    "returnByValue": True,
-                },
-            )
-            val = ready_res.get("result", {}).get("value") or {}
-            if val.get("title"):
-                self._state.page_title = str(val["title"])
-            if val.get("ready") == "complete":
-                break
-            await asyncio.sleep(0.2)
-        await asyncio.sleep(0.15)
+    async def _evaluate_page_gate(self) -> tuple[str, str | None]:
         gate_reason: str | None = None
+        title = self._state.page_title
         with contextlib.suppress(Exception):
             gate_res = await self._call(
                 "Runtime.evaluate",
@@ -1123,13 +1144,16 @@ class LiveCdpSession(BaseLiveSessionDriver):
                 },
             )
             gate_val = gate_res.get("result", {}).get("value") or {}
-            if gate_val.get("title"):
-                self._state.page_title = str(gate_val["title"])
+            title = str(gate_val.get("title") or "")
+            if title:
+                self._state.page_title = title
             gate_reason = detect_waf_or_captcha_gate(
-                str(gate_val.get("title") or ""),
+                title,
                 str(gate_val.get("text") or ""),
             )
-        self._state.blocked_reason = gate_reason
+        return title, gate_reason
+
+    async def _capture_and_emit_frame(self) -> None:
         with contextlib.suppress(Exception):
             shot_res = await self._call("Page.captureScreenshot", {"format": "jpeg", "quality": 78})
             shot_b64 = str(shot_res.get("data") or "")
@@ -1143,40 +1167,95 @@ class LiveCdpSession(BaseLiveSessionDriver):
                         "timestamp": _utc_now_iso(),
                     }
                 )
-        if gate_reason:
-            self._append_step(
-                "waf_gate",
-                url,
-                "BLOCKED",
-                gate_reason,
-                int((time.monotonic() - t0) * 1000),
-            )
-        else:
-            self._append_step(
-                "navigate",
-                url,
-                "OK",
-                f"Página carregada ({self._state.page_title or url}).",
-                int((time.monotonic() - t0) * 1000),
-            )
-        await self._emit_state()
 
-    async def _get_element_center(self, selector: str) -> tuple[float, float] | None:
-        expr = (
-            "(() => {"
-            f"const el = document.querySelector({json.dumps(selector)});"
-            "if (!el) return null;"
-            "el.scrollIntoView({block: 'center', inline: 'center'});"
-            "const r = el.getBoundingClientRect();"
-            "if (r.width <= 0 || r.height <= 0) return null;"
-            "return {x: r.left + r.width / 2, y: r.top + r.height / 2};"
-            "})()"
-        )
-        res = await self._call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
-        val = res.get("result", {}).get("value")
-        if isinstance(val, dict) and "x" in val and "y" in val:
-            return float(val["x"]), float(val["y"])
-        return None
+    async def _refresh_page_gate_state(self) -> None:
+        if self._closed or self._ws is None:
+            return
+        prev_reason = self._state.blocked_reason
+        prev_title = self._state.page_title
+        new_title, new_reason = await self._evaluate_page_gate()
+        self._state.blocked_reason = new_reason
+        if prev_reason and not new_reason:
+            self._append_step(
+                "manual_unlock",
+                self._state.target_url,
+                "OK",
+                f"Verificação concluída manualmente ({new_title or self._state.target_url}); sessão liberada.",
+            )
+            await self._capture_and_emit_frame()
+            await self._emit_state()
+        elif not prev_reason and new_reason:
+            self._append_step("waf_gate", self._state.target_url, "BLOCKED", new_reason)
+            await self._capture_and_emit_frame()
+            await self._emit_state()
+        elif new_title and new_title != prev_title:
+            await self._emit_state()
+
+    def _schedule_gate_refresh(self, delay_s: float = 0.45) -> None:
+        if self._closed:
+            return
+        if self._gate_refresh_task is not None and not self._gate_refresh_task.done():
+            self._gate_refresh_task.cancel()
+
+        async def _delayed_refresh() -> None:
+            try:
+                await asyncio.sleep(delay_s)
+                await self._refresh_page_gate_state()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                return
+
+        self._gate_refresh_task = asyncio.create_task(_delayed_refresh())
+
+    async def navigate(self, url: str, cep: str = "", preset_id: str = "") -> None:
+        t0 = time.monotonic()
+        self._navigating = True
+        try:
+            if cep:
+                self._state.cep = cep
+                await self._apply_cep_geolocation(cep)
+            if preset_id:
+                self._state.preset_id = preset_id
+            self._state.target_url = url
+            await self._call("Page.navigate", {"url": url})
+            for _ in range(25):
+                ready_res = await self._call(
+                    "Runtime.evaluate",
+                    {
+                        "expression": "({ready: document.readyState, title: document.title || ''})",
+                        "returnByValue": True,
+                    },
+                )
+                val = ready_res.get("result", {}).get("value") or {}
+                if val.get("title"):
+                    self._state.page_title = str(val["title"])
+                if val.get("ready") == "complete":
+                    break
+                await asyncio.sleep(0.2)
+            await asyncio.sleep(0.15)
+            _title, gate_reason = await self._evaluate_page_gate()
+            self._state.blocked_reason = gate_reason
+            await self._capture_and_emit_frame()
+            if gate_reason:
+                self._append_step(
+                    "waf_gate",
+                    url,
+                    "BLOCKED",
+                    gate_reason,
+                    int((time.monotonic() - t0) * 1000),
+                )
+            else:
+                self._append_step(
+                    "navigate",
+                    url,
+                    "OK",
+                    f"Página carregada ({self._state.page_title or url}).",
+                    int((time.monotonic() - t0) * 1000),
+                )
+            await self._emit_state()
+        finally:
+            self._navigating = False
 
     async def _move_cursor_smoothly(self, to_x: float, to_y: float, action: str) -> None:
         from_x = self._state.cursor.x
@@ -1244,40 +1323,122 @@ class LiveCdpSession(BaseLiveSessionDriver):
         await self._emit_state()
         return self.snapshot()
 
+    async def _find_dom_candidate(self, kind: str) -> dict[str, Any] | None:
+        """Locate a visible interactive CTA, text input, or submit control on arbitrary pages."""
+        expr = f"""
+        (() => {{
+          const kind = {json.dumps(kind)};
+          const visibleBox = (el) => {{
+            if (!el) return null;
+            const style = window.getComputedStyle(el);
+            if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return null;
+            el.scrollIntoView({{block: 'center', inline: 'center'}});
+            const r = el.getBoundingClientRect();
+            if (r.width < 16 || r.height < 12) return null;
+            return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
+          }};
+          const describe = (el, fallback) => (
+            (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.innerText || el.id || fallback || '')
+              .trim()
+              .replace(/\\s+/g, ' ')
+              .slice(0, 60)
+          );
+          if (kind === 'cta') {{
+            const exact = document.querySelector('#btn-start-purchase');
+            const exactBox = visibleBox(exact);
+            if (exactBox) return {{...exactBox, label: describe(exact, '#btn-start-purchase'), tag: 'button'}};
+            const nodes = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+            const allowRe = /(fazer uma compra|comprar pelo chat|falar no chat|atendimento online|iniciar chat|chat online|fale conosco)/i;
+            const denyRe = /(finalizar|pagar|excluir|apagar|sair|logout)/i;
+            for (const el of nodes) {{
+              const txt = describe(el, '');
+              if (!txt || denyRe.test(txt) || !allowRe.test(txt)) continue;
+              const box = visibleBox(el);
+              if (box) return {{...box, label: txt, tag: el.tagName.toLowerCase()}};
+            }}
+            return null;
+          }}
+          if (kind === 'input') {{
+            const selectors = [
+              '#chat-input',
+              'textarea:not([disabled])',
+              'input[placeholder*="dúvida" i]:not([disabled])',
+              'input[placeholder*="mensagem" i]:not([disabled])',
+              'input[placeholder*="message" i]:not([disabled])',
+              'input[placeholder*="escreva" i]:not([disabled])',
+              'input[type="search"]:not([disabled])',
+              'input[type="text"]:not([disabled])',
+              '[contenteditable="true"]'
+            ];
+            for (const sel of selectors) {{
+              const candidates = Array.from(document.querySelectorAll(sel));
+              for (const el of candidates) {{
+                const box = visibleBox(el);
+                if (box) return {{...box, label: describe(el, sel), tag: el.tagName.toLowerCase(), isChat: sel === '#chat-input' || /mensagem|message/i.test(sel)}};
+              }}
+            }}
+            return null;
+          }}
+          if (kind === 'submit') {{
+            const exact = document.querySelector('#chat-send');
+            const exactBox = visibleBox(exact);
+            if (exactBox) return {{...exactBox, label: describe(exact, '#chat-send'), tag: 'button'}};
+            const nodes = Array.from(document.querySelectorAll('button[type="submit"], button[aria-label*="enviar" i], button[aria-label*="buscar" i], button[aria-label*="pesquisar" i]'));
+            for (const el of nodes) {{
+              const box = visibleBox(el);
+              if (box) return {{...box, label: describe(el, 'submit'), tag: 'button'}};
+            }}
+            return null;
+          }}
+          return null;
+        }})()
+        """
+        res = await self._call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+        val = res.get("result", {}).get("value")
+        return val if isinstance(val, dict) and "x" in val and "y" in val else None
+
     async def _run_cdp_mission(self) -> None:
         try:
             if not await self._wait_if_human_paused():
                 return
-            buy_coords = await self._get_element_center("#btn-start-purchase")
-            if buy_coords is not None:
-                await self._move_cursor_smoothly(buy_coords[0], buy_coords[1], "mouse_move")
-                self._append_step("mouse_move", "#btn-start-purchase", "OK", "Cursor movido para 'Fazer uma compra'.")
+            cta = await self._find_dom_candidate("cta")
+            if cta is not None:
+                cx, cy = float(cta["x"]), float(cta["y"])
+                cta_label = str(cta.get("label") or "CTA")
+                await self._move_cursor_smoothly(cx, cy, "mouse_move")
+                self._append_step("mouse_move", cta_label, "OK", f"Cursor movido para '{cta_label}'.")
                 await self._emit_state()
                 if not await self._wait_if_human_paused():
                     return
-                await self._click_at(buy_coords[0], buy_coords[1])
-                self._append_step("click", "#btn-start-purchase", "OK", "Clicou em 'Fazer uma compra' no chat.")
+                await self._click_at(cx, cy)
+                self._append_step("click", cta_label, "OK", f"Clicou em '{cta_label}'.")
                 await self._emit_state()
                 await asyncio.sleep(0.6)
 
-            input_coords = await self._get_element_center("#chat-input")
-            if input_coords is None:
-                input_coords = await self._get_element_center("input[placeholder*='message' i], textarea")
-            if input_coords is not None:
+            field = await self._find_dom_candidate("input")
+            if field is not None:
                 if not await self._wait_if_human_paused():
                     return
-                await self._move_cursor_smoothly(input_coords[0], input_coords[1], "mouse_move")
-                await self._click_at(input_coords[0], input_coords[1])
-                msg_text = f"Quero comprar uma Smart TV para o CEP {self._state.cep}"
-                self._append_step("type", "#chat-input", "OK", f"Digitando: '{msg_text}'.")
+                fx, fy = float(field["x"]), float(field["y"])
+                field_label = str(field.get("label") or "input")
+                await self._move_cursor_smoothly(fx, fy, "mouse_move")
+                await self._click_at(fx, fy)
+                if field.get("isChat") or self._state.preset_id == "sandbox":
+                    msg_text = f"Quero comprar uma Smart TV para o CEP {self._state.cep}"
+                else:
+                    msg_text = f"Entrega e compra pelo atendimento para o CEP {self._state.cep}"
+                self._append_step("type", field_label, "OK", f"Digitando em '{field_label}': '{msg_text}'.")
                 await self._emit_state()
                 await self._type_text(msg_text)
 
-                send_coords = await self._get_element_center("#chat-send")
-                if send_coords is not None and await self._wait_if_human_paused():
-                    await self._move_cursor_smoothly(send_coords[0], send_coords[1], "click")
-                    await self._click_at(send_coords[0], send_coords[1])
+                submit = await self._find_dom_candidate("submit")
+                if submit is not None and await self._wait_if_human_paused():
+                    sx, sy = float(submit["x"]), float(submit["y"])
+                    submit_label = str(submit.get("label") or "Enviar")
+                    await self._move_cursor_smoothly(sx, sy, "click")
+                    await self._click_at(sx, sy)
                 else:
+                    submit_label = "Enter"
                     await self._call(
                         "Input.dispatchKeyEvent",
                         {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13},
@@ -1286,11 +1447,16 @@ class LiveCdpSession(BaseLiveSessionDriver):
                         "Input.dispatchKeyEvent",
                         {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13},
                     )
-                self._append_step("send_message", "#chat-send", "OK", "Mensagem enviada no widget de vendas.")
+                self._append_step("send_message", submit_label, "OK", f"Consulta/mensagem enviada via '{submit_label}'.")
                 await self._emit_state()
                 await asyncio.sleep(0.7)
             else:
-                self._append_step("inspect", "dom", "SKIPPED", "Widget de chat não localizado automaticamente nesta URL.")
+                self._append_step(
+                    "inspect",
+                    "dom",
+                    "SKIPPED",
+                    f"Nenhum campo de chat ou busca visível localizado em '{self._state.page_title or self._state.target_url}'.",
+                )
                 await self._emit_state()
 
             self._state.bot_running = False
@@ -1327,6 +1493,7 @@ class LiveCdpSession(BaseLiveSessionDriver):
                     "Input.dispatchMouseEvent",
                     {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1},
                 )
+                self._schedule_gate_refresh(delay_s=0.45)
             elif evt == "wheel":
                 dy = float(payload.get("delta_y") or 0.0)
                 await self._call(
@@ -1351,12 +1518,19 @@ class LiveCdpSession(BaseLiveSessionDriver):
                     "Input.dispatchKeyEvent",
                     {"type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": code_num},
                 )
+                if key == "Enter":
+                    self._schedule_gate_refresh(delay_s=0.45)
                 return True
         return False
 
     async def close(self) -> None:
         self._closed = True
         self._resume_event.set()
+        if self._gate_refresh_task is not None and not self._gate_refresh_task.done():
+            self._gate_refresh_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._gate_refresh_task
+            self._gate_refresh_task = None
         await self.stop_mission()
         if self._ws is not None:
             with contextlib.suppress(Exception):
@@ -1364,6 +1538,11 @@ class LiveCdpSession(BaseLiveSessionDriver):
             with contextlib.suppress(Exception):
                 await self._ws.close()
             self._ws = None
+        if self._remote_cdp_url and self._remote_target_id:
+            with contextlib.suppress(Exception):
+                async with httpx.AsyncClient(timeout=2.0) as client:
+                    await client.get(f"{self._remote_cdp_url}/json/close/{self._remote_target_id}")
+            self._remote_target_id = ""
         if self._reader_task is not None and not self._reader_task.done():
             self._reader_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1376,6 +1555,7 @@ class LiveCdpSession(BaseLiveSessionDriver):
             if self._proc.poll() is None:
                 with contextlib.suppress(Exception):
                     self._proc.kill()
+                    self._proc.wait(timeout=2)
             self._proc = None
         if self._temp_profile is not None:
             with contextlib.suppress(Exception):

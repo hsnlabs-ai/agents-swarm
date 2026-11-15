@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 from agents_swarm.config import HiveSettings
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.incubator.computer_use import (
+    HeadlessCdpIncubatorBrowser,
     IncubatorComputerUseService,
+    LiveCdpSession,
     SimulatedIncubatorBrowser,
     detect_waf_or_captcha_gate,
     discover_local_chrome_binary,
@@ -492,6 +494,162 @@ async def test_blocked_mission_halts_without_bypass_and_toggle_accepts_remote_cd
             json={"scout_id": "flora", "cep": "01310-100", "preset_id": "sandbox"},
         )
         assert missing_url_res.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_cdp_manual_unlock_and_dynamic_dom_mission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = LiveCdpSession(
+        session_id="cu-flora",
+        scout_id="flora",
+        cep="01310-100",
+        preset_id="renner",
+        target_url="https://atendimento.lojasrenner.com.br/s/",
+    )
+    session._ws = object()
+    session._state.blocked_reason = "Verificação humana (Cloudflare Turnstile) detectada."
+
+    dispatched: list[tuple[str, dict[str, object]]] = []
+
+    async def fake_call(
+        method: str,
+        params: dict[str, object] | None = None,
+        timeout_s: float = 10.0,
+    ) -> dict[str, object]:
+        _ = timeout_s
+        p = params or {}
+        dispatched.append((method, p))
+        if method == "Runtime.evaluate":
+            expr = str(p.get("expression") or "")
+            if 'const kind = "cta"' in expr:
+                return {"result": {"value": None}}
+            if 'const kind = "input"' in expr:
+                return {
+                    "result": {
+                        "value": {
+                            "x": 520.0,
+                            "y": 140.0,
+                            "label": "Qual a sua dúvida",
+                            "tag": "input",
+                            "isChat": False,
+                        }
+                    }
+                }
+            if 'const kind = "submit"' in expr:
+                return {
+                    "result": {
+                        "value": {"x": 880.0, "y": 140.0, "label": "Buscar", "tag": "button"}
+                    }
+                }
+            if "slice(0, 1200)" in expr:
+                return {
+                    "result": {
+                        "value": {
+                            "title": "Central de Ajuda",
+                            "text": "Lojas Renner · Qual a sua dúvida?",
+                        }
+                    }
+                }
+        if method == "Page.captureScreenshot":
+            return {"data": "ZmFrZWpwZWc="}
+        return {}
+
+    monkeypatch.setattr(session, "_call", fake_call)
+    await session._refresh_page_gate_state()
+    assert session.snapshot().blocked_reason is None
+    assert session.snapshot().page_title == "Central de Ajuda"
+    assert session.snapshot().steps[-1].action == "manual_unlock"
+
+    await session.start_mission("commerce_chat")
+    if session._mission_task is not None:
+        await session._mission_task
+    snap = session.snapshot()
+    assert snap.bot_running is False
+    assert any(s.action == "type" and "Qual a sua dúvida" in s.target for s in snap.steps)
+    assert any(s.action == "send_message" and "Buscar" in s.target for s in snap.steps)
+    assert any(m == "Input.insertText" for m, _ in dispatched)
+
+
+@pytest.mark.asyncio
+async def test_remote_cdp_toggle_persists_across_restart_and_prefers_new_tab(
+    temp_honeycomb_ledger: HoneycombLedger,
+    hive_settings: HiveSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hive_settings.hive_edition = "playground"
+    hive_settings.enable_incubator_computer_use = True
+    app1 = create_app(ledger=temp_honeycomb_ledger, settings=hive_settings)
+
+    with TestClient(app1) as client1:
+        res = client1.post(
+            "/api/incubator/computer-use/toggle",
+            json={"enabled": True, "mode": "remote_cdp", "cdp_url": "http://127.0.0.1:9222"},
+        )
+        assert res.status_code == 200
+
+    restarted_settings = HiveSettings(
+        hive_edition="playground",
+        enable_incubator_computer_use=True,
+        incubator_cu_mode="local_cdp",
+        incubator_cu_cdp_url="",
+    )
+    app2 = create_app(ledger=temp_honeycomb_ledger, settings=restarted_settings)
+    with TestClient(app2) as client2:
+        status_res = client2.get("/api/incubator/computer-use/status")
+        assert status_res.status_code == 200
+        assert status_res.json()["mode"] == "remote_cdp"
+        assert status_res.json()["remote_cdp_url"] == "http://127.0.0.1:9222"
+
+    # Verify _open_cdp_target prefers /json/new when prefer_new_tab=True
+    class FakeResp:
+        def __init__(self, status_code: int, payload: object) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self) -> object:
+            return self._payload
+
+    calls: list[tuple[str, str]] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            _ = args, kwargs
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def request(self, method: str, url: str) -> FakeResp:
+            calls.append((method, url))
+            return FakeResp(
+                200,
+                {
+                    "id": "TAB-NEW-99",
+                    "type": "page",
+                    "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/TAB-NEW-99",
+                },
+            )
+
+        async def get(self, url: str) -> FakeResp:
+            calls.append(("GET", url))
+            return FakeResp(
+                200,
+                [{"id": "EXISTING-USER-TAB", "type": "page", "webSocketDebuggerUrl": "ws://existing"}],
+            )
+
+        async def put(self, url: str) -> FakeResp:
+            return await self.request("PUT", url)
+
+    monkeypatch.setattr("agents_swarm.incubator.computer_use.httpx.AsyncClient", FakeAsyncClient)
+    browser = HeadlessCdpIncubatorBrowser(remote_cdp_url="http://127.0.0.1:9222")
+    ws_url, target_id = await browser._open_cdp_target("http://127.0.0.1:9222", prefer_new_tab=True)
+    assert target_id == "TAB-NEW-99"
+    assert ws_url.endswith("/TAB-NEW-99")
+    assert calls[0] == ("PUT", "http://127.0.0.1:9222/json/new?about:blank")
+
 
 
 

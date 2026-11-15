@@ -735,27 +735,46 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
         >
           <div>
             <strong>Proteção anti-bot detectada ({blockedReason}):</strong> o bot foi interrompido com
-            segurança e não tenta burlar CAPTCHA/WAF. Conecte um{" "}
-            <strong>Browser Externo (Donut / Steel / Chrome visível)</strong> com perfil persistente ou
-            use um alvo liberado (ex.: Sandbox ou Lojas Renner).
+            segurança e não tenta burlar CAPTCHA/WAF. Clique em <strong>Assumir Controle</strong> para
+            concluir aqui dentro da Incubadora (o cookie fica salvo no perfil do agente) ou conecte{" "}
+            <strong>Steel (Apache-2.0) / CDP externo</strong>.
           </div>
-          <button
-            type="button"
-            onClick={() => setShowRuntimeConfig(true)}
-            style={{
-              border: "1px solid rgba(146, 64, 14, 0.35)",
-              background: "#FFFFFF",
-              color: "#92400E",
-              fontSize: 12,
-              fontWeight: 600,
-              padding: "5px 10px",
-              borderRadius: 8,
-              cursor: "pointer",
-              flexShrink: 0,
-            }}
-          >
-            Configurar Browser Externo (CDP)
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            {!isHuman && (
+              <button
+                type="button"
+                onClick={() => handleSetControl("human")}
+                style={{
+                  border: "1px solid #D97706",
+                  background: "#FEF3C7",
+                  color: "#92400E",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  padding: "5px 10px",
+                  borderRadius: 8,
+                  cursor: "pointer",
+                }}
+              >
+                Assumir Controle aqui
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowRuntimeConfig(true)}
+              style={{
+                border: "1px solid rgba(146, 64, 14, 0.35)",
+                background: "#FFFFFF",
+                color: "#92400E",
+                fontSize: 12,
+                fontWeight: 600,
+                padding: "5px 10px",
+                borderRadius: 8,
+                cursor: "pointer",
+              }}
+            >
+              Configurar CDP
+            </button>
+          </div>
         </div>
       )}
 

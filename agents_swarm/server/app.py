@@ -1647,6 +1647,18 @@ def create_app(
             cfg.homeostasis_interval_s = float(saved["homeostasis_interval_s"])
         if isinstance(saved.get("scout_traces"), bool):
             cfg.scout_traces = bool(saved["scout_traces"])
+        if (cfg.hive_edition or "").strip().lower() == "playground":
+            saved_cu_mode = saved.get("incubator_cu_mode")
+            if isinstance(saved_cu_mode, str) and saved_cu_mode.strip().lower() in {
+                "simulated",
+                "local_cdp",
+                "remote_cdp",
+            }:
+                cfg.incubator_cu_mode = saved_cu_mode.strip().lower()
+            saved_cu_cdp = saved.get("incubator_cu_cdp_url")
+            if isinstance(saved_cu_cdp, str):
+                with contextlib.suppress(ValueError):
+                    cfg.incubator_cu_cdp_url = validate_remote_cdp_url(saved_cu_cdp)
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -2944,6 +2956,12 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         if cfg.incubator_cu_mode != prev_mode or cfg.incubator_cu_cdp_url != prev_cdp or not cfg.enable_incubator_computer_use:
             await incubator_cu.shutdown_all_live_sessions()
+        await hive_ledger.save_runtime_settings(
+            {
+                "incubator_cu_mode": cfg.incubator_cu_mode,
+                "incubator_cu_cdp_url": cfg.incubator_cu_cdp_url,
+            }
+        )
         return incubator_cu.get_status()
 
     @app.post(
