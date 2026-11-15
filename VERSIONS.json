@@ -1,5 +1,5 @@
 {
-  "platform_version": "1.35.0-playground.2",
+  "platform_version": "1.35.0-playground.3",
   "updated_at": "2026-11-15",
   "modules": {
     "garden_ui": {
@@ -101,7 +101,7 @@
       "updated_at": "2026-11-12"
     },
     "platform": {
-      "version": "1.11.0",
+      "version": "1.11.1",
       "label": "Core Server, Settings & macOS App",
       "scopes": [
         "platform",

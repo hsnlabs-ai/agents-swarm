@@ -5660,7 +5660,8 @@ def create_app(
     # MCP Lab (Catalog, Live Traces & In-Process Simulator)
     # ------------------------------------------------------------------
     class McpSimulateRequest(BaseModel):
-        tool_name: str
+        tool_name: str | None = None
+        resource_uri: str | None = None
         arguments: dict[str, Any] = {}
 
     @app.get("/api/mcp/catalog")
@@ -5698,23 +5699,15 @@ def create_app(
 
     @app.post("/api/mcp/simulate")
     async def post_mcp_simulate(body: McpSimulateRequest) -> dict[str, Any]:
-        tool_name = body.tool_name.strip()
-        if tool_name not in TOOL_MAP:
+        tool_name = (body.tool_name or "").strip()
+        resource_uri = (body.resource_uri or "").strip()
+        if not tool_name and not resource_uri:
             raise HTTPException(
                 status_code=400,
-                detail=f"Tool '{tool_name}' não permitida ou desconhecida pelo catálogo MCP.",
+                detail="Informe 'tool_name' ou 'resource_uri' para simular no MCP.",
             )
-        spec = TOOL_MAP[tool_name]
+
         req_id = f"sim-{uuid.uuid4().hex[:8]}"
-        jsonrpc_request = {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "method": "tools/call",
-            "params": {
-                "name": tool_name,
-                "arguments": body.arguments or {},
-            },
-        }
         client = HiveLocalClient(
             base_url="http://127.0.0.1:8091",
             api_key=cfg.hive_api_key.strip(),
@@ -5722,47 +5715,120 @@ def create_app(
             extra_headers={"X-Hive-MCP-Simulated": "1"},
         )
         t0 = time.monotonic()
-        try:
-            result = await client.execute_tool(tool_name, body.arguments or {})
-        except HiveLocalClientError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        latency_ms = round((time.monotonic() - t0) * 1000, 1)
 
-        compacted_json = json.dumps(result, ensure_ascii=False)
-        compacted_bytes = len(compacted_json.encode("utf-8"))
-        jsonrpc_response = {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": compacted_json,
-                    }
-                ],
-                "structuredContent": result,
-                "isError": False,
-            },
-        }
+        if resource_uri:
+            matched_res = next(
+                (
+                    r
+                    for r in MCP_RESOURCES
+                    if r.uri == resource_uri
+                    or (
+                        r.uri == "hive://inspector/{garden_target_id}"
+                        and resource_uri.startswith("hive://inspector/")
+                    )
+                ),
+                None,
+            )
+            if matched_res is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Resource URI '{resource_uri}' não registrada no catálogo MCP.",
+                )
+            jsonrpc_request = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "resources/read",
+                "params": {"uri": resource_uri},
+            }
+            try:
+                result = await client.read_resource(resource_uri)
+            except HiveLocalClientError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            latency_ms = round((time.monotonic() - t0) * 1000, 1)
+            compacted_json = json.dumps(result, ensure_ascii=False)
+            compacted_bytes = len(compacted_json.encode("utf-8"))
+            jsonrpc_response = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "contents": [
+                        {
+                            "uri": resource_uri,
+                            "mimeType": matched_res.mime_type,
+                            "text": compacted_json,
+                        }
+                    ]
+                },
+            }
+            trace_kind = "resource"
+            trace_name = resource_uri
+            trace_method = "GET"
+            trace_path = matched_res.backend_route.removeprefix("GET ").strip()
+            trace_args: dict[str, Any] = {}
+            extra_payload: dict[str, Any] = {"resource": matched_res.model_dump()}
+        else:
+            if tool_name not in TOOL_MAP:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Tool '{tool_name}' não permitida ou desconhecida pelo catálogo MCP.",
+                )
+            spec = TOOL_MAP[tool_name]
+            jsonrpc_request = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "tools/call",
+                "params": {
+                    "name": tool_name,
+                    "arguments": body.arguments or {},
+                },
+            }
+            try:
+                result = await client.execute_tool(tool_name, body.arguments or {})
+            except HiveLocalClientError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            latency_ms = round((time.monotonic() - t0) * 1000, 1)
+            compacted_json = json.dumps(result, ensure_ascii=False)
+            compacted_bytes = len(compacted_json.encode("utf-8"))
+            jsonrpc_response = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": compacted_json,
+                        }
+                    ],
+                    "structuredContent": result,
+                    "isError": False,
+                },
+            }
+            trace_kind = "tool"
+            trace_name = tool_name
+            trace_method = spec.backend_method
+            trace_path = spec.backend_route
+            trace_args = body.arguments or {}
+            extra_payload = {"tool": spec.model_dump()}
+
         trace_entry = {
             "id": req_id,
             "timestamp": _utc_now_iso(),
             "source": "mcp_lab_simulator",
             "client": "MCP Lab UI",
-            "kind": "tool",
-            "name": tool_name,
-            "method": spec.backend_method,
-            "path": spec.backend_route,
+            "kind": trace_kind,
+            "name": trace_name,
+            "method": trace_method,
+            "path": trace_path,
             "status_code": 200,
             "latency_ms": latency_ms,
             "response_bytes": compacted_bytes,
-            "arguments": body.arguments or {},
+            "arguments": trace_args,
         }
         mcp_trace_events.appendleft(trace_entry)
 
         return {
             "ok": True,
-            "tool": spec.model_dump(),
+            **extra_payload,
             "jsonrpc_request": jsonrpc_request,
             "jsonrpc_response": jsonrpc_response,
             "compacted_bytes": compacted_bytes,
