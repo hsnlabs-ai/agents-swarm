@@ -205,6 +205,24 @@ def test_mcp_lab_fastapi_endpoints_and_live_trace(hive_settings: HiveSettings) -
         )
         assert res_blocked.status_code == 400
 
+        # Simulate reading a passive MCP Resource URI
+        res_resource = client.post(
+            "/api/mcp/simulate",
+            json={"resource_uri": "hive://gardens"},
+        )
+        assert res_resource.status_code == 200
+        resource_data = res_resource.json()
+        assert resource_data["jsonrpc_request"]["method"] == "resources/read"
+        assert resource_data["jsonrpc_response"]["result"]["contents"][0]["uri"] == "hive://gardens"
+        assert resource_data["trace"]["kind"] == "resource"
+
+        # Unknown resource URI must return 400
+        res_bad_resource = client.post(
+            "/api/mcp/simulate",
+            json={"resource_uri": "hive://unknown"},
+        )
+        assert res_bad_resource.status_code == 400
+
         # Simulate an external stdio MCP client call via header
         res_ext = client.get(
             "/api/gardens",
