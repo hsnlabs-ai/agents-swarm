@@ -1,9 +1,11 @@
 export type HiveSubTabId = "queen" | "swarm" | "incubator";
 export type SettingsTabId = "onboarding" | "ai_models" | "channels" | "swarm" | "general";
+export type McpLabTabId = "overview" | "catalog" | "simulator" | "traces" | "setup";
 
 export type ActiveRoute =
   | { macro: "hive"; sub: HiveSubTabId }
   | { macro: "gardens"; sub: "new" | string }
+  | { macro: "mcp"; sub: McpLabTabId }
   | { macro: "settings"; sub: SettingsTabId }
   | { macro: "not_found"; path: string };
 
@@ -15,6 +17,14 @@ const SETTINGS_TABS = new Set<SettingsTabId>([
   "channels",
   "swarm",
   "general",
+]);
+
+const MCP_TABS = new Set<McpLabTabId>([
+  "overview",
+  "catalog",
+  "simulator",
+  "traces",
+  "setup",
 ]);
 
 export function parseRouteFromLocation(
@@ -51,6 +61,16 @@ export function parseRouteFromLocation(
     return { macro: "not_found", path: loc.pathname };
   }
 
+  if (segments[0] === "mcp") {
+    if (segments.length === 1) {
+      return { macro: "mcp", sub: "overview" };
+    }
+    if (segments.length === 2 && MCP_TABS.has(segments[1] as McpLabTabId)) {
+      return { macro: "mcp", sub: segments[1] as McpLabTabId };
+    }
+    return { macro: "not_found", path: loc.pathname };
+  }
+
   if (segments[0] === "settings") {
     if (segments.length === 1) {
       return { macro: "settings", sub: "onboarding" };
@@ -70,6 +90,8 @@ export function routeToPath(route: ActiveRoute): string {
       return "/gardens/sandbox";
     case "gardens":
       return `/gardens/${encodeURIComponent(route.sub)}`;
+    case "mcp":
+      return `/mcp/${route.sub}`;
     case "settings":
       return `/settings/${route.sub}`;
     case "not_found":
@@ -96,6 +118,14 @@ const SETTINGS_TITLES: Record<SettingsTabId, string> = {
   general: "Settings: General — Agents Swarm Alpha",
 };
 
+const MCP_TITLES: Record<McpLabTabId, string> = {
+  overview: "MCP Lab: Arquitetura — Agents Swarm",
+  catalog: "MCP Lab: Anatomia & Catálogo — Agents Swarm",
+  simulator: "MCP Lab: Simulador LLM — Agents Swarm",
+  traces: "MCP Lab: Raio-X Ao Vivo — Agents Swarm",
+  setup: "MCP Lab: Conectar & Segurança — Agents Swarm",
+};
+
 export function getRouteTitle(route: ActiveRoute, gardenName?: string): string {
   switch (route.macro) {
     case "hive":
@@ -105,6 +135,8 @@ export function getRouteTitle(route: ActiveRoute, gardenName?: string): string {
         return "New Garden — Agents Swarm Alpha";
       }
       return `Garden: ${gardenName || route.sub} — Agents Swarm Alpha`;
+    case "mcp":
+      return MCP_TITLES[route.sub];
     case "settings":
       return SETTINGS_TITLES[route.sub];
     case "not_found":

@@ -14,6 +14,7 @@ import subprocess
 import time
 import urllib.parse
 import uuid
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -32,6 +33,15 @@ from agents_swarm.config import HiveSettings
 from agents_swarm.genai_client import GenAIGateway
 from agents_swarm.honeycomb.ledger import HoneycombLedger
 from agents_swarm.inspector.analyzer import InspectorService
+from agents_swarm.mcp.catalog import (
+    BLOCKED_ROUTES,
+    MCP_PROMPTS,
+    MCP_RESOURCES,
+    MCP_TOOLS,
+    TOOL_MAP,
+    build_client_configs,
+)
+from agents_swarm.mcp.client import HiveLocalClient, HiveLocalClientError
 from agents_swarm.models import (
     CANONICAL_SCOUT_SESSION_MAP,
     DDD_REGION_MAP,
@@ -1276,6 +1286,36 @@ def create_app(
         allow_headers=["*"],
         expose_headers=["X-Hive-Build-Id"],
     )
+
+    mcp_trace_events: deque[dict[str, Any]] = deque(maxlen=60)
+
+    @app.middleware("http")
+    async def mcp_trace_middleware(request: Request, call_next: Any) -> Response:
+        mcp_client = (request.headers.get("x-hive-mcp-client") or "").strip()
+        is_simulated = (request.headers.get("x-hive-mcp-simulated") or "").strip() == "1"
+        t0 = time.monotonic()
+        response = await call_next(request)
+        if mcp_client and not is_simulated:
+            latency_ms = round((time.monotonic() - t0) * 1000, 1)
+            tool_name = (request.headers.get("x-hive-mcp-tool") or "").strip()
+            resource_uri = (request.headers.get("x-hive-mcp-resource") or "").strip()
+            content_len = response.headers.get("content-length")
+            mcp_trace_events.appendleft(
+                {
+                    "id": f"mcp-{uuid.uuid4().hex[:8]}",
+                    "timestamp": _utc_now_iso(),
+                    "source": "external_mcp_client",
+                    "client": mcp_client,
+                    "kind": "tool" if tool_name else ("resource" if resource_uri else "http"),
+                    "name": tool_name or resource_uri or request.url.path,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "latency_ms": latency_ms,
+                    "response_bytes": int(content_len) if (content_len and content_len.isdigit()) else None,
+                }
+            )
+        return response
 
     boot_time_iso = _utc_now_iso()
     boot_epoch_ms = int(time.time() * 1000)
@@ -3997,6 +4037,121 @@ def create_app(
         ).strip()
         await _sync_live_whatsapp_hive(reset_stages=False)
         return await hive_queen.run_campaign_step_now(garden_target_id=target_id)
+
+    # ------------------------------------------------------------------
+    # MCP Lab (Catalog, Live Traces & In-Process Simulator)
+    # ------------------------------------------------------------------
+    class McpSimulateRequest(BaseModel):
+        tool_name: str
+        arguments: dict[str, Any] = {}
+
+    @app.get("/api/mcp/catalog")
+    async def get_mcp_catalog(request: Request) -> dict[str, Any]:
+        req_host = (request.url.hostname or "127.0.0.1").strip()
+        if req_host in {"localhost", "127.0.0.1"} and request.url.port:
+            resolved_base_url = f"http://127.0.0.1:{request.url.port}"
+        else:
+            env_port = int(os.environ.get("PORT", "8090"))
+            resolved_base_url = f"http://127.0.0.1:{env_port}"
+        repo_dir = str(Path(__file__).resolve().parents[2])
+        return {
+            "server": {
+                "name": "agents-swarm",
+                "cli_command": "agents-swarm-mcp",
+                "transport": "stdio",
+                "protocol": "MCP (JSON-RPC 2.0)",
+                "version": __version__,
+                "base_url": resolved_base_url,
+            },
+            "resources": [r.model_dump() for r in MCP_RESOURCES],
+            "tools": [t.model_dump() for t in MCP_TOOLS],
+            "prompts": [p.model_dump() for p in MCP_PROMPTS],
+            "blocked_routes": [b.model_dump() for b in BLOCKED_ROUTES],
+            "client_configs": build_client_configs(
+                repo_dir=repo_dir,
+                base_url=resolved_base_url,
+            ),
+            "traces": list(mcp_trace_events),
+        }
+
+    @app.get("/api/mcp/traces")
+    async def get_mcp_traces() -> dict[str, Any]:
+        return {"traces": list(mcp_trace_events)}
+
+    @app.post("/api/mcp/simulate")
+    async def post_mcp_simulate(body: McpSimulateRequest) -> dict[str, Any]:
+        tool_name = body.tool_name.strip()
+        if tool_name not in TOOL_MAP:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Tool '{tool_name}' não permitida ou desconhecida pelo catálogo MCP.",
+            )
+        spec = TOOL_MAP[tool_name]
+        req_id = f"sim-{uuid.uuid4().hex[:8]}"
+        jsonrpc_request = {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": body.arguments or {},
+            },
+        }
+        client = HiveLocalClient(
+            base_url="http://127.0.0.1:8090",
+            api_key=cfg.hive_api_key.strip(),
+            transport=httpx.ASGITransport(app=app),
+            extra_headers={"X-Hive-MCP-Simulated": "1"},
+        )
+        t0 = time.monotonic()
+        try:
+            result = await client.execute_tool(tool_name, body.arguments or {})
+        except HiveLocalClientError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        latency_ms = round((time.monotonic() - t0) * 1000, 1)
+
+        compacted_json = json.dumps(result, ensure_ascii=False)
+        compacted_bytes = len(compacted_json.encode("utf-8"))
+        jsonrpc_response = {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": compacted_json,
+                    }
+                ],
+                "structuredContent": result,
+                "isError": False,
+            },
+        }
+        trace_entry = {
+            "id": req_id,
+            "timestamp": _utc_now_iso(),
+            "source": "mcp_lab_simulator",
+            "client": "MCP Lab UI",
+            "kind": "tool",
+            "name": tool_name,
+            "method": spec.backend_method,
+            "path": spec.backend_route,
+            "status_code": 200,
+            "latency_ms": latency_ms,
+            "response_bytes": compacted_bytes,
+            "arguments": body.arguments or {},
+        }
+        mcp_trace_events.appendleft(trace_entry)
+
+        return {
+            "ok": True,
+            "tool": spec.model_dump(),
+            "jsonrpc_request": jsonrpc_request,
+            "jsonrpc_response": jsonrpc_response,
+            "compacted_bytes": compacted_bytes,
+            "estimated_tokens": max(1, compacted_bytes // 4),
+            "latency_ms": latency_ms,
+            "trace": trace_entry,
+        }
 
     @app.websocket("/ws/hive")
     async def websocket_hive(ws: WebSocket) -> None:
