@@ -14,6 +14,7 @@ import {
 import { ScoutProfileModal } from "./ScoutProfileModal";
 import { ScoutLangGraphBlueprint } from "./ScoutLangGraphBlueprint";
 import { HiveSettingsView } from "./HiveSettingsView";
+import { McpLabView } from "./McpLabView";
 import { PreflightCheckModal } from "./PreflightCheckModal";
 import { WhatsNewModal } from "./WhatsNewModal";
 import { DrawWithAgentModal, type DrawingAttachment } from "./DrawWithAgentModal";
@@ -23,6 +24,7 @@ import {
   type ActiveRoute,
   type FooterModalId,
   type HiveSubTabId,
+  type McpLabTabId,
   type SettingsTabId,
   getPreservedSearch,
   getRouteTitle,
@@ -30,7 +32,7 @@ import {
   routeToPath,
 } from "../utils/routing";
 
-export type { ActiveRoute, FooterModalId, HiveSubTabId, SettingsTabId };
+export type { ActiveRoute, FooterModalId, HiveSubTabId, McpLabTabId, SettingsTabId };
 
 const STAGE_ALIAS_MAP: Record<string, string> = {
   "product-discovery": "front-1-surface",
@@ -1874,6 +1876,79 @@ export const HiveWorkspace: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {/* ============================================================
+                  PROTOCOL & LEARNING (LOCAL MCP LAB)
+                  ============================================================ */}
+              <div style={{ marginTop: 10 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "6px 10px",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.06em",
+                    color: "var(--ink3)",
+                  }}
+                >
+                  <span>Protocol</span>
+                </div>
+                <button
+                  type="button"
+                  className={`hf-sidebar-link ${
+                    route.macro === "mcp" ? "is-active" : ""
+                  }`}
+                  onClick={() => navigate({ macro: "mcp", sub: "overview" })}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <span className="hf-sidebar-icon" aria-hidden="true">
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M12 2v6" />
+                        <path d="M8 6h8" />
+                        <rect x="6" y="8" width="12" height="8" rx="3" />
+                        <path d="M9 16v4" />
+                        <path d="M15 16v4" />
+                      </svg>
+                    </span>
+                    <span className="hf-sidebar-label">MCP Lab</span>
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                      padding: "1px 6px",
+                      borderRadius: 999,
+                      background: "rgba(0, 122, 83, 0.14)",
+                      color: "#005A3C",
+                    }}
+                  >
+                    stdio
+                  </span>
+                </button>
+              </div>
             </nav>
 
             <div className="hf-sidebar-bottom">
@@ -1961,6 +2036,17 @@ export const HiveWorkspace: React.FC = () => {
             MAIN WORKSPACE STAGE
             ================================================================== */}
         <main className="hf-stage">
+          {/* ================================================================
+              MCP LAB (LOCAL STDIO MCP SERVER LEARNING STUDIO)
+              ================================================================ */}
+          {route.macro === "mcp" && (
+            <McpLabView
+              activeTab={route.sub}
+              onTabChange={(tab) => navigate({ macro: "mcp", sub: tab })}
+              appVersion={appVersion}
+            />
+          )}
+
           {/* ================================================================
               SETTINGS SCREEN (HYPERFRAMES SHELL + 2-STEP GLOBAL TOOL SETUP)
               ================================================================ */}

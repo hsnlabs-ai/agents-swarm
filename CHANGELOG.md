@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.17.0] - 2026-11-15
+
+**Macro-Funcionalidades atualizadas**: `garden_ui` (`v1.7.0` -> `v1.8.0`), `platform` (`v1.10.1` -> `v1.11.0`)
+
+### Added (`feat`)
+- feat(mcp): add local stdio MCP server and visual MCP Lab UI
+
+---
+
 ## [2.16.2] - 2026-11-12
 
 **Macro-Funcionalidades atualizadas**: `platform` (`v1.10.0` -> `v1.10.1`)
