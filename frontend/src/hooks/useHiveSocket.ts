@@ -106,7 +106,15 @@ export function useHiveSocket() {
   useEffect(() => {
     void fetchSnapshot(true);
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/ws/hive`;
+    const params = new URLSearchParams(window.location.search);
+    const apiKey =
+      params.get("api_key") ||
+      params.get("hive_api_key") ||
+      window.localStorage.getItem("hive_api_key") ||
+      "";
+    const wsUrl = apiKey.trim()
+      ? `${proto}//${window.location.host}/ws/hive?api_key=${encodeURIComponent(apiKey.trim())}`
+      : `${proto}//${window.location.host}/ws/hive`;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let unmounted = false;

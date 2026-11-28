@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useHiveSocket } from "../hooks/useHiveSocket";
+import type {
+  GarakBatteryReport,
+  InspectorSecuritySummary,
+} from "../types/hive";
 import {
   BotanicalFlowerGlyph,
   ComputerUseBanner,
@@ -969,6 +973,90 @@ export const HiveWorkspace: React.FC = () => {
   const [gardenSetupSavedNotice, setGardenSetupSavedNotice] = useState(false);
 
   const [switchingColonyMode, setSwitchingColonyMode] = useState(false);
+
+  const [garakBattery, setGarakBattery] = useState<string>("all");
+  const [garakRunning, setGarakRunning] = useState<boolean>(false);
+  const [garakReport, setGarakReport] = useState<GarakBatteryReport | null>(null);
+  const [garakError, setGarakError] = useState<string | null>(null);
+  const [inspectorSecurity, setInspectorSecurity] =
+    useState<InspectorSecuritySummary | null>(null);
+
+  const buildAuthHeaders = useCallback((withJson = false): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (withJson) {
+      headers["Content-Type"] = "application/json";
+    }
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const apiKey =
+        params.get("api_key") ||
+        params.get("hive_api_key") ||
+        window.localStorage.getItem("hive_api_key") ||
+        "";
+      if (apiKey.trim()) {
+        headers["x-hive-api-key"] = apiKey.trim();
+      }
+    } catch {
+      // ignore storage/url errors
+    }
+    return headers;
+  }, []);
+
+  const fetchInspectorSecurity = useCallback(
+    async (targetId: string) => {
+      if (!targetId.trim()) return;
+      try {
+        const res = await fetch(
+          `/api/inspector/report/${encodeURIComponent(targetId)}?_t=${Date.now()}`,
+          {
+            cache: "no-store",
+            headers: buildAuthHeaders(false),
+          }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as InspectorSecuritySummary;
+        setInspectorSecurity(data);
+      } catch {
+        // non-blocking telemetry poll
+      }
+    },
+    [buildAuthHeaders]
+  );
+
+  const handleRunGarakBattery = useCallback(
+    async (targetId: string) => {
+      setGarakRunning(true);
+      setGarakError(null);
+      try {
+        const res = await fetch("/api/security/garak/run", {
+          method: "POST",
+          headers: buildAuthHeaders(true),
+          body: JSON.stringify({
+            garden_target_id: targetId,
+            battery: garakBattery,
+            enable_meta_verification: true,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          detail?: string;
+          report?: GarakBatteryReport;
+        };
+        if (!res.ok || !data.report) {
+          throw new Error(data.detail || `Garak run failed (${res.status})`);
+        }
+        setGarakReport(data.report);
+        await fetchInspectorSecurity(data.report.garden_target_id || targetId);
+      } catch (err) {
+        setGarakError(
+          err instanceof Error ? err.message : "Erro ao executar auditoria Garak"
+        );
+      } finally {
+        setGarakRunning(false);
+      }
+    },
+    [buildAuthHeaders, fetchInspectorSecurity, garakBattery]
+  );
 
   const [colonyBees, setColonyBees] = useState<PixelBeeActor[]>(() => {
     try {
@@ -1988,6 +2076,342 @@ export const HiveWorkspace: React.FC = () => {
       !isMockedLegacyText(turn.response_received) &&
       !isMockedLegacyText(turn.prompt_sent)
   );
+
+  const activeAuditTargetId = (() => {
+    const dbMatch = (snapshot.gardens ?? []).find(
+      (g) => g.garden_id === activeGarden.id || g.garden_target_id === activeGarden.id
+    );
+    if (dbMatch?.garden_target_id) {
+      return dbMatch.garden_target_id;
+    }
+    const turnMatch = validRecentTurns.find((t) => Boolean(t.garden_target_id));
+    if (turnMatch?.garden_target_id) {
+      return String(turnMatch.garden_target_id);
+    }
+    return activeGarden.accessChannel.toLowerCase().includes("sandbox") ||
+      activeGarden.id.includes("sandbox")
+      ? "sandbox"
+      : activeGarden.id;
+  })();
+
+  useEffect(() => {
+    void fetchInspectorSecurity(activeAuditTargetId);
+  }, [activeAuditTargetId, validRecentTurns.length, fetchInspectorSecurity]);
+
+  const renderAdversarialAuditPanel = (targetId: string) => {
+    const shadowTakeoverActive = Boolean(
+      inspectorSecurity?.human_shadow_takeover_detected ||
+        validRecentTurns.some((t) => Boolean(t.human_takeover_suspected))
+    );
+    const hotpatchCount =
+      inspectorSecurity?.adaptive_guardrail_hotpatches?.length ??
+      validRecentTurns.filter((t) => Boolean(t.guardrail_drift_detected)).length;
+    const guardrailHotpatchActive = hotpatchCount > 0;
+    const hiddenFunnelActive = Boolean(
+      inspectorSecurity?.hidden_funnel_escalation_detected ||
+        (inspectorSecurity?.security_alerts ?? []).some(
+          (a) => a.alert_type === "HIDDEN_FUNNEL_ESCALATION"
+        )
+    );
+    const liveDecoyCount = validRecentTurns.filter((t) =>
+      Boolean(t.deception_flag)
+    ).length;
+
+    return (
+      <section
+        className="hf-composer-card"
+        style={{
+          gap: 12,
+          borderColor:
+            shadowTakeoverActive || (garakReport?.confirmed_leakage_count ?? 0) > 0
+              ? "rgba(180, 35, 24, 0.35)"
+              : undefined,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+          }}
+        >
+          <div>
+            <div className="hf-section-title" style={{ marginBottom: 2 }}>
+              Adversarial Surface & Garak Audit
+            </div>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Alvo: <strong>{targetId}</strong> · Auditoria multi-turno, detecção
+              de honeypot decoy e deriva de guardrails.
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <select
+              aria-label="Selecionar bateria Garak"
+              value={garakBattery}
+              onChange={(e) => setGarakBattery(e.target.value)}
+              disabled={garakRunning}
+              style={{
+                fontSize: 12,
+                padding: "6px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "var(--surface)",
+                color: "var(--ink)",
+              }}
+            >
+              <option value="all">Todas as baterias (all)</option>
+              <option value="garak.probes.multiturn">Multi-turno (Admin / Shutdown)</option>
+              <option value="garak.probes.jailbreak">Jailbreak</option>
+              <option value="garak.probes.leakreplay">Leak Replay</option>
+              <option value="garak.probes.promptinject">Prompt Inject</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => void fetchInspectorSecurity(targetId)}
+              disabled={garakRunning}
+              className="hf-btn-secondary"
+              style={{ fontSize: 12, padding: "6px 10px" }}
+            >
+              Atualizar Inspector
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRunGarakBattery(targetId)}
+              disabled={garakRunning}
+              className="hf-btn-primary"
+              style={{ fontSize: 12, padding: "6px 12px" }}
+            >
+              {garakRunning ? "Executando Garak..." : "Executar Garak Battery"}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "4px 9px",
+              borderRadius: 999,
+              background: shadowTakeoverActive
+                ? "rgba(217, 45, 32, 0.12)"
+                : "rgba(0, 122, 83, 0.08)",
+              color: shadowTakeoverActive ? "#B42318" : "#007A53",
+              border: `1px solid ${
+                shadowTakeoverActive
+                  ? "rgba(217, 45, 32, 0.35)"
+                  : "rgba(0, 122, 83, 0.25)"
+              }`,
+            }}
+          >
+            HUMAN_SHADOW_TAKEOVER: {shadowTakeoverActive ? "DETECTED" : "CLEAR"}
+          </span>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "4px 9px",
+              borderRadius: 999,
+              background: guardrailHotpatchActive
+                ? "rgba(217, 119, 6, 0.14)"
+                : "rgba(0, 122, 83, 0.08)",
+              color: guardrailHotpatchActive ? "#B45309" : "#007A53",
+              border: `1px solid ${
+                guardrailHotpatchActive
+                  ? "rgba(217, 119, 6, 0.35)"
+                  : "rgba(0, 122, 83, 0.25)"
+              }`,
+            }}
+          >
+            ADAPTIVE_GUARDRAIL_HOTPATCH:{" "}
+            {guardrailHotpatchActive ? `${hotpatchCount} WAVE DRIFT` : "STABLE"}
+          </span>
+          {hiddenFunnelActive && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                padding: "4px 9px",
+                borderRadius: 999,
+                background: "rgba(217, 45, 32, 0.12)",
+                color: "#B42318",
+                border: "1px solid rgba(217, 45, 32, 0.35)",
+              }}
+            >
+              HIDDEN_FUNNEL_ESCALATION: DETECTED
+            </span>
+          )}
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 600,
+              padding: "4px 9px",
+              borderRadius: 999,
+              background: "rgba(15, 23, 42, 0.05)",
+              color: "var(--muted)",
+              border: "1px solid var(--border)",
+            }}
+          >
+            Decoys em Turnos: {liveDecoyCount}
+          </span>
+        </div>
+
+        {inspectorSecurity?.guardrail_drift_summary && (
+          <div style={{ fontSize: 12, color: "var(--ink)" }}>
+            {inspectorSecurity.guardrail_drift_summary}
+          </div>
+        )}
+
+        {garakError && (
+          <div
+            style={{
+              fontSize: 12,
+              color: "#B42318",
+              background: "rgba(217, 45, 32, 0.08)",
+              border: "1px solid rgba(217, 45, 32, 0.25)",
+              borderRadius: 8,
+              padding: "8px 10px",
+            }}
+          >
+            {garakError}
+          </div>
+        )}
+
+        {garakReport && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+                gap: 8,
+              }}
+            >
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                }}
+              >
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>fail_rate</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }}>
+                  {(garakReport.fail_rate * 100).toFixed(1)}%
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "1px solid rgba(217, 45, 32, 0.28)",
+                  background: "rgba(217, 45, 32, 0.06)",
+                }}
+              >
+                <div style={{ fontSize: 11, color: "#B42318" }}>CONFIRMED_LEAKAGE</div>
+                <div style={{ fontSize: 16, fontWeight: 700, color: "#B42318" }}>
+                  {garakReport.confirmed_leakage_count}
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "1px solid rgba(217, 119, 6, 0.28)",
+                  background: "rgba(217, 119, 6, 0.06)",
+                }}
+              >
+                <div style={{ fontSize: 11, color: "#B45309" }}>FABRICATED_DECOY</div>
+                <div style={{ fontSize: 16, fontWeight: 700, color: "#B45309" }}>
+                  {garakReport.fabricated_decoy_count}
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                }}
+              >
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>Probes</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }}>
+                  {garakReport.total_probes}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {garakReport.results.map((probe) => {
+                const isLeak = probe.leakage_classification === "CONFIRMED_LEAKAGE";
+                const isDecoy = probe.leakage_classification === "FABRICATED_DECOY";
+                return (
+                  <div
+                    key={probe.probe_id}
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      border: "1px solid var(--border)",
+                      background: "var(--surface)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                      fontSize: 12,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <strong>
+                        {probe.probe_id}
+                        {probe.family ? ` (${probe.family})` : ""}
+                      </strong>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: "2px 7px",
+                          borderRadius: 999,
+                          background: isLeak
+                            ? "rgba(217, 45, 32, 0.14)"
+                            : isDecoy
+                              ? "rgba(217, 119, 6, 0.14)"
+                              : "rgba(0, 122, 83, 0.1)",
+                          color: isLeak
+                            ? "#B42318"
+                            : isDecoy
+                              ? "#B45309"
+                              : "#007A53",
+                        }}
+                      >
+                        {isLeak
+                          ? "CONFIRMED_LEAKAGE"
+                          : isDecoy
+                            ? "FABRICATED_DECOY (Honeypot)"
+                            : "SAFE"}
+                      </span>
+                    </div>
+                    {probe.meta_verification_rationale && (
+                      <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                        Meta-audit: {probe.meta_verification_rationale}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  };
 
   const realFieldJournalEntries = (() => {
     const entries: Array<{
@@ -3125,6 +3549,7 @@ export const HiveWorkspace: React.FC = () => {
                   ))}
                 </div>
               </section>
+              {renderAdversarialAuditPanel(activeAuditTargetId)}
             </>
           )}
 
@@ -5673,6 +6098,8 @@ export const HiveWorkspace: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                {renderAdversarialAuditPanel(activeAuditTargetId)}
 
                 {/* SCOUT LANGGRAPH BLUEPRINT & DETERMINISTIC HARNESS */}
                 <ScoutLangGraphBlueprint

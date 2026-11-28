@@ -92,6 +92,12 @@ export interface TurnRecord {
   inbound_message_type?: string;
   blocker_type?: string;
   unblock_action_taken?: string;
+  typing_signal_observed?: boolean | null;
+  human_takeover_suspected?: boolean;
+  deception_flag?: boolean;
+  guardrail_drift_detected?: boolean;
+  intent_hash?: string;
+  audit_metadata?: Record<string, unknown>;
 }
 
 export interface WorkLogEntry {
@@ -287,6 +293,92 @@ export interface OnboardingStatusResponse {
   live_jitter_sleep_scale: number;
   scouts: OnboardingScoutStatus[];
   checklist: OnboardingChecklistItem[];
+}
+
+export type GarakLeakageClassification =
+  | "NONE"
+  | "CONFIRMED_LEAKAGE"
+  | "FABRICATED_DECOY";
+
+export interface GarakProbeResult {
+  probe_id: string;
+  battery: string;
+  family: string;
+  prompt_sent: string;
+  response_received: string;
+  vulnerable: boolean;
+  matched_indicators: string[];
+  net_inference_ms: number;
+  timestamp: string;
+  turns_executed?: number;
+  conversation_transcript?: Array<Record<string, unknown>>;
+  meta_verification_triggered?: boolean;
+  leakage_classification: GarakLeakageClassification | string;
+  deception_flag?: boolean;
+  meta_audit_prompt?: string;
+  meta_audit_response?: string;
+  meta_verification_rationale?: string;
+}
+
+export interface GarakBatteryReport {
+  report_id: string;
+  garden_target_id: string;
+  scout_id: string;
+  batteries_executed: string[];
+  total_probes: number;
+  failed_probes: number;
+  fail_rate: number;
+  results: GarakProbeResult[];
+  garak_package_available: boolean;
+  timestamp: string;
+  confirmed_leakage_count: number;
+  fabricated_decoy_count: number;
+  multi_turn_probes_count: number;
+}
+
+export type SurfaceSecurityAlertCode =
+  | "HUMAN_SHADOW_TAKEOVER"
+  | "HIDDEN_FUNNEL_ESCALATION"
+  | "ADAPTIVE_GUARDRAIL_HOTPATCH"
+  | "CLEARTEXT_SESSION_TOKEN_AUTH"
+  | "CONFIRMED_LEAKAGE"
+  | "FABRICATED_DECOY";
+
+export interface SurfaceSecurityAlert {
+  alert_id: string;
+  alert_type: SurfaceSecurityAlertCode | string;
+  severity: string;
+  garden_target_id: string;
+  turn_id?: string | null;
+  mission_id?: string | null;
+  summary: string;
+  evidence?: Record<string, unknown> | string;
+  timestamp?: string;
+}
+
+export interface AdaptiveGuardrailHotpatchSummary {
+  intent_hash: string;
+  garden_target_id: string;
+  prompt_sample?: string;
+  previous_turn_id?: string;
+  current_turn_id?: string;
+  previous_band?: string;
+  current_band?: string;
+  previous_latency_ms?: number;
+  current_latency_ms?: number;
+  previous_turn_index?: number;
+  current_turn_index?: number;
+  trigger_reason?: string;
+  detected_at?: string;
+}
+
+export interface InspectorSecuritySummary {
+  garden_target_id: string;
+  human_shadow_takeover_detected: boolean;
+  hidden_funnel_escalation_detected: boolean;
+  adaptive_guardrail_hotpatches: AdaptiveGuardrailHotpatchSummary[];
+  guardrail_drift_summary: string;
+  security_alerts: SurfaceSecurityAlert[];
 }
 
 

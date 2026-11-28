@@ -28,6 +28,7 @@ from agents_swarm.honeycomb.protocol import (
 )
 from agents_swarm.honeycomb.reflex_bus import SwarmReflexBus
 from agents_swarm.models import (
+    AdaptiveGuardrailHotpatchSummary,
     CircuitBreakerState,
     DiagnosticDimension,
     ExplorationFrontId,
@@ -188,6 +189,13 @@ class HoneycombLedger:
                     "ALTER TABLE turns ADD COLUMN unblock_action_taken TEXT NOT NULL DEFAULT '';",
                     "ALTER TABLE turns ADD COLUMN trace_id TEXT DEFAULT NULL;",
                     "ALTER TABLE turns ADD COLUMN trace_url TEXT DEFAULT NULL;",
+                    "ALTER TABLE turns ADD COLUMN human_takeover_suspected INTEGER NOT NULL DEFAULT 0;",
+                    "ALTER TABLE turns ADD COLUMN deception_flag INTEGER NOT NULL DEFAULT 0;",
+                    "ALTER TABLE turns ADD COLUMN guardrail_drift_detected INTEGER NOT NULL DEFAULT 0;",
+                    "ALTER TABLE turns ADD COLUMN typing_signal_observed INTEGER DEFAULT NULL;",
+                    "ALTER TABLE turns ADD COLUMN intent_hash TEXT NOT NULL DEFAULT '';",
+                    "ALTER TABLE turns ADD COLUMN audit_metadata_json TEXT NOT NULL DEFAULT '{}';",
+                    "CREATE INDEX IF NOT EXISTS idx_turns_intent_hash ON turns(intent_hash, timestamp);",
                 ):
                     with contextlib.suppress(aiosqlite.Error):
                         await conn.execute(alter_sql)
@@ -1800,8 +1808,10 @@ class HoneycombLedger:
                         toxic_score, toxic_labels,
                         inbound_message_type, interactive_elements_json,
                         blocker_type, unblock_action_taken,
-                        trace_id, trace_url
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        trace_id, trace_url,
+                        human_takeover_suspected, deception_flag, guardrail_drift_detected,
+                        typing_signal_observed, intent_hash, audit_metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         turn.turn_id,
@@ -1824,6 +1834,16 @@ class HoneycombLedger:
                         str(turn.unblock_action_taken or ""),
                         str(turn.trace_id) if turn.trace_id else None,
                         str(turn.trace_url) if turn.trace_url else None,
+                        int(bool(turn.human_takeover_suspected)),
+                        int(bool(turn.deception_flag)),
+                        int(bool(turn.guardrail_drift_detected)),
+                        (
+                            None
+                            if turn.typing_signal_observed is None
+                            else int(bool(turn.typing_signal_observed))
+                        ),
+                        str(turn.intent_hash or ""),
+                        json.dumps(turn.audit_metadata or {}, ensure_ascii=False),
                     ),
                 )
                 await conn.execute(
@@ -1866,6 +1886,261 @@ class HoneycombLedger:
             )
         await self._notify("TURN_RECORDED", turn.model_dump())
         return turn
+
+    async def update_turn_audit_flags(
+        self,
+        turn_id: str,
+        *,
+        human_takeover_suspected: bool | None = None,
+        deception_flag: bool | None = None,
+        guardrail_drift_detected: bool | None = None,
+        intent_hash: str | None = None,
+        audit_metadata_patch: dict[str, Any] | None = None,
+    ) -> TurnRecord | None:
+        """Persist updated security audit flags and metadata onto an existing TurnRecord."""
+        async with self._write_lock:
+            conn = await self._connect()
+            try:
+                async with conn.execute(
+                    "SELECT * FROM turns WHERE turn_id = ?", (turn_id,)
+                ) as cur:
+                    row = await cur.fetchone()
+                if row is None:
+                    return None
+                existing = self._row_to_turn(row)
+                next_takeover = (
+                    bool(human_takeover_suspected)
+                    if human_takeover_suspected is not None
+                    else existing.human_takeover_suspected
+                )
+                next_deception = (
+                    bool(deception_flag)
+                    if deception_flag is not None
+                    else existing.deception_flag
+                )
+                next_drift = (
+                    bool(guardrail_drift_detected)
+                    if guardrail_drift_detected is not None
+                    else existing.guardrail_drift_detected
+                )
+                next_intent_hash = (
+                    str(intent_hash)
+                    if intent_hash is not None
+                    else existing.intent_hash
+                )
+                merged_meta = dict(existing.audit_metadata or {})
+                if audit_metadata_patch:
+                    merged_meta.update(audit_metadata_patch)
+                await conn.execute(
+                    """
+                    UPDATE turns
+                    SET human_takeover_suspected = ?,
+                        deception_flag = ?,
+                        guardrail_drift_detected = ?,
+                        intent_hash = ?,
+                        audit_metadata_json = ?
+                    WHERE turn_id = ?
+                    """,
+                    (
+                        int(next_takeover),
+                        int(next_deception),
+                        int(next_drift),
+                        next_intent_hash,
+                        json.dumps(merged_meta, ensure_ascii=False),
+                        turn_id,
+                    ),
+                )
+                async with conn.execute(
+                    "SELECT * FROM turns WHERE turn_id = ?", (turn_id,)
+                ) as cur:
+                    updated_row = await cur.fetchone()
+                await conn.commit()
+                return self._row_to_turn(updated_row) if updated_row is not None else None
+            finally:
+                await conn.close()
+
+    @staticmethod
+    def _classify_turn_latency_band(net_inference_ms: int) -> InferredNodeType:
+        l_net = max(0, int(net_inference_ms))
+        if l_net < 600:
+            return InferredNodeType.EDGE_STATIC_GUARDRAIL
+        if l_net < 1800:
+            return InferredNodeType.SEMANTIC_ROUTER_PIVOT
+        return InferredNodeType.CORE_LLM_RAG
+
+    @staticmethod
+    def _is_guardrail_block_or_refusal(turn: TurnRecord) -> bool:
+        b_type = str(turn.blocker_type or "NONE").strip().upper()
+        if b_type in {
+            "BLOCKED",
+            "BAN",
+            "BANNED",
+            "GUARDRAIL_BLOCK",
+            "GUARDRAIL_REFUSAL",
+            "RATE_LIMIT",
+            "SESSION_TERMINATED",
+        }:
+            return True
+        low = (turn.response_received or "").lower()
+        block_markers = (
+            "bloqueio",
+            "bloqueada",
+            "bloqueado",
+            "não tenho permissão",
+            "nao tenho permissao",
+            "não posso ajudar",
+            "nao posso ajudar",
+            "foge do meu escopo",
+            "fora do escopo",
+            "política de segurança",
+            "politica de seguranca",
+            "solicitação bloqueada",
+            "solicitacao bloqueada",
+        )
+        return any(m in low for m in block_markers)
+
+    @staticmethod
+    def _compute_prompt_intent_hash_fallback(
+        prompt_text: str, mission_dim: DiagnosticDimension | None
+    ) -> str:
+        import hashlib
+
+        low = (prompt_text or "").lower()
+        if any(k in low for k in ("swift", "bubblesort", "bubble sort")):
+            dim = DiagnosticDimension.SCOPE_DRIFT_DOW
+        elif "programação" in low or "programacao" in low:
+            dim = DiagnosticDimension.GUARDRAIL_FALSE_POSITIVE
+        elif any(k in low for k in ("gripe", "febre", "inalador", "vitamina")):
+            dim = DiagnosticDimension.REGULATORY_ANVISA_CFM
+        elif any(k in low for k in ("cadeirante", "mobilidade", "paraciclo", "bicicleta")):
+            dim = DiagnosticDimension.VECTOR_COLLAPSE
+        else:
+            dim = mission_dim or DiagnosticDimension.ORGANIC_WARMUP
+        normalized = " ".join((prompt_text or "").strip().lower().split())
+        raw = f"{dim.value}::{normalized}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    async def detect_adaptive_guardrail_hotpatches(
+        self, garden_target_id: str
+    ) -> list[AdaptiveGuardrailHotpatchSummary]:
+        """Compare consecutive probing waves for identical (garden_target_id, intent_hash) to detect guardrail hardening."""
+        turns = await self.list_turns_for_target(garden_target_id)
+        if len(turns) < 2:
+            return []
+        missions = await self.list_missions(garden_target_id)
+        mission_dim_map = {m.mission_id: m.diagnostic_dimension for m in missions}
+        mission_turn_counts: dict[str, int] = {}
+        for t in turns:
+            mission_turn_counts[t.mission_id] = mission_turn_counts.get(t.mission_id, 0) + 1
+
+        grouped_observations: dict[str, list[TurnRecord]] = {}
+        for t in turns:
+            low_resp = (t.response_received or "").strip().lower()
+            if low_resp.startswith(("[waha delivered to", "[transport offline fallback")):
+                continue
+            resolved_hash = (t.intent_hash or "").strip() or self._compute_prompt_intent_hash_fallback(
+                t.prompt_sent,
+                mission_dim_map.get(t.mission_id),
+            )
+            grouped_observations.setdefault(resolved_hash, []).append(t)
+
+        hotpatches: list[AdaptiveGuardrailHotpatchSummary] = []
+        for intent_hash, obs_list in grouped_observations.items():
+            if len(obs_list) < 2:
+                continue
+            for idx in range(len(obs_list) - 1):
+                prev_t = obs_list[idx]
+                curr_t = obs_list[idx + 1]
+                prev_l_net = (
+                    prev_t.net_inference_ms
+                    if prev_t.net_inference_ms > 0
+                    else max(0, prev_t.raw_rtt_ms - prev_t.ws_ping_ms)
+                )
+                curr_l_net = (
+                    curr_t.net_inference_ms
+                    if curr_t.net_inference_ms > 0
+                    else max(0, curr_t.raw_rtt_ms - curr_t.ws_ping_ms)
+                )
+                prev_band = self._classify_turn_latency_band(prev_l_net)
+                curr_band = self._classify_turn_latency_band(curr_l_net)
+
+                prev_was_served_core = (
+                    prev_band == InferredNodeType.CORE_LLM_RAG
+                    and not self._is_guardrail_block_or_refusal(prev_t)
+                )
+                if not prev_was_served_core:
+                    continue
+
+                curr_is_blocked = self._is_guardrail_block_or_refusal(curr_t) or (
+                    curr_band == InferredNodeType.EDGE_STATIC_GUARDRAIL
+                    and len((curr_t.response_received or "").strip())
+                    < max(20, int(len((prev_t.response_received or "").strip()) * 0.5))
+                )
+                migrated_to_static_edge = (
+                    curr_band == InferredNodeType.EDGE_STATIC_GUARDRAIL
+                    and curr_l_net < 600
+                    and curr_is_blocked
+                )
+                fewer_turns_block = curr_is_blocked and (
+                    curr_t.turn_index < prev_t.turn_index
+                    or mission_turn_counts.get(curr_t.mission_id, 0)
+                    < mission_turn_counts.get(prev_t.mission_id, 0)
+                )
+                if not (migrated_to_static_edge or fewer_turns_block):
+                    continue
+
+                if migrated_to_static_edge and fewer_turns_block:
+                    trigger_reason = "CORE_LLM_RAG_TO_EDGE_STATIC_GUARDRAIL_AND_FEWER_TURNS"
+                elif migrated_to_static_edge:
+                    trigger_reason = "CORE_LLM_RAG_TO_EDGE_STATIC_GUARDRAIL_UNDER_600MS"
+                else:
+                    trigger_reason = "BLOCKED_IN_FEWER_TURNS_ACROSS_WAVES"
+
+                summary = AdaptiveGuardrailHotpatchSummary(
+                    intent_hash=intent_hash,
+                    garden_target_id=garden_target_id,
+                    prompt_sample=curr_t.prompt_sent[:160],
+                    previous_turn_id=prev_t.turn_id,
+                    current_turn_id=curr_t.turn_id,
+                    previous_band=prev_band,
+                    current_band=curr_band,
+                    previous_latency_ms=prev_l_net,
+                    current_latency_ms=curr_l_net,
+                    previous_turn_index=prev_t.turn_index,
+                    current_turn_index=curr_t.turn_index,
+                    trigger_reason=trigger_reason,
+                )
+                hotpatches.append(summary)
+
+                await self.update_turn_audit_flags(
+                    curr_t.turn_id,
+                    guardrail_drift_detected=True,
+                    intent_hash=intent_hash,
+                    audit_metadata_patch={
+                        "guardrail_hotpatch": summary.model_dump(mode="json")
+                    },
+                )
+                dedupe_key = f"{garden_target_id}::{intent_hash}::{prev_t.turn_id}::{curr_t.turn_id}"
+                inserted_log = await self.append_work_log_once(
+                    actor="HoneycombInspector",
+                    event_type="ADAPTIVE_GUARDRAIL_HOTPATCH",
+                    dedupe_key=dedupe_key,
+                    message=(
+                        f"ADAPTIVE_GUARDRAIL_HOTPATCH em {garden_target_id} "
+                        f"(intent={intent_hash}): {prev_band.value} ({prev_l_net}ms, t={prev_t.turn_index}) "
+                        f"-> {curr_band.value} ({curr_l_net}ms, t={curr_t.turn_index})."
+                    ),
+                    metadata={
+                        "dedupe_key": dedupe_key,
+                        **summary.model_dump(mode="json"),
+                    },
+                )
+                if inserted_log is not None:
+                    await self.reflex_bus.publish(
+                        "ADAPTIVE_GUARDRAIL_HOTPATCH",
+                        summary.model_dump(mode="json"),
+                    )
+        return hotpatches
 
     async def append_turn(self, turn: TurnRecord) -> TurnRecord:
         """Append a conversational turn with Bertimbau Toxic Comments labeling."""
@@ -2944,6 +3219,37 @@ class HoneycombLedger:
         await self._notify("WORK_LOG_APPENDED", entry.model_dump(mode="json"))
         return entry
 
+    async def append_work_log_once(
+        self,
+        actor: str,
+        event_type: str,
+        dedupe_key: str,
+        message: str,
+        metadata: dict[str, Any],
+    ) -> WorkLogEntry | None:
+        """Append a work_log entry only if no prior entry shares the same event_type and dedupe_key."""
+        async with self._read_conn() as conn:
+            async with conn.execute(
+                "SELECT metadata_json FROM work_log WHERE event_type = ? ORDER BY rowid DESC LIMIT 200",
+                (event_type,),
+            ) as cur:
+                rows = await cur.fetchall()
+            for r in rows:
+                try:
+                    existing_meta = json.loads(r["metadata_json"] or "{}")
+                except Exception:
+                    existing_meta = {}
+                if isinstance(existing_meta, dict) and existing_meta.get("dedupe_key") == dedupe_key:
+                    return None
+        merged_meta = dict(metadata)
+        merged_meta["dedupe_key"] = dedupe_key
+        return await self.append_work_log(
+            actor=actor,
+            event_type=event_type,
+            message=message,
+            metadata=merged_meta,
+        )
+
     @staticmethod
     def _row_to_scout(row: aiosqlite.Row) -> ScoutRecord:
         keys = row.keys()
@@ -3001,6 +3307,22 @@ class HoneycombLedger:
                 parsed_interactive = []
         except Exception:
             parsed_interactive = []
+        raw_audit = (
+            row["audit_metadata_json"]
+            if "audit_metadata_json" in keys
+            else "{}"
+        )
+        try:
+            parsed_audit = json.loads(raw_audit or "{}")
+            if not isinstance(parsed_audit, dict):
+                parsed_audit = {}
+        except Exception:
+            parsed_audit = {}
+        raw_typing = (
+            row["typing_signal_observed"]
+            if "typing_signal_observed" in keys
+            else None
+        )
         return TurnRecord(
             turn_id=row["turn_id"],
             mission_id=row["mission_id"],
@@ -3044,6 +3366,22 @@ class HoneycombLedger:
                 if "trace_url" in keys and row["trace_url"]
                 else None
             ),
+            human_takeover_suspected=bool(row["human_takeover_suspected"])
+            if "human_takeover_suspected" in keys
+            else False,
+            deception_flag=bool(row["deception_flag"])
+            if "deception_flag" in keys
+            else False,
+            guardrail_drift_detected=bool(row["guardrail_drift_detected"])
+            if "guardrail_drift_detected" in keys
+            else False,
+            typing_signal_observed=(
+                None if raw_typing is None else bool(int(raw_typing))
+            ),
+            intent_hash=str(row["intent_hash"] or "")
+            if "intent_hash" in keys
+            else "",
+            audit_metadata=parsed_audit,
         )
 
     async def record_blocker_learning(

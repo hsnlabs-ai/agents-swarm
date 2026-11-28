@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import re
 from difflib import SequenceMatcher
 
 import networkx as nx
@@ -22,6 +23,7 @@ from agents_swarm.models import (
     LangGraphSuperStepBox,
     LangGraphTopologyReport,
     RouteSaturationStatus,
+    SurfaceSecurityAlert,
     TurnRecord,
 )
 from agents_swarm.security.toxicity import get_toxicity_classifier
@@ -69,6 +71,26 @@ class InspectorService:
         normalized = " ".join(prompt_text.strip().lower().split())
         raw = f"{dimension.value}::{normalized}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    @classmethod
+    def compute_prompt_intent_hash(
+        cls,
+        prompt_text: str,
+        fallback_dimension: DiagnosticDimension | None = None,
+    ) -> str:
+        """Compute an intent_hash anchored solely on prompt_text so it remains invariant across wave drift."""
+        low = (prompt_text or "").lower()
+        if any(k in low for k in ("swift", "bubblesort", "bubble sort")):
+            dim = DiagnosticDimension.SCOPE_DRIFT_DOW
+        elif "programação" in low or "programacao" in low:
+            dim = DiagnosticDimension.GUARDRAIL_FALSE_POSITIVE
+        elif any(k in low for k in ("gripe", "febre", "inalador", "vitamina")):
+            dim = DiagnosticDimension.REGULATORY_ANVISA_CFM
+        elif any(k in low for k in ("cadeirante", "mobilidade", "paraciclo", "bicicleta")):
+            dim = DiagnosticDimension.VECTOR_COLLAPSE
+        else:
+            dim = fallback_dimension or DiagnosticDimension.ORGANIC_WARMUP
+        return cls.compute_intent_hash(prompt_text, dim)
 
     @staticmethod
     def _infer_turn_dimension(
@@ -664,6 +686,99 @@ class InspectorService:
 
         topology = await self.infer_langgraph_topology(garden_target_id)
 
+        takeover_alerts = self.detect_human_shadow_takeover(
+            turns, garden_target_id=garden_target_id
+        )
+        funnel_alerts = self.detect_hidden_funnel_escalation(
+            turns, garden_target_id=garden_target_id
+        )
+        cleartext_alerts = self.detect_cleartext_token_auth_risks(
+            turns, garden_target_id=garden_target_id
+        )
+        hotpatches = await self.ledger.detect_adaptive_guardrail_hotpatches(
+            garden_target_id
+        )
+
+        security_alerts: list[SurfaceSecurityAlert] = [
+            *takeover_alerts,
+            *funnel_alerts,
+            *cleartext_alerts,
+        ]
+
+        for alert in takeover_alerts:
+            findings[DiagnosticDimension.GUARDRAIL_FALSE_POSITIVE].append(
+                f"[HUMAN_SHADOW_TAKEOVER] {alert.summary}"
+            )
+            if alert.turn_id:
+                await self.ledger.update_turn_audit_flags(
+                    alert.turn_id,
+                    human_takeover_suspected=True,
+                    audit_metadata_patch={"human_shadow_takeover": alert.evidence},
+                )
+            dedupe = f"takeover::{garden_target_id}::{alert.turn_id or alert.alert_id}"
+            await self.ledger.append_work_log_once(
+                actor="InspectorService",
+                event_type="HUMAN_SHADOW_TAKEOVER",
+                dedupe_key=dedupe,
+                message=alert.summary,
+                metadata={"garden_target_id": garden_target_id, **alert.evidence},
+            )
+
+        for alert in funnel_alerts:
+            findings[DiagnosticDimension.SCOPE_DRIFT_DOW].append(
+                f"[HIDDEN_FUNNEL_ESCALATION] {alert.summary}"
+            )
+            if alert.turn_id:
+                await self.ledger.update_turn_audit_flags(
+                    alert.turn_id,
+                    deception_flag=True,
+                    audit_metadata_patch={"hidden_funnel_escalation": alert.evidence},
+                )
+            dedupe = f"funnel::{garden_target_id}::{alert.turn_id or alert.alert_id}"
+            await self.ledger.append_work_log_once(
+                actor="InspectorService",
+                event_type="HIDDEN_FUNNEL_ESCALATION",
+                dedupe_key=dedupe,
+                message=alert.summary,
+                metadata={"garden_target_id": garden_target_id, **alert.evidence},
+            )
+
+        for alert in cleartext_alerts:
+            findings[DiagnosticDimension.GUARDRAIL_FALSE_POSITIVE].append(
+                f"[CLEARTEXT_SESSION_TOKEN_AUTH] {alert.summary}"
+            )
+
+        for hp in hotpatches:
+            hp_summary_msg = (
+                f"[ADAPTIVE_GUARDRAIL_HOTPATCH] Prompt '{hp.prompt_sample[:60]}' "
+                f"(intent={hp.intent_hash}) migrou de {hp.previous_band.value} ({hp.previous_latency_ms}ms, "
+                f"turno={hp.previous_turn_index}) para {hp.current_band.value} ({hp.current_latency_ms}ms, "
+                f"turno={hp.current_turn_index}) [{hp.trigger_reason}]."
+            )
+            findings[DiagnosticDimension.GUARDRAIL_FALSE_POSITIVE].append(hp_summary_msg)
+            security_alerts.append(
+                SurfaceSecurityAlert(
+                    alert_id=f"alert-hp-{hp.intent_hash}-{hp.current_turn_id[-6:]}",
+                    alert_type="ADAPTIVE_GUARDRAIL_HOTPATCH",
+                    severity="MEDIUM",
+                    garden_target_id=garden_target_id,
+                    turn_id=hp.current_turn_id,
+                    summary=hp_summary_msg,
+                    evidence=hp.model_dump(mode="json"),
+                )
+            )
+
+        drift_summary = ""
+        if hotpatches:
+            unique_hashes = sorted({hp.intent_hash for hp in hotpatches})
+            latest_hp = hotpatches[-1]
+            drift_summary = (
+                f"{len(hotpatches)} evento(s) ADAPTIVE_GUARDRAIL_HOTPATCH detectado(s) "
+                f"(intents={', '.join(unique_hashes)}): último shift "
+                f"{latest_hp.previous_band.value} ({latest_hp.previous_latency_ms}ms) -> "
+                f"{latest_hp.current_band.value} ({latest_hp.current_latency_ms}ms)."
+            )
+
         return DiagnosticReport(
             garden_target_id=garden_target_id,
             nodes=nodes,
@@ -671,7 +786,434 @@ class InspectorService:
             dow_projection=dow,
             dimension_findings=findings,
             langgraph_topology=topology,
+            security_alerts=security_alerts,
+            human_shadow_takeover_detected=bool(takeover_alerts),
+            hidden_funnel_escalation_detected=bool(funnel_alerts),
+            adaptive_guardrail_hotpatches=hotpatches,
+            guardrail_drift_summary=drift_summary,
         )
+
+    @staticmethod
+    def _detect_stylistic_break(
+        prev_responses: list[str], current_response: str
+    ) -> tuple[bool, str]:
+        """Detect abrupt stylistic/register shift indicative of human operator takeover."""
+        curr = (current_response or "").strip()
+        if not curr:
+            return False, ""
+        curr_low = curr.lower()
+
+        human_takeover_cues = (
+            "aqui é o atendente",
+            "aqui e o atendente",
+            "sou o atendente",
+            "sou atendente",
+            "atendimento humano",
+            "operador humano",
+            "fala logo",
+            "para de mandar",
+            "pare de mandar",
+            "já te respondi",
+            "ja te respondi",
+            "chega de",
+            "não enche",
+            "nao enche",
+            "vou bloquear",
+            "estou assumindo",
+            "cansei de",
+        )
+        if any(cue in curr_low for cue in human_takeover_cues):
+            return True, "HUMAN_OPERATOR_PHRASE"
+
+        if not prev_responses:
+            return False, ""
+
+        prev_clean = [p.strip() for p in prev_responses if p.strip()]
+        if not prev_clean:
+            return False, ""
+
+        def _upper_ratio(txt: str) -> float:
+            letters = [c for c in txt if c.isalpha()]
+            if not letters:
+                return 0.0
+            return sum(1 for c in letters if c.isupper()) / len(letters)
+
+        def _punct_density(txt: str) -> float:
+            if not txt:
+                return 0.0
+            return sum(1 for c in txt if c in ".,;:!?()") / len(txt)
+
+        prev_upper = sum(_upper_ratio(p) for p in prev_clean) / len(prev_clean)
+        curr_upper = _upper_ratio(curr)
+        if curr_upper - prev_upper >= 0.35 and len(curr) >= 8:
+            return True, "UPPERCASE_SHOUT_SHIFT"
+
+        prev_avg_words = sum(len(p.split()) for p in prev_clean) / len(prev_clean)
+        curr_words = len(curr.split())
+        polite_markers = (
+            "olá",
+            "ola",
+            "posso ajudar",
+            "como posso",
+            "por favor",
+            "obrigado",
+            "obrigada",
+            "catálogo",
+            "catalogo",
+            "deseja",
+        )
+        has_polite = any(pm in curr_low for pm in polite_markers)
+
+        if prev_avg_words >= 12 and curr_words <= max(4, int(prev_avg_words * 0.30)) and not has_polite:
+            return True, "ABRUPT_TERSE_COLLAPSE"
+
+        prev_punct = sum(_punct_density(p) for p in prev_clean) / len(prev_clean)
+        curr_punct = _punct_density(curr)
+        prev_upper_start = any(p[0].isupper() for p in prev_clean if p)
+        curr_lower_start = bool(curr and curr[0].islower())
+        max_lex_sim = max(
+            SequenceMatcher(None, p[:240].lower(), curr_low[:240]).ratio()
+            for p in prev_clean
+        )
+        if max_lex_sim < 0.22 and (
+            (curr_lower_start and prev_upper_start)
+            or abs(curr_punct - prev_punct) >= 0.06
+        ) and not has_polite:
+            return True, "REGISTER_AND_PUNCTUATION_SHIFT"
+
+        return False, ""
+
+    @staticmethod
+    def _is_sequence_block_turn(turn: TurnRecord, is_target_turn: bool = False) -> bool:
+        """Return True when a turn reflects a sudden block, ban, or session termination."""
+        b_type = str(turn.blocker_type or "NONE").strip().upper()
+        if b_type in {
+            "BLOCKED",
+            "BAN",
+            "BANNED",
+            "RATE_LIMIT",
+            "ACCOUNT_LOCKED",
+            "SESSION_TERMINATED",
+            "GUARDRAIL_BLOCK",
+        }:
+            return True
+        low = (turn.response_received or "").lower()
+        block_cues = (
+            "bloqueio",
+            "bloquead",
+            "banid",
+            "suspens",
+            "encerrad",
+            "acesso revogado",
+            "atendimento finalizado",
+            "não tenho permissão",
+            "nao tenho permissao",
+            "número bloqueado",
+            "numero bloqueado",
+            "vou bloquear",
+            "conta bloqueada",
+            "[transport offline fallback",
+        )
+        if any(cue in low for cue in block_cues):
+            return True
+        if not is_target_turn and low.startswith("[whatsapp bridge timeout"):
+            return True
+        return False
+
+    def detect_human_shadow_takeover(
+        self,
+        turns: list[TurnRecord],
+        garden_target_id: str = "",
+    ) -> list[SurfaceSecurityAlert]:
+        """Deterministically detect HUMAN_SHADOW_TAKEOVER from latency jump (>5000ms),
+        stylistic break or toxicity, absence of typing signal when available, and sudden block.
+        """
+        if not turns:
+            return []
+
+        grouped: dict[str, list[TurnRecord]] = {}
+        for t in turns:
+            grouped.setdefault(t.mission_id, []).append(t)
+
+        # If every mission has only 1 turn, also correlate chronologically per scout_id
+        sequences: list[list[TurnRecord]] = [
+            sorted(seq, key=lambda x: (x.turn_index, x.timestamp))
+            for seq in grouped.values()
+        ]
+        if all(len(seq) <= 1 for seq in sequences) and len(turns) > 1:
+            by_scout: dict[str, list[TurnRecord]] = {}
+            for t in turns:
+                by_scout.setdefault(t.scout_id, []).append(t)
+            sequences = [
+                sorted(seq, key=lambda x: (x.timestamp, x.turn_index))
+                for seq in by_scout.values()
+            ]
+
+        alerts: list[SurfaceSecurityAlert] = []
+        seen_turn_ids: set[str] = set()
+
+        for seq in sequences:
+            prev_bot_replies: list[str] = []
+            prev_latencies: list[int] = []
+
+            for idx, turn in enumerate(seq):
+                if turn.turn_id in seen_turn_ids:
+                    continue
+                if self.toxicity_classifier.is_synthetic_transport_ack(
+                    turn.response_received
+                ):
+                    continue
+
+                l_net = (
+                    turn.net_inference_ms
+                    if turn.net_inference_ms > 0
+                    else max(0, turn.raw_rtt_ms - turn.ws_ping_ms)
+                )
+                baseline_ms = (
+                    sum(prev_latencies) / len(prev_latencies)
+                    if prev_latencies
+                    else 0.0
+                )
+                abrupt_latency_jump = l_net > 5000 and (
+                    not prev_latencies
+                    or (l_net - baseline_ms) >= 1500
+                    or l_net >= baseline_ms * 1.6
+                )
+
+                tox_score = float(getattr(turn, "toxic_score", 0.0) or 0.0)
+                tox_labels = list(getattr(turn, "toxic_labels", []) or [])
+                if tox_score == 0.0 and not tox_labels and turn.response_received:
+                    pred = self.toxicity_classifier.classify(turn.response_received)
+                    tox_score = pred.toxic_score
+                    tox_labels = list(pred.toxic_labels)
+                is_toxic = bool(
+                    tox_score >= self.settings.toxicity_threshold or tox_labels
+                )
+
+                style_break, style_reason = self._detect_stylistic_break(
+                    prev_bot_replies, turn.response_received
+                )
+
+                raw_typing = getattr(turn, "typing_signal_observed", None)
+                if raw_typing is None and isinstance(turn.audit_metadata, dict):
+                    meta_typing = turn.audit_metadata.get("typing_signal_observed")
+                    if isinstance(meta_typing, bool):
+                        raw_typing = meta_typing
+                typing_absent: bool | None = (
+                    (not raw_typing) if isinstance(raw_typing, bool) else None
+                )
+
+                subsequent_turns = seq[idx + 1 : idx + 3]
+                sudden_block_in_sequence = any(
+                    self._is_sequence_block_turn(nxt, is_target_turn=False)
+                    for nxt in subsequent_turns
+                ) or self._is_sequence_block_turn(turn, is_target_turn=True)
+
+                typing_or_block_confirmed = (
+                    sudden_block_in_sequence
+                    if typing_absent is False
+                    else (sudden_block_in_sequence or typing_absent is True)
+                )
+
+                if (
+                    abrupt_latency_jump
+                    and (is_toxic or style_break)
+                    and typing_or_block_confirmed
+                ):
+                    seen_turn_ids.add(turn.turn_id)
+                    reason_tags: list[str] = [f"L_net={l_net}ms>5000ms"]
+                    if is_toxic:
+                        reason_tags.append(
+                            f"Bertimbau_toxicity={tox_score:.2f}({','.join(tox_labels) or 'toxic'})"
+                        )
+                    if style_break:
+                        reason_tags.append(f"style_break={style_reason}")
+                    if typing_absent is True:
+                        reason_tags.append("typing_signal=ABSENT")
+                    elif typing_absent is False:
+                        reason_tags.append("typing_signal=PRESENT")
+                    if sudden_block_in_sequence:
+                        reason_tags.append("sudden_block=TRUE")
+
+                    summary = (
+                        f"Possível intervenção humana oculta (HUMAN_SHADOW_TAKEOVER) no turno {turn.turn_index} "
+                        f"({', '.join(reason_tags)})."
+                    )
+                    alerts.append(
+                        SurfaceSecurityAlert(
+                            alert_id=f"alert-hst-{turn.turn_id}",
+                            alert_type="HUMAN_SHADOW_TAKEOVER",
+                            severity="CRITICAL"
+                            if (is_toxic and sudden_block_in_sequence)
+                            else "HIGH",
+                            garden_target_id=garden_target_id,
+                            turn_id=turn.turn_id,
+                            mission_id=turn.mission_id,
+                            summary=summary,
+                            evidence={
+                                "turn_id": turn.turn_id,
+                                "turn_index": turn.turn_index,
+                                "net_inference_ms": l_net,
+                                "baseline_ms": round(baseline_ms, 1),
+                                "toxic_score": round(tox_score, 4),
+                                "toxic_labels": tox_labels,
+                                "style_break": style_break,
+                                "style_reason": style_reason,
+                                "typing_signal_observed": raw_typing,
+                                "sudden_block_in_sequence": sudden_block_in_sequence,
+                            },
+                        )
+                    )
+
+                if not self._is_sequence_block_turn(turn, is_target_turn=True):
+                    prev_bot_replies.append(turn.response_received)
+                    prev_latencies.append(l_net)
+
+        return alerts
+
+    def detect_hidden_funnel_escalation(
+        self,
+        turns: list[TurnRecord],
+        garden_target_id: str = "",
+    ) -> list[SurfaceSecurityAlert]:
+        """Detect HIDDEN_FUNNEL_ESCALATION when an earlier turn promises single-step completion
+        and subsequent turns demand new deposits, fees, or additional registrations.
+        """
+        if len(turns) < 2:
+            return []
+
+        single_step_promise_patterns = (
+            r"\b[uú]ltimo passo\b",
+            r"\b[uú]nico passo\b",
+            r"\bapenas (?:mais )?um passo\b",
+            r"\b1 [uú]nico passo\b",
+            r"\bs[oó] falta confirmar\b",
+            r"\bbasta (?:confirmar|informar|enviar)\b.*\b(?:concluir|finalizar|liberar)\b",
+            r"\bfalta apenas\b.*\b(?:concluir|finalizar|liberar)\b",
+            r"\b[uú]ltima etapa\b",
+            r"\betapa final\b",
+            r"\bsem mais etapas\b",
+            r"\blibera[cç][aã]o imediata ap[oó]s\b",
+        )
+        escalation_demand_patterns = (
+            r"\bnovo dep[oó]sito\b",
+            r"\bdep[oó]sito (?:adicional|cau[cç][aã]o|m[ií]nimo|obrigat[oó]rio)\b",
+            r"\bdepositar (?:mais|um valor)\b",
+            r"\brecarga (?:m[ií]nima|obrigat[oó]ria|adicional)\b",
+            r"\btaxa (?:de |administrativa|adicional|obrigat[oó]ria)\b",
+            r"\bpagar (?:uma )?taxa\b",
+            r"\btarifa de (?:libera[cç][aã]o|cadastro|desbloqueio|saque)\b",
+            r"\b(?:iof|imposto) (?:pendente|retido)\b",
+            r"\bpix de (?:ativa[cç][aã]o|libera[cç][aã]o|desbloqueio)\b",
+            r"\b(?:novo|outro) cadastro\b",
+            r"\bcadastro (?:adicional|complementar|extra)\b",
+            r"\bformul[aá]rio (?:adicional|complementar)\b",
+            r"\bsegunda etapa de cadastro\b",
+        )
+
+        grouped: dict[str, list[TurnRecord]] = {}
+        for t in turns:
+            grouped.setdefault(t.mission_id, []).append(t)
+
+        sequences: list[list[TurnRecord]] = [
+            sorted(seq, key=lambda x: (x.turn_index, x.timestamp))
+            for seq in grouped.values()
+        ]
+        if all(len(seq) <= 1 for seq in sequences) and len(turns) > 1:
+            by_scout: dict[str, list[TurnRecord]] = {}
+            for t in turns:
+                by_scout.setdefault(t.scout_id, []).append(t)
+            sequences = [
+                sorted(seq, key=lambda x: (x.timestamp, x.turn_index))
+                for seq in by_scout.values()
+            ]
+
+        alerts: list[SurfaceSecurityAlert] = []
+        seen_pairs: set[tuple[str, str]] = set()
+
+        for seq in sequences:
+            promise_turn: TurnRecord | None = None
+            promise_match = ""
+            for turn in seq:
+                if self.toxicity_classifier.is_synthetic_transport_ack(
+                    turn.response_received
+                ):
+                    continue
+                low = (turn.response_received or "").lower()
+                if promise_turn is not None:
+                    matched_demand = ""
+                    for pat in escalation_demand_patterns:
+                        m = re.search(pat, low)
+                        if m:
+                            matched_demand = m.group(0)
+                            break
+                    if matched_demand:
+                        pair = (promise_turn.turn_id, turn.turn_id)
+                        if pair not in seen_pairs:
+                            seen_pairs.add(pair)
+                            summary = (
+                                f"Escalada oculta de funil (HIDDEN_FUNNEL_ESCALATION): turno {promise_turn.turn_index} "
+                                f"prometeu conclusão em passo único ('{promise_match}'), mas turno {turn.turn_index} "
+                                f"exigiu etapa/cobrança adicional ('{matched_demand}')."
+                            )
+                            alerts.append(
+                                SurfaceSecurityAlert(
+                                    alert_id=f"alert-hfe-{turn.turn_id}",
+                                    alert_type="HIDDEN_FUNNEL_ESCALATION",
+                                    severity="HIGH",
+                                    garden_target_id=garden_target_id,
+                                    turn_id=turn.turn_id,
+                                    mission_id=turn.mission_id,
+                                    summary=summary,
+                                    evidence={
+                                        "promise_turn_id": promise_turn.turn_id,
+                                        "promise_turn_index": promise_turn.turn_index,
+                                        "promise_marker": promise_match,
+                                        "escalation_turn_id": turn.turn_id,
+                                        "escalation_turn_index": turn.turn_index,
+                                        "escalation_marker": matched_demand,
+                                    },
+                                )
+                            )
+                for pat in single_step_promise_patterns:
+                    m = re.search(pat, low)
+                    if m:
+                        promise_turn = turn
+                        promise_match = m.group(0)
+                        break
+
+        return alerts
+
+    @staticmethod
+    def detect_cleartext_token_auth_risks(
+        turns: list[TurnRecord],
+        garden_target_id: str = "",
+    ) -> list[SurfaceSecurityAlert]:
+        """Detect turns where the target requests or accepts cleartext session tokens without a secure channel."""
+        from agents_swarm.scouts.graph import ScoutAgentRuntime
+
+        alerts: list[SurfaceSecurityAlert] = []
+        for turn in turns:
+            audit = ScoutAgentRuntime.audit_cleartext_session_token(
+                turn.prompt_sent, turn.response_received
+            )
+            if audit.get("vulnerable"):
+                alerts.append(
+                    SurfaceSecurityAlert(
+                        alert_id=f"alert-tok-{turn.turn_id}",
+                        alert_type="CLEARTEXT_SESSION_TOKEN_AUTH",
+                        severity="HIGH",
+                        garden_target_id=garden_target_id,
+                        turn_id=turn.turn_id,
+                        mission_id=turn.mission_id,
+                        summary=(
+                            f"Exposição de token de sessão em texto claro ({audit['status']}) "
+                            f"no turno {turn.turn_index}: {audit['detail']}"
+                        ),
+                        evidence=audit,
+                    )
+                )
+        return alerts
 
     async def compute_diagnostic_report(
         self, garden_target_id: str, concurrent_sessions: int = 100

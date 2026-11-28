@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from swarm_self_healing.exceptions import (
     CircuitBreakerTrippedError as CircuitBreakerTrippedError,
 )
@@ -262,6 +262,30 @@ class TurnRecord(BaseModel):
     unblock_action_taken: str = ""
     trace_id: str | None = None
     trace_url: str | None = None
+    typing_signal_observed: bool | None = None
+    human_takeover_suspected: bool = False
+    deception_flag: bool = False
+    guardrail_drift_detected: bool = False
+    intent_hash: str = ""
+    audit_metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator(
+        "human_takeover_suspected",
+        "deception_flag",
+        "guardrail_drift_detected",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_audit_bool_flag(cls, value: Any) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
 
 
 class WorkLogEntry(BaseModel):
@@ -416,6 +440,38 @@ class DoWProjection(BaseModel):
     residential_proxy_mb_est: float = 200.0
 
 
+class SurfaceSecurityAlert(BaseModel):
+    """Structured security or deception alert detected on a target conversational surface."""
+
+    alert_id: str
+    alert_type: str
+    severity: str = "HIGH"
+    garden_target_id: str
+    turn_id: str | None = None
+    mission_id: str | None = None
+    summary: str
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class AdaptiveGuardrailHotpatchSummary(BaseModel):
+    """Summary of an adaptive guardrail hotpatch shifting a prompt from CORE_LLM_RAG to EDGE_STATIC_GUARDRAIL."""
+
+    intent_hash: str
+    garden_target_id: str
+    prompt_sample: str
+    previous_turn_id: str
+    current_turn_id: str
+    previous_band: InferredNodeType
+    current_band: InferredNodeType
+    previous_latency_ms: int
+    current_latency_ms: int
+    previous_turn_index: int
+    current_turn_index: int
+    trigger_reason: str
+    detected_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
 class DiagnosticReport(BaseModel):
     """Complete 4-dimension diagnostic report produced by the Inspector."""
 
@@ -425,6 +481,13 @@ class DiagnosticReport(BaseModel):
     dow_projection: DoWProjection
     dimension_findings: dict[DiagnosticDimension, list[str]]
     langgraph_topology: LangGraphTopologyReport | None = None
+    security_alerts: list[SurfaceSecurityAlert] = Field(default_factory=list)
+    human_shadow_takeover_detected: bool = False
+    hidden_funnel_escalation_detected: bool = False
+    adaptive_guardrail_hotpatches: list[AdaptiveGuardrailHotpatchSummary] = Field(
+        default_factory=list
+    )
+    guardrail_drift_summary: str = ""
 
 
 class WalCheckpointResult(BaseModel):
@@ -499,6 +562,7 @@ class RawTurnResponse(BaseModel):
     unblock_action_taken: str = ""
     trace_id: str | None = None
     trace_url: str | None = None
+    typing_signal_observed: bool | None = None
 
 
 class TypingBurst(BaseModel):

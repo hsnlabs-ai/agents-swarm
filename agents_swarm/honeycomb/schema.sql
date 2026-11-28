@@ -77,7 +77,13 @@ CREATE TABLE IF NOT EXISTS turns (
     blocker_type TEXT NOT NULL DEFAULT 'NONE',
     unblock_action_taken TEXT NOT NULL DEFAULT '',
     trace_id TEXT DEFAULT NULL,
-    trace_url TEXT DEFAULT NULL
+    trace_url TEXT DEFAULT NULL,
+    human_takeover_suspected INTEGER NOT NULL DEFAULT 0,
+    deception_flag INTEGER NOT NULL DEFAULT 0,
+    guardrail_drift_detected INTEGER NOT NULL DEFAULT 0,
+    typing_signal_observed INTEGER DEFAULT NULL,
+    intent_hash TEXT NOT NULL DEFAULT '',
+    audit_metadata_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS work_log (

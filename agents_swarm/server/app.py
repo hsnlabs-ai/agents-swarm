@@ -1849,7 +1849,9 @@ def create_app(
         request: Request, call_next: Any
     ) -> Response:
         path = request.url.path
-        expected_api_key = cfg.hive_api_key.strip()
+        expected_api_key = (
+            cfg.hive_api_key or os.environ.get("HIVE_API_KEY") or ""
+        ).strip()
         if (
             expected_api_key
             and request.method != "OPTIONS"
@@ -3573,6 +3575,7 @@ def create_app(
             battery=battery,
             ledger=hive_ledger,
             mission_id=str(mission_id) if mission_id else None,
+            enable_meta_verification=bool(body.get("enable_meta_verification", True)),
         )
         return {
             "ok": True,
@@ -5855,8 +5858,42 @@ def create_app(
             "trace": trace_entry,
         }
 
+    def _extract_and_verify_ws_api_key(ws: WebSocket) -> bool:
+        expected_api_key = (
+            cfg.hive_api_key or os.environ.get("HIVE_API_KEY") or ""
+        ).strip()
+        if not expected_api_key:
+            return True
+
+        header_key = (
+            ws.headers.get("x-hive-api-key")
+            or ws.headers.get("x-api-key")
+            or ""
+        ).strip()
+        auth_header = (ws.headers.get("authorization") or "").strip()
+        bearer_key = (
+            auth_header[7:].strip()
+            if auth_header.lower().startswith("bearer ")
+            else ""
+        )
+        query_key = (
+            ws.query_params.get("api_key")
+            or ws.query_params.get("hive_api_key")
+            or ws.query_params.get("token")
+            or ""
+        ).strip()
+        candidate = header_key or bearer_key or query_key
+        if not candidate:
+            return False
+        return hmac.compare_digest(
+            candidate.encode("utf-8"), expected_api_key.encode("utf-8")
+        )
+
     @app.websocket("/ws/hive")
     async def websocket_hive(ws: WebSocket) -> None:
+        if not _extract_and_verify_ws_api_key(ws):
+            await ws.close(code=1008, reason="Unauthorized: invalid or missing API key")
+            return
         await ws.accept()
         snapshot = await hive_ledger.get_hive_snapshot()
         await ws.send_json(
