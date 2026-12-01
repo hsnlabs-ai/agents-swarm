@@ -3449,3 +3449,43 @@ body {
 .hf-mcp-table td {
   border-bottom: 1px solid var(--line-soft);
 }
+
+.hf-mkt-backdrop {
+  background: rgba(20, 24, 31, 0.32) !important;
+  backdrop-filter: none !important;
+}
+
+.hf-mkt-modal {
+  background: var(--paper) !important;
+  border: 1.5px solid var(--line) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+.hf-mkt-card,
+.hf-mkt-probe-drawer {
+  background: var(--raised) !important;
+  border: 1.25px solid var(--line) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+.hf-mkt-card.is-selected {
+  background: var(--cyan-wash) !important;
+  border: 1.75px solid var(--line) !important;
+}
+
+.hf-mkt-tag,
+.hf-mkt-flow-pill,
+.hf-mkt-tab-count {
+  border-radius: 6px !important;
+  border: 1px solid var(--line) !important;
+}
+
+.hf-mkt-search-input,
+.hf-mkt-select {
+  border-radius: 8px !important;
+  border: 1.25px solid var(--line) !important;
+  background: var(--raised) !important;
+  box-shadow: none !important;
+}
