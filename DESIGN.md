@@ -127,19 +127,20 @@ Accessible **from the `Settings` button in the bottom-left corner of the left si
 
 ## 3. Visual Tokens & Typography
 
-### 3.1. Warm-Paper Shell Palette (`frontend/src/styles/hive.css`)
+### 3.1. Paper Wireframe Shell Palette (`frontend/src/styles/hive.css` & `hsnlabs PRODUCT_DESIGN.md`)
 
 | CSS Token | Value | Usage |
 | :--- | :--- | :--- |
-| `--paper` | `#f2f0ed` | Warm paper application background |
-| `--card` | `oklch(98.7% 0.005 70)` (`#faf9f7`) | Secondary cards and Kanban columns |
-| `--raised` / `--field` | `#ffffff` | Primary cards, inputs, and canvas containers |
-| `--ink` | `oklch(20.5% 0.003 70)` (`#171615`) | Primary headings and active labels |
-| `--ink2` | `oklch(40.3% 0.003 70)` (`#494744`) | Subtitles, descriptions, and inactive links |
-| `--ink3` | `oklch(50.3% 0.003 70)` (`#666460`) | Sidebar macro headers (`HIVE`, `GARDENS`) and metadata |
-| `--line` | `oklch(20.5% 0.003 70 / 0.08)` | `1px` hairline borders |
-| `--accent-fill` | `oklch(53.6% 0.114 164)` (`#007a53`) | Primary CTAs, active stage pills, and emerald highlights |
-| `--honey` | `#f5b82e` / `#d97706` | Hive accents, Queen's honeycomb, and golden pollen |
+| `--paper` | `#F3F4F1` | Matte paper application background |
+| `--card` / `--bubble` | `#F8F9F6` | Secondary inset panes and Kanban columns |
+| `--raised` / `--field` | `#FFFFFF` | Primary flat cards, inputs, and canvas containers |
+| `--ink` | `#14181F` | Primary headings, ink borders (`1.25px`), and active labels |
+| `--ink2` | `#475569` | Subtitles, descriptions, and inactive links |
+| `--ink3` | `#526071` | Sidebar macro headers (`HIVE`, `GARDENS`) and metadata |
+| `--line` / `--line-strong` | `#14181F` | Crisp structural wireframe outlines (`1.25px` / `1.5px` sidebar rail) |
+| `--accent-fill` | `#52B4FD` | Primary CTAs (`#07090E` ink with `1.25px solid #14181F` outline) |
+| `--cyan-wash` | `#D6EEFD` | Active navigation links, selected stage cards, and active tabs |
+| `--honey` | `#F5B82E` / `#D97706` | Hive accents, Queen's honeycomb, and golden pollen |
 
 ### 3.2. Stardew Valley Pixel Art Meadow Palette (`PixelHiveCanvas.tsx`)
 

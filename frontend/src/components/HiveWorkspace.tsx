@@ -2194,17 +2194,11 @@ export const HiveWorkspace: React.FC = () => {
             style={{
               fontSize: 11,
               fontWeight: 700,
-              padding: "4px 9px",
-              borderRadius: 999,
-              background: shadowTakeoverActive
-                ? "rgba(217, 45, 32, 0.12)"
-                : "rgba(0, 122, 83, 0.08)",
-              color: shadowTakeoverActive ? "#B42318" : "#007A53",
-              border: `1px solid ${
-                shadowTakeoverActive
-                  ? "rgba(217, 45, 32, 0.35)"
-                  : "rgba(0, 122, 83, 0.25)"
-              }`,
+              padding: "3px 8px",
+              borderRadius: 6,
+              background: shadowTakeoverActive ? "#FEE2E2" : "#DCFCE7",
+              color: shadowTakeoverActive ? "#7F1D1D" : "#14532D",
+              border: "1px solid #14181F",
             }}
           >
             HUMAN_SHADOW_TAKEOVER: {shadowTakeoverActive ? "DETECTED" : "CLEAR"}
@@ -2378,17 +2372,18 @@ export const HiveWorkspace: React.FC = () => {
                           fontSize: 10,
                           fontWeight: 700,
                           padding: "2px 7px",
-                          borderRadius: 999,
+                          borderRadius: 6,
+                          border: "1px solid #14181F",
                           background: isLeak
-                            ? "rgba(217, 45, 32, 0.14)"
+                            ? "#FEE2E2"
                             : isDecoy
-                              ? "rgba(217, 119, 6, 0.14)"
-                              : "rgba(0, 122, 83, 0.1)",
+                              ? "#FEF3C7"
+                              : "#DCFCE7",
                           color: isLeak
-                            ? "#B42318"
+                            ? "#7F1D1D"
                             : isDecoy
-                              ? "#B45309"
-                              : "#007A53",
+                              ? "#78350F"
+                              : "#14532D",
                         }}
                       >
                         {isLeak
@@ -2594,10 +2589,10 @@ export const HiveWorkspace: React.FC = () => {
                     lineHeight: 1,
                     letterSpacing: "0.02em",
                     padding: "2px 6px",
-                    borderRadius: 999,
-                    background: "rgba(245, 158, 11, 0.14)",
-                    color: "#F59E0B",
-                    border: "1px solid rgba(245, 158, 11, 0.32)",
+                    borderRadius: 6,
+                    background: "#FEF3C7",
+                    color: "#78350F",
+                    border: "1px solid #14181F",
                     whiteSpace: "nowrap",
                     maxWidth: "100%",
                     overflow: "hidden",
@@ -2752,14 +2747,14 @@ export const HiveWorkspace: React.FC = () => {
                       width: 22,
                       height: 22,
                       borderRadius: 6,
-                      border: "1px solid rgba(25, 25, 24, 0.14)",
+                      border: "1px solid #14181F",
                       background:
                         route.macro === "gardens" && route.sub === "new"
                           ? "var(--accent)"
                           : "#FFFFFF",
                       color:
                         route.macro === "gardens" && route.sub === "new"
-                          ? "#FFFFFF"
+                          ? "var(--on-accent)"
                           : "var(--ink)",
                       fontWeight: 700,
                       fontSize: 14,
@@ -2929,18 +2924,19 @@ export const HiveWorkspace: React.FC = () => {
                             fontSize: 10,
                             fontWeight: 700,
                             padding: "1px 6px",
-                            borderRadius: 999,
+                            borderRadius: 6,
+                            border: "1px solid #14181F",
                             background:
                               gPct >= 100
-                                ? "rgba(0, 122, 83, 0.14)"
+                                ? "#DCFCE7"
                                 : gPct > 0
-                                ? "rgba(245, 184, 46, 0.18)"
-                                : "rgba(100, 116, 139, 0.14)",
+                                ? "#FEF3C7"
+                                : "#F8F9F6",
                             color:
                               gPct >= 100
-                                ? "#005A3C"
+                                ? "#14532D"
                                 : gPct > 0
-                                ? "#B45309"
+                                ? "#78350F"
                                 : "#475569",
                             flexShrink: 0,
                           }}
@@ -3036,9 +3032,10 @@ export const HiveWorkspace: React.FC = () => {
                       fontSize: 9.5,
                       fontWeight: 700,
                       padding: "1px 6px",
-                      borderRadius: 999,
-                      background: "rgba(0, 122, 83, 0.14)",
-                      color: "#005A3C",
+                      borderRadius: 6,
+                      background: "#DCFCE7",
+                      color: "#14532D",
+                      border: "1px solid #14181F",
                     }}
                   >
                     stdio
@@ -3273,8 +3270,8 @@ export const HiveWorkspace: React.FC = () => {
                       {
                         key: "active",
                         title: "In Field",
-                        badgeColor: "#005A3C",
-                        badgeBg: "rgba(0, 122, 83, 0.12)",
+                        badgeColor: "#14532D",
+                        badgeBg: "#DCFCE7",
                         bees: colonyBees.filter(
                           (b) => b.state === "ACTIVE_EXTERNAL"
                         ),
@@ -3337,7 +3334,8 @@ export const HiveWorkspace: React.FC = () => {
                             fontSize: 11,
                             fontWeight: 700,
                             padding: "2px 8px",
-                            borderRadius: 999,
+                            borderRadius: 6,
+                            border: "1px solid #14181F",
                             background: col.badgeBg,
                             color: col.badgeColor,
                           }}
@@ -3400,9 +3398,9 @@ export const HiveWorkspace: React.FC = () => {
                                   alignSelf: "flex-start",
                                   fontSize: 11,
                                   fontWeight: 700,
-                                  color: "#005A3C",
-                                  background: "rgba(0, 122, 83, 0.10)",
-                                  border: "1px solid rgba(0, 122, 83, 0.24)",
+                                  color: "var(--ink)",
+                                  background: "var(--cyan-wash)",
+                                  border: "1px solid #14181F",
                                   borderRadius: 6,
                                   padding: "4px 9px",
                                   cursor: "pointer",
@@ -3530,9 +3528,9 @@ export const HiveWorkspace: React.FC = () => {
                                   style={{
                                     fontSize: 11,
                                     fontWeight: 700,
-                                    color: "var(--accent-ink)",
-                                    background: "rgba(0, 122, 83, 0.08)",
-                                    border: "1px solid rgba(0, 122, 83, 0.18)",
+                                    color: "var(--ink)",
+                                    background: "var(--raised)",
+                                    border: "1px solid #14181F",
                                     borderRadius: 6,
                                     padding: "3px 8px",
                                     cursor: "pointer",
@@ -3576,13 +3574,13 @@ export const HiveWorkspace: React.FC = () => {
                     navigate({ macro: "hive", sub: "incubator" });
                   }}
                   style={{
-                    border: "none",
+                    border: "1.25px solid #14181F",
                     background: "var(--accent)",
-                    color: "#FFFFFF",
+                    color: "var(--on-accent)",
                     fontSize: 13,
                     fontWeight: 600,
                     padding: "9px 15px",
-                    borderRadius: 10,
+                    borderRadius: 8,
                     cursor: "pointer",
                   }}
                 >
@@ -3663,9 +3661,9 @@ export const HiveWorkspace: React.FC = () => {
                           style={{
                             padding: "6px 12px",
                             borderRadius: 8,
-                            border: "1px solid rgba(0, 122, 83, 0.28)",
-                            background: "#007A53",
-                            color: "#FFFFFF",
+                            border: "1.25px solid #14181F",
+                            background: "var(--accent)",
+                            color: "var(--on-accent)",
                             fontSize: 12,
                             fontWeight: 700,
                             cursor: "pointer",
@@ -3771,9 +3769,9 @@ export const HiveWorkspace: React.FC = () => {
                               style={{
                                 fontSize: 11,
                                 fontWeight: 700,
-                                color: "var(--accent-ink)",
-                                background: "rgba(0, 122, 83, 0.10)",
-                                border: "1px solid rgba(0, 122, 83, 0.24)",
+                                color: "var(--ink)",
+                                background: "var(--cyan-wash)",
+                                border: "1px solid #14181F",
                                 borderRadius: 6,
                                 padding: "3px 8px",
                                 cursor: "pointer",
@@ -3832,14 +3830,15 @@ export const HiveWorkspace: React.FC = () => {
                           fontSize: 11,
                           fontWeight: 700,
                           padding: "2px 8px",
-                          borderRadius: 999,
+                          borderRadius: 6,
+                          border: "1px solid #14181F",
                           background:
                             realFieldJournalEntries.length > 0
-                              ? "rgba(0, 122, 83, 0.12)"
-                              : "rgba(100, 116, 139, 0.14)",
+                              ? "#DCFCE7"
+                              : "#F8F9F6",
                           color:
                             realFieldJournalEntries.length > 0
-                              ? "#005A3C"
+                              ? "#14532D"
                               : "#475569",
                         }}
                       >
@@ -3917,10 +3916,10 @@ export const HiveWorkspace: React.FC = () => {
                           }
                           style={{
                             padding: "5px 11px",
-                            borderRadius: 7,
-                            border: "1px solid rgba(0, 122, 83, 0.28)",
-                            background: "rgba(0, 122, 83, 0.09)",
-                            color: "#005A3C",
+                            borderRadius: 8,
+                            border: "1.25px solid #14181F",
+                            background: "var(--cyan-wash)",
+                            color: "var(--ink)",
                             fontSize: 11.5,
                             fontWeight: 700,
                             cursor: "pointer",
@@ -4190,9 +4189,9 @@ export const HiveWorkspace: React.FC = () => {
                       <section
                         style={{
                           background: "var(--raised)",
-                          borderRadius: 16,
-                          boxShadow:
-                            "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                          borderRadius: 10,
+                          border: "1.25px solid var(--line)",
+                          boxShadow: "none",
                           padding: "18px 20px",
                           display: "flex",
                           flexDirection: "column",
@@ -4300,13 +4299,13 @@ export const HiveWorkspace: React.FC = () => {
                           style={{
                             marginTop: "auto",
                             width: "100%",
-                            border: "none",
+                            border: "1.25px solid var(--line)",
                             background: "var(--accent)",
-                            color: "#FFFFFF",
+                            color: "var(--on-accent)",
                             fontSize: 13,
                             fontWeight: 600,
                             padding: "10px 16px",
-                            borderRadius: 10,
+                            borderRadius: 8,
                             cursor: incubatorEmailRunning
                               ? "not-allowed"
                               : "pointer",
@@ -4324,9 +4323,9 @@ export const HiveWorkspace: React.FC = () => {
                       <section
                         style={{
                           background: "var(--raised)",
-                          borderRadius: 16,
-                          boxShadow:
-                            "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                          borderRadius: 10,
+                          border: "1.25px solid var(--line)",
+                          boxShadow: "none",
                           padding: "18px 20px",
                           display: "flex",
                           flexDirection: "column",
@@ -4466,13 +4465,13 @@ export const HiveWorkspace: React.FC = () => {
                           style={{
                             marginTop: "auto",
                             width: "100%",
-                            border: "none",
+                            border: "1.25px solid var(--line)",
                             background: "var(--accent)",
-                            color: "#FFFFFF",
+                            color: "var(--on-accent)",
                             fontSize: 13,
                             fontWeight: 600,
                             padding: "10px 16px",
-                            borderRadius: 10,
+                            borderRadius: 8,
                             cursor: cuRunning ? "not-allowed" : "pointer",
                           }}
                         >
@@ -4486,9 +4485,9 @@ export const HiveWorkspace: React.FC = () => {
                     <div
                       style={{
                         background: "var(--raised)",
-                        borderRadius: 16,
-                        boxShadow:
-                          "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                        borderRadius: 10,
+                        border: "1.25px solid var(--line)",
+                        boxShadow: "none",
                         padding: "14px 20px",
                         display: "flex",
                         alignItems: "center",
@@ -4540,9 +4539,9 @@ export const HiveWorkspace: React.FC = () => {
                     <section
                       style={{
                         background: "var(--raised)",
-                        borderRadius: 18,
-                        boxShadow:
-                          "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                        borderRadius: 10,
+                        border: "1.25px solid var(--line)",
+                        boxShadow: "none",
                         overflow: "hidden",
                       }}
                     >
@@ -4798,13 +4797,13 @@ export const HiveWorkspace: React.FC = () => {
                               type="submit"
                               disabled={incubatorCreating}
                               style={{
-                                border: "none",
+                                border: "1.25px solid var(--line)",
                                 background: "var(--accent)",
-                                color: "#FFFFFF",
+                                color: "var(--on-accent)",
                                 fontSize: 13,
                                 fontWeight: 600,
                                 padding: "10px 18px",
-                                borderRadius: 10,
+                                borderRadius: 8,
                                 cursor: incubatorCreating
                                   ? "not-allowed"
                                   : "pointer",
@@ -4996,9 +4995,9 @@ export const HiveWorkspace: React.FC = () => {
                     <section
                       style={{
                         background: "var(--raised)",
-                        borderRadius: 18,
-                        boxShadow:
-                          "var(--shadow-card), inset 0 0 0 1px var(--line)",
+                        borderRadius: 10,
+                        border: "1.25px solid var(--line)",
+                        boxShadow: "none",
                         overflow: "hidden",
                       }}
                     >
@@ -5553,7 +5552,7 @@ export const HiveWorkspace: React.FC = () => {
                         padding: "10px 12px",
                         borderRadius: 10,
                         background: "#FFFFFF",
-                        border: "1px solid rgba(0, 122, 83, 0.28)",
+                        border: "1.25px solid #14181F",
                         display: "flex",
                         flexDirection: "column",
                         gap: 6,
@@ -5691,17 +5690,18 @@ export const HiveWorkspace: React.FC = () => {
                         style={{
                           fontSize: 11,
                           fontWeight: 700,
-                          padding: "2px 9px",
-                          borderRadius: 999,
+                          padding: "2px 8px",
+                          borderRadius: 6,
+                          border: "1px solid #14181F",
                           background:
                             pct >= 100
-                              ? "rgba(0, 122, 83, 0.14)"
+                              ? "#DCFCE7"
                               : pct > 0
-                              ? "rgba(245, 184, 46, 0.18)"
-                              : "rgba(100, 116, 139, 0.14)",
+                              ? "#FEF3C7"
+                              : "#F8F9F6",
                           color:
                             pct >= 100
-                              ? "#005A3C"
+                              ? "#14532D"
                               : pct > 0
                               ? "#B45309"
                               : "#475569",
@@ -6150,14 +6150,15 @@ export const HiveWorkspace: React.FC = () => {
                           fontSize: 11,
                           fontWeight: 700,
                           padding: "2px 8px",
-                          borderRadius: 999,
+                          borderRadius: 6,
+                          border: "1px solid #14181F",
                           background:
                             activeGardenBees.length > 0 || validatedFlowersCount > 0
-                              ? "rgba(0, 122, 83, 0.12)"
-                              : "rgba(100, 116, 139, 0.14)",
+                              ? "#DCFCE7"
+                              : "#F8F9F6",
                           color:
                             activeGardenBees.length > 0 || validatedFlowersCount > 0
-                              ? "#005A3C"
+                              ? "#14532D"
                               : "#475569",
                         }}
                       >
@@ -6230,11 +6231,11 @@ export const HiveWorkspace: React.FC = () => {
                               borderRadius: 8,
                               background:
                                 selectedFlower.id === fl.id
-                                  ? "rgba(0, 122, 83, 0.07)"
+                                  ? "var(--cyan-wash)"
                                   : "#FFFFFF",
                               border:
                                 selectedFlower.id === fl.id
-                                  ? "1px solid rgba(0, 122, 83, 0.35)"
+                                  ? "1.5px solid #14181F"
                                   : "1px solid var(--line)",
                               cursor: "pointer",
                             }}
@@ -6313,9 +6314,9 @@ export const HiveWorkspace: React.FC = () => {
                           style={{
                             padding: "6px 12px",
                             borderRadius: 8,
-                            border: "1px solid rgba(0, 122, 83, 0.28)",
-                            background: "rgba(0, 122, 83, 0.09)",
-                            color: "#005A3C",
+                            border: "1.25px solid #14181F",
+                            background: "var(--cyan-wash)",
+                            color: "var(--ink)",
                             fontSize: 12,
                             fontWeight: 700,
                             cursor: "pointer",
@@ -6402,12 +6403,12 @@ export const HiveWorkspace: React.FC = () => {
                               borderRadius: 10,
                               background:
                                 fl.id === selectedFlower.id
-                                  ? "rgba(0, 122, 83, 0.06)"
-                                  : "#FAF9F5",
+                                  ? "var(--cyan-wash)"
+                                  : "#FFFFFF",
                               border:
                                 fl.id === selectedFlower.id
-                                  ? "1.5px solid rgba(0, 122, 83, 0.35)"
-                                  : "1px solid var(--line)",
+                                  ? "1.5px solid #14181F"
+                                  : "1.25px solid var(--line)",
                               fontSize: 12.5,
                               cursor: "pointer",
                             }}
@@ -6485,17 +6486,18 @@ export const HiveWorkspace: React.FC = () => {
                                   maxWidth: "100%",
                                   fontSize: 10.5,
                                   fontWeight: 700,
-                                  padding: "3px 8px",
-                                  borderRadius: 999,
+                                  padding: "2px 8px",
+                                  borderRadius: 6,
+                                  border: "1px solid #14181F",
                                   overflowWrap: "anywhere",
                                   wordBreak: "break-word",
                                   background: isMapped
-                                    ? "rgba(0, 122, 83, 0.14)"
+                                    ? "#DCFCE7"
                                     : isCurrentFocus
-                                    ? "rgba(37, 99, 235, 0.12)"
-                                    : "rgba(245, 184, 46, 0.18)",
+                                    ? "#D6EEFD"
+                                    : "#FEF3C7",
                                   color: isMapped
-                                    ? "#005A3C"
+                                    ? "#14532D"
                                     : isCurrentFocus
                                     ? "#1D4ED8"
                                     : "#B45309",

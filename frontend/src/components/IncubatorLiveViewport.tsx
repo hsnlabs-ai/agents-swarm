@@ -440,8 +440,9 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
       data-testid="incubator-live-viewport"
       style={{
         background: "var(--raised)",
-        borderRadius: 18,
-        boxShadow: "var(--shadow-card), inset 0 0 0 1px var(--line)",
+        borderRadius: 10,
+        border: "1.25px solid var(--line)",
+        boxShadow: "none",
         overflow: "hidden",
       }}
     >
@@ -454,7 +455,7 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
           justifyContent: "space-between",
           flexWrap: "wrap",
           gap: 12,
-          borderBottom: "1px solid var(--line)",
+          borderBottom: "1.25px solid var(--line)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -463,7 +464,8 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               width: 9,
               height: 9,
               borderRadius: "50%",
-              background: blockedReason ? "#D97706" : isHuman ? "#F59E0B" : wsConnected ? "#10B981" : "#9CA3AF",
+              border: "1px solid #14181F",
+              background: blockedReason ? "#D97706" : isHuman ? "#F59E0B" : wsConnected ? "#22C55E" : "#9CA3AF",
               display: "inline-block",
             }}
           />
@@ -472,13 +474,13 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
           </h2>
           <span
             style={{
-              fontSize: 12,
-              fontWeight: 600,
-              padding: "2px 9px",
-              borderRadius: 999,
-              background: "var(--bg)",
-              border: "1px solid var(--line)",
-              color: "var(--ink2)",
+              fontSize: 11.5,
+              fontWeight: 700,
+              padding: "2px 8px",
+              borderRadius: 6,
+              background: "#FEF3C7",
+              border: "1px solid #14181F",
+              color: "#78350F",
             }}
           >
             Playground · {sessionState?.mode || runtimeMode}
@@ -490,13 +492,13 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
             type="button"
             onClick={() => setShowRuntimeConfig((prev) => !prev)}
             style={{
-              border: runtimeMode === "remote_cdp" ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
-              background: runtimeMode === "remote_cdp" ? "rgba(16, 185, 129, 0.08)" : "var(--bg)",
+              border: "1.25px solid var(--line)",
+              background: runtimeMode === "remote_cdp" ? "var(--cyan-wash)" : "var(--raised)",
               color: "var(--ink)",
               fontSize: 12,
               fontWeight: 600,
-              padding: "4px 10px",
-              borderRadius: 999,
+              padding: "5px 10px",
+              borderRadius: 8,
               cursor: "pointer",
             }}
           >
@@ -529,9 +531,9 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               disabled={switchingRuntime}
               onClick={() => void handleApplyRuntime("local_cdp")}
               style={{
-                border: runtimeMode === "local_cdp" ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
-                background: runtimeMode === "local_cdp" ? "var(--accent)" : "var(--raised)",
-                color: runtimeMode === "local_cdp" ? "#FFFFFF" : "var(--ink)",
+                border: "1.25px solid var(--line)",
+                background: runtimeMode === "local_cdp" ? "var(--cyan-wash)" : "var(--raised)",
+                color: "var(--ink)",
                 fontSize: 12,
                 fontWeight: 600,
                 padding: "5px 10px",
@@ -546,8 +548,8 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               disabled={switchingRuntime}
               onClick={() => setRuntimeMode("remote_cdp")}
               style={{
-                border: runtimeMode === "remote_cdp" ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
-                background: runtimeMode === "remote_cdp" ? "rgba(16, 185, 129, 0.12)" : "var(--raised)",
+                border: "1.25px solid var(--line)",
+                background: runtimeMode === "remote_cdp" ? "var(--cyan-wash)" : "var(--raised)",
                 color: "var(--ink)",
                 fontSize: 12,
                 fontWeight: 600,
@@ -570,7 +572,7 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
                 maxWidth: 320,
                 padding: "5px 10px",
                 borderRadius: 8,
-                border: "1px solid var(--line-strong)",
+                border: "1.25px solid var(--line-strong)",
                 background: "var(--raised)",
                 color: "var(--ink)",
                 fontSize: 12,
@@ -582,9 +584,9 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               disabled={switchingRuntime}
               onClick={() => void handleApplyRuntime("remote_cdp", cdpUrlInput)}
               style={{
-                border: "none",
+                border: "1.25px solid var(--line)",
                 background: "var(--accent)",
-                color: "#FFFFFF",
+                color: "var(--on-accent)",
                 fontSize: 12,
                 fontWeight: 600,
                 padding: "6px 12px",
@@ -681,13 +683,13 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               type="button"
               onClick={() => handleSetControl("bot")}
               style={{
-                border: "none",
+                border: "1.25px solid var(--line)",
                 background: "var(--accent)",
-                color: "#FFFFFF",
+                color: "var(--on-accent)",
                 fontSize: 12.5,
                 fontWeight: 600,
                 padding: "7px 13px",
-                borderRadius: 9,
+                borderRadius: 8,
                 cursor: "pointer",
               }}
             >
@@ -701,13 +703,13 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
               disabled={Boolean(blockedReason)}
               onClick={handleStartMission}
               style={{
-                border: "none",
-                background: blockedReason ? "#9CA3AF" : "var(--accent)",
-                color: "#FFFFFF",
+                border: "1.25px solid var(--line)",
+                background: blockedReason ? "#CBD5E1" : "var(--accent)",
+                color: "var(--on-accent)",
                 fontSize: 12.5,
                 fontWeight: 600,
                 padding: "7px 14px",
-                borderRadius: 9,
+                borderRadius: 8,
                 cursor: blockedReason ? "not-allowed" : "pointer",
               }}
             >
