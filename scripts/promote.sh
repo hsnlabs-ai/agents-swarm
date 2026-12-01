@@ -33,6 +33,15 @@ fi
 CURRENT_BRANCH="$(git -C "$DEV_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'main')"
 if [[ "$DEV_DIR" == "$HOME/Apps/agents-swarm-playground" || "$CURRENT_BRANCH" == "playground" ]]; then
   echo "🚀 [Promote Playground] Validando e atualizando instância Playground ($DEV_DIR -> :8091 / :5174)..."
+  if git -C "$DEV_DIR" rev-parse --verify main >/dev/null 2>&1; then
+    UI_SYNC_DIFF="$(git -C "$DEV_DIR" diff --name-only main HEAD -- frontend/src/styles/hive.css frontend/src/components/FrameyCursor.tsx DESIGN.md 2>/dev/null || true)"
+    if [[ -n "$UI_SYNC_DIFF" ]]; then
+      echo "⚠️  [UI Sync Guard] Playground difere da base Paper Wireframe UI em main nos arquivos:"
+      echo "$UI_SYNC_DIFF" | sed 's/^/   - /'
+    else
+      echo "✅ [UI Sync Guard] Paper Wireframe UI alinhado com a branch main."
+    fi
+  fi
   echo "🧪 [1/3] Executando suíte de testes (pytest)..."
   if ! (cd "$DEV_DIR" && PYTHONPATH="$DEV_DIR" "$DEV_PYTHON" -m pytest -q); then
     echo "❌ [ABORTADO] Testes falharam no Playground!"
