@@ -17,12 +17,13 @@ export const HyperFramesMark: React.FC<{ size?: number }> = ({ size = 26 }) => (
     style={{
       width: size,
       height: size,
-      borderRadius: Math.max(4, Math.round(size * 0.22)),
+      borderRadius: 0,
       background: "#52B4FD",
+      border: "1px solid #14181F",
       display: "inline-flex",
       alignItems: "center",
       justifyContent: "center",
-      boxShadow: "0 2px 6px rgba(82, 180, 253, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.28)",
+      boxShadow: "none",
       flexShrink: 0,
       overflow: "hidden",
     }}
@@ -38,7 +39,6 @@ export const HyperFramesMark: React.FC<{ size?: number }> = ({ size = 26 }) => (
         height: Math.round(size * 0.82),
         objectFit: "contain",
         display: "block",
-        filter: "drop-shadow(0 1px 2px rgba(7, 9, 14, 0.16))",
       }}
     />
   </span>

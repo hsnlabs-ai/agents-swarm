@@ -1661,14 +1661,10 @@ export const HiveWorkspace: React.FC = () => {
                     lineHeight: 1,
                     letterSpacing: "0.02em",
                     padding: "2px 6px",
-                    borderRadius: 999,
-                    background: isPlaygroundEdition
-                      ? "rgba(245, 158, 11, 0.14)"
-                      : "rgba(16, 185, 129, 0.14)",
-                    color: isPlaygroundEdition ? "#F59E0B" : "#10B981",
-                    border: isPlaygroundEdition
-                      ? "1px solid rgba(245, 158, 11, 0.32)"
-                      : "1px solid rgba(16, 185, 129, 0.32)",
+                    borderRadius: 6,
+                    background: isPlaygroundEdition ? "#FEF3C7" : "#DCFCE7",
+                    color: isPlaygroundEdition ? "#78350F" : "#14532D",
+                    border: "1px solid #14181F",
                     whiteSpace: "nowrap",
                     maxWidth: "100%",
                     overflow: "hidden",
