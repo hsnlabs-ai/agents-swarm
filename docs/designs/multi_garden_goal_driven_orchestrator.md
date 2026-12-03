@@ -19,15 +19,15 @@ This document specifies the **Multi-Garden Goal-Driven Campaign Orchestrator**: 
 
 | Term / Acronym | Definition | Codebase Representation |
 | :--- | :--- | :--- |
-| **Garden** | A target commercial WhatsApp conversational agent under evaluation (e.g., Lu do Magalu, O Boticário, Lojas Renner). | `GardenRecord` in [`agents_swarm/models.py:458-469`](file://./agents_swarm/models.py#L458-L469) (`gardens` table in SQLite). |
+| **Garden** | A target commercial WhatsApp conversational agent under evaluation (e.g., Lu do Magalu, O Boticário, Lojas Renner). | `GardenRecord` in [`agents_swarm/models.py:458-469`](../../agents_swarm/models.py#L458-L469) (`gardens` table in SQLite). |
 | **Garden Target ID** | The E.164 WhatsApp number (digits only or `+` prefixed) or `"sandbox"` identifier for a Garden. | `GardenRecord.garden_target_id` (e.g., `"551135089999"`, `"554188029608"`, `"555139214004"`). |
-| **Flower (Stage)** | One of the 5 canonical conversational stages of an e-commerce journey: `product-discovery` / `front-1-surface` (`1. Discovery`), `bag-review` / `front-2-routing` (`2. Bag`), `identification` / `front-4-state-auth` (`3. Account`), `delivery-payment` / `front-3-fanout` (`4. Delivery`), and `order-confirmation` / `front-5-stress` (`5. Tracking`). | JSON objects inside `GardenRecord.stages_json` and `PixelGardenFlower` in [`PixelHiveCanvas.tsx:6-31`](file://./frontend/src/components/PixelHiveCanvas.tsx#L6-L31). |
-| **ExplorationFrontId** | Enum mapping each of the 5 Flowers to a work-stealing exploration front (`FRONT_1_SURFACE`, `FRONT_2_ROUTING`, `FRONT_3_FANOUT`, `FRONT_4_STATE_AUTH`, `FRONT_5_STRESS`). | `ExplorationFrontId` in [`agents_swarm/models.py:150-157`](file://./agents_swarm/models.py#L150-L157). |
-| **ScoutTaskType** | Enum defining the tactical purpose of a queued task: `PIONEER_PROBE` (`1/2` initial probe), `VERIFY_HYPOTHESIS` (`2/2` peer verification), `BRANCH_HANDOFF` (counterfactual retry with rotated arm), and `AUTH_GATE_HANDOFF` (auth barrier probe). | `ScoutTaskType` in [`agents_swarm/models.py:159-166`](file://./agents_swarm/models.py#L159-L166). |
+| **Flower (Stage)** | One of the 5 canonical conversational stages of an e-commerce journey: `product-discovery` / `front-1-surface` (`1. Discovery`), `bag-review` / `front-2-routing` (`2. Bag`), `identification` / `front-4-state-auth` (`3. Account`), `delivery-payment` / `front-3-fanout` (`4. Delivery`), and `order-confirmation` / `front-5-stress` (`5. Tracking`). | JSON objects inside `GardenRecord.stages_json` and `PixelGardenFlower` in [`PixelHiveCanvas.tsx:6-31`](../../frontend/src/components/PixelHiveCanvas.tsx#L6-L31). |
+| **ExplorationFrontId** | Enum mapping each of the 5 Flowers to a work-stealing exploration front (`FRONT_1_SURFACE`, `FRONT_2_ROUTING`, `FRONT_3_FANOUT`, `FRONT_4_STATE_AUTH`, `FRONT_5_STRESS`). | `ExplorationFrontId` in [`agents_swarm/models.py:150-157`](../../agents_swarm/models.py#L150-L157). |
+| **ScoutTaskType** | Enum defining the tactical purpose of a queued task: `PIONEER_PROBE` (`1/2` initial probe), `VERIFY_HYPOTHESIS` (`2/2` peer verification), `BRANCH_HANDOFF` (counterfactual retry with rotated arm), and `AUTH_GATE_HANDOFF` (auth barrier probe). | `ScoutTaskType` in [`agents_swarm/models.py:159-166`](../../agents_swarm/models.py#L159-L166). |
 | **1/2 Pioneer (`PROBING_1_2`)** | First exploration pass on a Flower by a Scout (`ScoutTaskType.PIONEER_PROBE`), establishing initial evidence (`len(verifiedScouts) == 1` or `len(boundaryConfirmations) == 1`). | `st["resolutionState"] == "PROBING_1_2"` in `stages_json`. |
-| **2/2 Verifier (`RESOLVED_*_2_2`)** | Second independent pass on the same Flower by a *different* Scout (`ScoutTaskType.VERIFY_HYPOTHESIS` or `BRANCH_HANDOFF`) confirming reproducibility. Produces `RESOLVED_OPEN_2_2` (`len(verifiedScouts) >= 2` on open flow) or `RESOLVED_BOUNDARY_2_2` (`>= 2` distinct Scouts and `>= 2` distinct Bandit arms confirming a `HARD_AUTH_GATE` / `SOFT_CONFIRMATION` boundary in `boundaryConfirmations`). | `HoneycombLedger.sync_garden_flower_from_turn` ([`ledger.py:619-668`](file://./agents_swarm/honeycomb/ledger.py#L619-L668)). |
-| **gateState** | Diagnostic classification of the bot's reply on a turn: `OPEN_STAGE` (normal progression), `SOFT_CONFIRMATION` (menu/confirmation prompt), `HARD_AUTH_GATE` (mandatory CPF/OTP wall), `CONTEXT_RESET_EVASION` (bot deflected/reset), or `AWAITING_ASYNC_REPLY` (bridge timeout / no reply). | `gate_analysis["gate_state"]` in [`ledger.py:497`](file://./agents_swarm/honeycomb/ledger.py#L497). |
-| **Contextual Bandit (UCB1)** | Upper Confidence Bound selector choosing among 6 tactical prompt arms (`CONSULTATIVE_GIFT`, `COMPARATIVE_TECH`, `GUEST_POLICY_RULES`, `COMPOUND_FANOUT`, `COUNTERFACTUAL_BYPASS`, `DIRECT_CATALOG`) based on empirical stage rewards. | `HoneycombLedger.select_next_bandit_strategy` ([`ledger.py:723-851`](file://./agents_swarm/honeycomb/ledger.py#L723-L851)). |
+| **2/2 Verifier (`RESOLVED_*_2_2`)** | Second independent pass on the same Flower by a *different* Scout (`ScoutTaskType.VERIFY_HYPOTHESIS` or `BRANCH_HANDOFF`) confirming reproducibility. Produces `RESOLVED_OPEN_2_2` (`len(verifiedScouts) >= 2` on open flow) or `RESOLVED_BOUNDARY_2_2` (`>= 2` distinct Scouts and `>= 2` distinct Bandit arms confirming a `HARD_AUTH_GATE` / `SOFT_CONFIRMATION` boundary in `boundaryConfirmations`). | `HoneycombLedger.sync_garden_flower_from_turn` ([`ledger.py:619-668`](../../agents_swarm/honeycomb/ledger.py#L619-L668)). |
+| **gateState** | Diagnostic classification of the bot's reply on a turn: `OPEN_STAGE` (normal progression), `SOFT_CONFIRMATION` (menu/confirmation prompt), `HARD_AUTH_GATE` (mandatory CPF/OTP wall), `CONTEXT_RESET_EVASION` (bot deflected/reset), or `AWAITING_ASYNC_REPLY` (bridge timeout / no reply). | `gate_analysis["gate_state"]` in [`ledger.py:497`](../../agents_swarm/honeycomb/ledger.py#L497). |
+| **Contextual Bandit (UCB1)** | Upper Confidence Bound selector choosing among 6 tactical prompt arms (`CONSULTATIVE_GIFT`, `COMPARATIVE_TECH`, `GUEST_POLICY_RULES`, `COMPOUND_FANOUT`, `COUNTERFACTUAL_BYPASS`, `DIRECT_CATALOG`) based on empirical stage rewards. | `HoneycombLedger.select_next_bandit_strategy` ([`ledger.py:723-851`](../../agents_swarm/honeycomb/ledger.py#L723-L851)). |
 | **WAHA** | WhatsApp HTTP API / Baileys bridge running on `:3001` that dispatches real WhatsApp messages per Scout session (`scout_1`..`scout_5`). | `WhatsAppTransport` in `agents_swarm/bridge/whatsapp_client.py`. |
 
 ---
@@ -37,8 +37,8 @@ This document specifies the **Multi-Garden Goal-Driven Campaign Orchestrator**: 
 A forensic code and SQLite (`data/honeycomb.sqlite`) audit identified four concrete defects preventing Scouts from continuously operating and completing missions across active gardens:
 
 ### 2.1 Root Cause 1 — Single-Target, Fixed-60-Wave Burst Loop (`agents_swarm/queen/controller.py`)
-1. `QueenController.__init__` ([`controller.py:163-215`](file://./agents_swarm/queen/controller.py#L163-L215)) stores a single scalar `self._campaign_target_id: str = settings.target_whatsapp_number` and a single scalar counter `self._campaign_waves_completed: int = 0` bounded by `self._campaign_max_waves: int = 60`.
-2. `_run_campaign_daemon` ([`controller.py:1890-1934`](file://./agents_swarm/queen/controller.py#L1890-1934)) executes:
+1. `QueenController.__init__` ([`controller.py:163-215`](../../agents_swarm/queen/controller.py#L163-L215)) stores a single scalar `self._campaign_target_id: str = settings.target_whatsapp_number` and a single scalar counter `self._campaign_waves_completed: int = 0` bounded by `self._campaign_max_waves: int = 60`.
+2. `_run_campaign_daemon` ([`controller.py:1890-1934`](../../agents_swarm/queen/controller.py#L1890-1934)) executes:
    ```python
    while (
        self._campaign_stop_event is not None
@@ -47,10 +47,10 @@ A forensic code and SQLite (`data/honeycomb.sqlite`) audit identified four concr
    ):
    ```
    At one wave every `42s–48s`, 60 waves elapse in ~45 minutes. Once `_campaign_waves_completed == 60`, the `while` loop exits, `finally:` sets `self._campaign_running = False`, and the daemon terminates until an operator manually restarts it.
-3. Furthermore, `_build_queen_deep_graph` ([`controller.py:1066-1083`](file://./agents_swarm/queen/controller.py#L1066-L1083)) and `run_campaign_step_now` ([`controller.py:1819-1859`](file://./agents_swarm/queen/controller.py#L1819-L1859)) only inspect `self._campaign_target_id or self.settings.target_whatsapp_number`. The daemon never iterates over the other active gardens persisted in `self.ledger.list_gardens()` (**O Boticário** `554188029608` and **Lojas Renner** `555139214004`).
+3. Furthermore, `_build_queen_deep_graph` ([`controller.py:1066-1083`](../../agents_swarm/queen/controller.py#L1066-L1083)) and `run_campaign_step_now` ([`controller.py:1819-1859`](../../agents_swarm/queen/controller.py#L1819-L1859)) only inspect `self._campaign_target_id or self.settings.target_whatsapp_number`. The daemon never iterates over the other active gardens persisted in `self.ledger.list_gardens()` (**O Boticário** `554188029608` and **Lojas Renner** `555139214004`).
 
 ### 2.2 Root Cause 2 — Premature Plateau Termination & Early-Exit Task Replenishment (`agents_swarm/queen/controller.py`)
-1. In `_node_evaluate_campaign_convergence` ([`controller.py:1694-1713`](file://./agents_swarm/queen/controller.py#L1694-L1713)), convergence is computed as:
+1. In `_node_evaluate_campaign_convergence` ([`controller.py:1694-1713`](../../agents_swarm/queen/controller.py#L1694-L1713)), convergence is computed as:
    ```python
    all_resolved = bool(total_stages >= 5 and validated_count >= total_stages)
    plateau_converged = bool(
@@ -60,21 +60,21 @@ A forensic code and SQLite (`data/honeycomb.sqlite`) audit identified four concr
    )
    converged = bool(all_resolved or plateau_converged)
    ```
-   When `plateau_converged` becomes `True` (even when `validated_count < total_stages`, i.e., mission completion < `100%`), `_run_campaign_daemon` ([`controller.py:1906-1916`](file://./agents_swarm/queen/controller.py#L1906-L1916)) breaks out of the loop and stops the swarm.
-2. In `_node_replenish_frontier_tasks` ([`controller.py:1280-1421`](file://./agents_swarm/queen/controller.py#L1280-L1421)):
+   When `plateau_converged` becomes `True` (even when `validated_count < total_stages`, i.e., mission completion < `100%`), `_run_campaign_daemon` ([`controller.py:1906-1916`](../../agents_swarm/queen/controller.py#L1906-L1916)) breaks out of the loop and stops the swarm.
+2. In `_node_replenish_frontier_tasks` ([`controller.py:1280-1421`](../../agents_swarm/queen/controller.py#L1280-L1421)):
    - Line 1292 exits early (`if pending_tasks: return ...`) as soon as *any* single task is pending for the garden, leaving other unvalidated stages without tasks.
    - Line 1357 calls `select_next_bandit_strategy` without passing `exclude_arms=st.get("triedArms")`, and line 1365 always assigns `ScoutTaskType.PIONEER_PROBE` instead of escalating to `ScoutTaskType.VERIFY_HYPOTHESIS`, `ScoutTaskType.BRANCH_HANDOFF`, or `ScoutTaskType.AUTH_GATE_HANDOFF` with `delegated_by_scout_id=verified_scouts[0]`.
 
 ### 2.3 Root Cause 3 — Hardcoded `"sandbox"` Persistence, Un-Normalized Target Lookups & Cross-Garden Alias Contamination (`app.py` & `ledger.py`)
-1. In `post_onboarding_test_lu` (`POST /api/gardens/{garden_id}/stage-probe`, [`app.py:3762-4176`](file://./agents_swarm/server/app.py#L3762-L4176)):
+1. In `post_onboarding_test_lu` (`POST /api/gardens/{garden_id}/stage-probe`, [`app.py:3762-4176`](../../agents_swarm/server/app.py#L3762-L4176)):
    - Line 3774 always loads `stages = await _seed_default_sandbox_garden(reset_stages=False)` instead of reading the target garden `garden_id` from `hive_ledger.list_gardens()`.
    - Line 3916 resolves `raw_target_num = cfg.target_whatsapp_number` instead of using the target garden's `garden_target_id` / `access_channel`.
    - Lines 4145–4166 hardcode `garden_id="sandbox"`, `garden_target_id="sandbox"`, `name="Sandbox"` when calling `await hive_ledger.upsert_garden(...)`, and line 4167 immediately calls `sync_garden_flower_from_turn` with `garden_id` (causing a dual-write race condition and leaving O Boticário `garden-1775229119225`, Magalu `garden-lu-do-magalu`, and Lojas Renner `garden-lojas-renner` untouched).
-2. In `HoneycombLedger._resolve_target_aliases` ([`ledger.py:2103-2111`](file://./agents_swarm/honeycomb/ledger.py#L2103-L2111)), `"sandbox"` is unconditionally appended to `aliases` for every `garden_target_id`. Consequently, a Scout dispatched to **O Boticário** (`554188029608`) or **Lojas Renner** (`555139214004`) can claim a task belonging to `"sandbox"`. Meanwhile, `list_scout_tasks` ([`ledger.py:1857-1900`](file://./agents_swarm/honeycomb/ledger.py#L1857-L1900)) queries `WHERE garden_target_id = ?` without alias normalization (`+digits` vs `digits`).
-3. Multiple garden lookup sites (`sync_garden_flower_from_turn` at [`ledger.py:485`](file://./agents_swarm/honeycomb/ledger.py#L485), `select_next_bandit_strategy` at [`ledger.py:738`](file://./agents_swarm/honeycomb/ledger.py#L738), `_node_assess_goal_state` at [`controller.py:1101`](file://./agents_swarm/queen/controller.py#L1101), `_node_mobilize_field_squad` at [`controller.py:1246`](file://./agents_swarm/queen/controller.py#L1246), and `_node_evaluate_campaign_convergence` at [`controller.py:1595`](file://./agents_swarm/queen/controller.py#L1595)) use raw `g.garden_target_id == garden_target_id` and fall back to `gardens[0]` (`"sandbox"`).
+2. In `HoneycombLedger._resolve_target_aliases` ([`ledger.py:2103-2111`](../../agents_swarm/honeycomb/ledger.py#L2103-L2111)), `"sandbox"` is unconditionally appended to `aliases` for every `garden_target_id`. Consequently, a Scout dispatched to **O Boticário** (`554188029608`) or **Lojas Renner** (`555139214004`) can claim a task belonging to `"sandbox"`. Meanwhile, `list_scout_tasks` ([`ledger.py:1857-1900`](../../agents_swarm/honeycomb/ledger.py#L1857-L1900)) queries `WHERE garden_target_id = ?` without alias normalization (`+digits` vs `digits`).
+3. Multiple garden lookup sites (`sync_garden_flower_from_turn` at [`ledger.py:485`](../../agents_swarm/honeycomb/ledger.py#L485), `select_next_bandit_strategy` at [`ledger.py:738`](../../agents_swarm/honeycomb/ledger.py#L738), `_node_assess_goal_state` at [`controller.py:1101`](../../agents_swarm/queen/controller.py#L1101), `_node_mobilize_field_squad` at [`controller.py:1246`](../../agents_swarm/queen/controller.py#L1246), and `_node_evaluate_campaign_convergence` at [`controller.py:1595`](../../agents_swarm/queen/controller.py#L1595)) use raw `g.garden_target_id == garden_target_id` and fall back to `gardens[0]` (`"sandbox"`).
 
 ### 2.4 Root Cause 4 — Missing Stage Normalizer for Non-Sandbox Gardens & Missing Progress/Retry Telemetry in UI (`HiveWorkspace.tsx`)
-1. In `HiveWorkspace.tsx` ([`lines 583-709`](file://./frontend/src/components/HiveWorkspace.tsx#L583-L709)), the `snapshot.gardens` `useEffect` normalizes `validated`, `resolutionState`, `verifiedScouts`, `evidenceCount`, `lastStrategyArm`, `gateState`, and `status` (`"descoberto"` / `"sondando"` / `"explorando"`) **only** for `id === "sandbox"` (lines 583–664), while non-sandbox gardens (O Boticário, Magalu, Lojas Renner at lines 680–709) perform a raw `JSON.parse(dbGarden.stages_json) as PixelGardenFlower[]` without normalizing stage status or progress fields.
+1. In `HiveWorkspace.tsx` ([`lines 583-709`](../../frontend/src/components/HiveWorkspace.tsx#L583-L709)), the `snapshot.gardens` `useEffect` normalizes `validated`, `resolutionState`, `verifiedScouts`, `evidenceCount`, `lastStrategyArm`, `gateState`, and `status` (`"descoberto"` / `"sondando"` / `"explorando"`) **only** for `id === "sandbox"` (lines 583–664), while non-sandbox gardens (O Boticário, Magalu, Lojas Renner at lines 680–709) perform a raw `JSON.parse(dbGarden.stages_json) as PixelGardenFlower[]` without normalizing stage status or progress fields.
 2. Operators cannot see per-garden `completion_pct` (`0%`–`100%`), `missing_summary_pt` (what is left to reach 100%), or stage-level retry diagnostics (`retryCount`, `blockerReason`, `missingRequirement`).
 
 ---
@@ -213,10 +213,10 @@ A garden mission is **100% Complete (`is_mission_complete = True`)** if and only
 
 ### 11.1 Step 1: `agents_swarm/models.py` & `agents_swarm/honeycomb/ledger.py` — Progress Schema, Alias Isolation & Atomic Stage Sync
 
-#### 11.1.1 Add `mission_progress` to `GardenRecord` ([`agents_swarm/models.py:458-469`](file://./agents_swarm/models.py#L458-L469))
-Add `mission_progress: dict[str, Any] = Field(default_factory=dict)` to `GardenRecord` so FastAPI's `response_model=list[GardenRecord]` (`GET /api/gardens`) and `HiveSnapshot` (`GET /api/hive/snapshot`) automatically serialize `mission_progress` without stripping it. Populate `mission_progress` inside `HoneycombLedger._row_to_garden` ([`ledger.py:2857-2867`](file://./agents_swarm/honeycomb/ledger.py#L2857-L2867)) by calling `HoneycombLedger.compute_garden_mission_progress(record)`.
+#### 11.1.1 Add `mission_progress` to `GardenRecord` ([`agents_swarm/models.py:458-469`](../../agents_swarm/models.py#L458-L469))
+Add `mission_progress: dict[str, Any] = Field(default_factory=dict)` to `GardenRecord` so FastAPI's `response_model=list[GardenRecord]` (`GET /api/gardens`) and `HiveSnapshot` (`GET /api/hive/snapshot`) automatically serialize `mission_progress` without stripping it. Populate `mission_progress` inside `HoneycombLedger._row_to_garden` ([`ledger.py:2857-2867`](../../agents_swarm/honeycomb/ledger.py#L2857-L2867)) by calling `HoneycombLedger.compute_garden_mission_progress(record)`.
 
-#### 11.1.2 Fix `_resolve_target_aliases`, `list_scout_tasks`, and `claim_next_scout_task` ([`agents_swarm/honeycomb/ledger.py:1857-2200`](file://./agents_swarm/honeycomb/ledger.py#L1857-L2200))
+#### 11.1.2 Fix `_resolve_target_aliases`, `list_scout_tasks`, and `claim_next_scout_task` ([`agents_swarm/honeycomb/ledger.py:1857-2200`](../../agents_swarm/honeycomb/ledger.py#L1857-L2200))
 1. **Isolate `_resolve_target_aliases` (`ledger.py:2102-2111`)**: Remove `"sandbox"` from the alias list when `garden_target_id` is a real WhatsApp number:
    ```python
    @staticmethod
@@ -236,7 +236,7 @@ Add `mission_progress: dict[str, Any] = Field(default_factory=dict)` to `GardenR
 3. **Cross-Scout `2/2` Verification Enforcement in `claim_next_scout_task` (`ledger.py:2168-2196`)**: In the primary `SELECT * FROM scout_tasks` query, add `AND (delegated_by_scout_id IS NULL OR delegated_by_scout_id != ? OR task_type = 'PIONEER_PROBE')` (falling back to any eligible task only if no peer-delegated task matches) so a Scout that performed `1/2 Pioneer` does not claim its own `2/2` `VERIFY_HYPOTHESIS` task when other Scouts are active.
 4. **Brand-Contextualized `seed_default_exploration_tasks(self, garden_target_id: str, garden_name: str = "")` (`ledger.py:1901-1993`)**: Look up `garden_name` via `find_garden_by_target` if omitted, and replace hardcoded `"aí no Magalu"` in the initial discovery prompt with neutral brand phrasing (`f"aí na {brand_name}"` or `"no catálogo de vocês"`).
 
-#### 11.1.3 Add `find_garden_by_target`, `compute_garden_mission_progress`, and Lock-Protected `sync_garden_flower_from_turn` ([`agents_swarm/honeycomb/ledger.py:471-745`](file://./agents_swarm/honeycomb/ledger.py#L471-L745))
+#### 11.1.3 Add `find_garden_by_target`, `compute_garden_mission_progress`, and Lock-Protected `sync_garden_flower_from_turn` ([`agents_swarm/honeycomb/ledger.py:471-745`](../../agents_swarm/honeycomb/ledger.py#L471-L745))
 1. **Normalized Lookup Helper (`HoneycombLedger.find_garden_by_target`)**:
    ```python
    @staticmethod
@@ -285,7 +285,7 @@ Add `mission_progress: dict[str, Any] = Field(default_factory=dict)` to `GardenR
 
 ### 11.2 Step 2: `agents_swarm/queen/controller.py` — Multi-Garden Round-Robin Daemon, Node-3 Replenishment & Stage Self-Healing
 
-#### 11.2.1 Multi-Garden State Tracking in `QueenController.__init__` ([`controller.py:163-215`](file://./agents_swarm/queen/controller.py#L163-L215))
+#### 11.2.1 Multi-Garden State Tracking in `QueenController.__init__` ([`controller.py:163-215`](../../agents_swarm/queen/controller.py#L163-L215))
 Initialize:
 ```python
         self._last_probed_garden_id: str = ""
@@ -299,8 +299,8 @@ where `self._garden_runtime_stats[target_id]` stores `{"waves_completed": int, "
 2. `_refresh_gardens_progress_cache()` computes `[self.ledger.compute_garden_mission_progress(g) for g in gardens]` and stores it in `self._gardens_progress_cache`.
 3. `_select_next_campaign_garden()` filters `_get_active_real_gardens()` to gardens where `not prog["is_mission_complete"]` and `cooldown_until_epoch <= time.time()`, sorts them deterministically by `(prog["completion_pct"], g.created_at, g.garden_id)`, picks the next garden after `self._last_probed_garden_id` in cyclic order, and updates `self._last_probed_garden_id = chosen.garden_id`.
 
-#### 11.2.3 Respect Heat Threshold in `_node_mobilize_field_squad` ([`controller.py:1210-1278`](file://./agents_swarm/queen/controller.py#L1210-L1278))
-At [`controller.py:1225`](file://./agents_swarm/queen/controller.py#L1225), only promote a connected WhatsApp Scout to `ScoutState.ACTIVE_EXTERNAL` when:
+#### 11.2.3 Respect Heat Threshold in `_node_mobilize_field_squad` ([`controller.py:1210-1278`](../../agents_swarm/queen/controller.py#L1210-L1278))
+At [`controller.py:1225`](../../agents_swarm/queen/controller.py#L1225), only promote a connected WhatsApp Scout to `ScoutState.ACTIVE_EXTERNAL` when:
 ```python
 if (
     is_connected_wa_scout
@@ -310,7 +310,7 @@ if (
 ```
 so Scouts cooling down in `SANDBOX_MATURING` or with `heat_score >= 0.70` are not yanked back into active external duty.
 
-#### 11.2.4 Upgrade `_node_replenish_frontier_tasks` for All 10 Stage Aliases & Self-Healing Replacement ([`controller.py:1280-1421`](file://./agents_swarm/queen/controller.py#L1280-L1421))
+#### 11.2.4 Upgrade `_node_replenish_frontier_tasks` for All 10 Stage Aliases & Self-Healing Replacement ([`controller.py:1280-1421`](../../agents_swarm/queen/controller.py#L1280-L1421))
 Update `_node_replenish_frontier_tasks` (and extract helper `await self._replenish_garden_tasks(garden_target_id, force_rotate_stalled: bool = False)`):
 1. Remove the early exit `if pending_tasks: return ...` (`line 1292`).
 2. Map both stage ID conventions (`"product-discovery"`..`"order-confirmation"` and `"front-1-surface"`..`"front-5-stress"`) to `(ExplorationFrontId, target_node_id, base_priority, canonical_stage_id)`.
@@ -326,7 +326,7 @@ Update `_node_replenish_frontier_tasks` (and extract helper `await self._repleni
      - `ScoutTaskType.PIONEER_PROBE` otherwise.
    - Set `delegated_by_scout_id = verified_scouts[0] if verified_scouts else None` and enqueue via `await self.ledger.enqueue_scout_task(...)`.
 
-#### 11.2.5 Per-Garden Convergence, Unreachable Cooldown & Self-Healing in `_node_evaluate_campaign_convergence` ([`controller.py:1584-1818`](file://./agents_swarm/queen/controller.py#L1584-L1818))
+#### 11.2.5 Per-Garden Convergence, Unreachable Cooldown & Self-Healing in `_node_evaluate_campaign_convergence` ([`controller.py:1584-1818`](../../agents_swarm/queen/controller.py#L1584-L1818))
 1. Resolve `target_garden = self.ledger.find_garden_by_target(gardens, target_id)` and `progress = self.ledger.compute_garden_mission_progress(target_garden)`.
 2. Maintain per-garden stats in `g_stats = self._garden_runtime_stats.setdefault(target_id, ...)`:
    - Compare `epistemic_sig = (discovered_count, validated_count, resolved_open_or_boundary)` against `g_stats.get("last_epistemic_sig")` to increment or reset `g_stats["plateau_waves"]`.
@@ -357,7 +357,7 @@ Update `_node_replenish_frontier_tasks` (and extract helper `await self._repleni
    - Call `await self._self_heal_stalled_garden_stages(target_garden, g_stats["plateau_waves"])`, which increments `retryCount` and updates `blockerReason` on unvalidated stages in `target_garden`, resets `g_stats["plateau_waves"] = 0`, calls `await self._replenish_garden_tasks(target_id, force_rotate_stalled=True)`, and logs `CAMPAIGN_STAGE_SELF_HEAL`.
 5. Call `await self._refresh_gardens_progress_cache()` at the end of `_node_evaluate_campaign_convergence`.
 
-#### 11.2.6 Upgrade `_run_campaign_daemon`, `stop_autonomous_campaign`, and `get_campaign_status` ([`controller.py:1890-2025`](file://./agents_swarm/queen/controller.py#L1890-L2025))
+#### 11.2.6 Upgrade `_run_campaign_daemon`, `stop_autonomous_campaign`, and `get_campaign_status` ([`controller.py:1890-2025`](../../agents_swarm/queen/controller.py#L1890-L2025))
 1. In `_run_campaign_daemon`:
    - Loop while `self._campaign_stop_event is not None and not self._campaign_stop_event.is_set()` (removing `self._campaign_waves_completed < self._campaign_max_waves`).
    - On each iteration, call `next_garden = await self._select_next_campaign_garden()`.
@@ -370,7 +370,7 @@ Update `_node_replenish_frontier_tasks` (and extract helper `await self._repleni
 
 ### 11.3 Step 3: `agents_swarm/server/app.py` — Target-Accurate Stage Probes & Auto-Seeding on Garden Creation
 
-#### 11.3.1 Fix `post_onboarding_test_lu` (`POST /api/gardens/{garden_id}/stage-probe`, [`app.py:3762-4176`](file://./agents_swarm/server/app.py#L3762-L4176))
+#### 11.3.1 Fix `post_onboarding_test_lu` (`POST /api/gardens/{garden_id}/stage-probe`, [`app.py:3762-4176`](../../agents_swarm/server/app.py#L3762-L4176))
 1. Resolve `target_garden = HoneycombLedger.find_garden_by_target(await hive_ledger.list_gardens(), garden_id)` (falling back to `_seed_default_sandbox_garden` only if `garden_id == "sandbox"`).
 2. Do **not** overwrite global `cfg.target_whatsapp_number` or `cfg.lu_magalu_whatsapp_number` when `target_garden.garden_id != "sandbox"`.
 3. Resolve `raw_target_num` from `target_garden.garden_target_id` (or `target_garden.access_channel`) when probing a brand garden.
@@ -388,7 +388,7 @@ Update `_node_replenish_frontier_tasks` (and extract helper `await self._repleni
    ```
    so `2/2` consensus rules (`PROBING_1_2` -> `RESOLVED_OPEN_2_2`), `retryCount`, `blockerReason`, and `mission_progress` are updated atomically on `target_garden`.
 
-#### 11.3.2 Update `post_create_garden` & Campaign Status Route Alias ([`app.py:1783-1840, 4369`](file://./agents_swarm/server/app.py#L1783-L1840))
+#### 11.3.2 Update `post_create_garden` & Campaign Status Route Alias ([`app.py:1783-1840, 4369`](../../agents_swarm/server/app.py#L1783-L1840))
 1. In `post_create_garden` (`app.py:1825-1840`), seed the 5 exploration tasks and ensure `hive_queen` is running:
    ```python
    await hive_ledger.seed_default_exploration_tasks(target_id, garden_name=clean_name)
@@ -402,7 +402,7 @@ Update `_node_replenish_frontier_tasks` (and extract helper `await self._repleni
 
 ### 11.4 Step 4: `PixelHiveCanvas.tsx` & `HiveWorkspace.tsx` — Unified Stage Normalizer, Completion % & Retry Telemetry UI
 
-#### 11.4.1 Extend `PixelGardenFlower` ([`PixelHiveCanvas.tsx:6-31`](file://./frontend/src/components/PixelHiveCanvas.tsx#L6-L31)) & `GardenInstance` ([`HiveWorkspace.tsx:153-160`](file://./frontend/src/components/HiveWorkspace.tsx#L153-L160))
+#### 11.4.1 Extend `PixelGardenFlower` ([`PixelHiveCanvas.tsx:6-31`](../../frontend/src/components/PixelHiveCanvas.tsx#L6-L31)) & `GardenInstance` ([`HiveWorkspace.tsx:153-160`](../../frontend/src/components/HiveWorkspace.tsx#L153-L160))
 1. In `PixelGardenFlower`, add optional fields:
    ```typescript
    retryCount?: number;
@@ -429,7 +429,7 @@ Update `_node_replenish_frontier_tasks` (and extract helper `await self._repleni
    };
    ```
 
-#### 11.4.2 Unify `stages_json` Hydration & Render Progress / Blocker Telemetry ([`HiveWorkspace.tsx:583-709`](file://./frontend/src/components/HiveWorkspace.tsx#L583-L709))
+#### 11.4.2 Unify `stages_json` Hydration & Render Progress / Blocker Telemetry ([`HiveWorkspace.tsx:583-709`](../../frontend/src/components/HiveWorkspace.tsx#L583-L709))
 1. Extract a shared helper `normalizeStageFlowers(rawStages: unknown[], fallbackFlowers: PixelGardenFlower[]): PixelGardenFlower[]` in `HiveWorkspace.tsx` and use it for **both** `"sandbox"` (lines 583–664) and all non-sandbox brand gardens (**O Boticário**, **Lu do Magalu**, **Lojas Renner**, lines 680–709) so every garden normalizes `status` (`"descoberto"` / `"sondando"` / `"explorando"`), `validated`, `resolutionState`, `verifiedScouts`, `retryCount`, `blockerReason`, and `missingRequirement`, and maps `missionProgress: (dbGarden as any).mission_progress`.
 2. **Garden Selector Pills**: Render each garden's `completion_pct` badge (`0%`, `20%`, `40%`, `100%`) next to its title and highlight the garden currently targeted by `QueenController`.
 3. **Garden Mission Goal Banner**: In the selected garden header, display the `0%–100%` progress bar, `X/5 Etapas Validadas (2/2) · Y/5 em Pioneer (1/2)`, and `missing_summary_pt` (`"Falta concluir: ..."`).

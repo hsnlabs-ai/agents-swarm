@@ -62,7 +62,6 @@ CANONICAL_SCOUT_SESSION_MAP: dict[str, str] = {
     "clara": "clara",
     "81900000002": "bia",
     "5581900000002": "bia",
-    "5581900000002": "bia",
     "scout-297ea78b": "bia",
 }
 
