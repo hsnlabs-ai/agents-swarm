@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.17.4] - 2026-12-03
+
+**Macro-Funcionalidades atualizadas**: `bridge` (`v1.1.0` -> `v1.1.1`)
+
+### Maintenance (`chore` / `refactor`)
+- style(design): align brand assets, paper wireframe screenshots, and UI tokens
+
+---
+
 ## [2.17.3] - 2026-11-15
 
 ### Fixed (`fix`)

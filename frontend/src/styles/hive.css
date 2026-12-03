@@ -205,7 +205,6 @@ body {
   background: var(--cyan-wash);
   color: var(--ink);
   border: 1.25px solid var(--line);
-  box-shadow: none;
 }
 
 .hf-sidebar-icon {
@@ -285,7 +284,7 @@ body {
 .hf-composer-card {
   background: var(--raised);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line);
+  border: 1.25px solid var(--line);
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -321,7 +320,7 @@ body {
 
 .hf-clean-input {
   height: 40px;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid var(--line-strong);
   background: var(--card);
   padding: 0 12px;
@@ -338,8 +337,8 @@ body {
 
 .hf-prompt-well {
   background: var(--card);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 10px;
+  border: 1.25px solid var(--line);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -392,8 +391,8 @@ body {
 
 .hf-seq-strip {
   background: var(--card);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 10px;
+  border: 1.25px solid var(--line);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -420,7 +419,7 @@ body {
 
 .hf-seq-tile {
   height: 58px;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1.5px dashed var(--line-strong);
   background: oklch(96.5% 0.005 70 / 0.6);
   color: var(--ink2);
@@ -473,7 +472,7 @@ body {
 .hf-banner-card {
   background: var(--card);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line);
+  border: 1.25px solid var(--line);
   min-height: 184px;
   padding: 22px 26px;
   position: relative;
@@ -482,7 +481,6 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  transition: box-shadow 0.2s;
 }
 
 /* ==========================================================================
@@ -518,9 +516,9 @@ body {
 
 .hf-bee-story-bar {
   background: var(--raised);
-  border-radius: 16px;
+  border-radius: 10px;
   padding: 14px 18px;
-  box-shadow: inset 0 0 0 1px var(--line);
+  border: 1.25px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -543,9 +541,9 @@ body {
 
 .hf-discovery-card {
   background: var(--raised);
-  border-radius: 16px;
+  border-radius: 10px;
   padding: 16px 18px;
-  box-shadow: inset 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.03);
+  border: 1.25px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -560,7 +558,7 @@ body {
   accent-color: var(--accent-fill);
   background: var(--card);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line);
+  border: 1.25px solid var(--line);
   min-height: calc(100vh - 118px);
   display: flex;
   flex-direction: column;
@@ -795,11 +793,11 @@ body {
 }
 
 .hf-setup-card {
-  border-radius: 14px;
+  border-radius: 10px;
   border: 1px solid var(--line-strong);
   background: rgba(255, 255, 255, 0.68);
   overflow: hidden;
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 .hf-setup-card:hover {
   border-color: rgba(25, 25, 24, 0.24);
@@ -811,7 +809,6 @@ body {
 .hf-setup-card.is-active {
   background: #ffffff;
   border-color: rgba(25, 25, 24, 0.28);
-  box-shadow: 0 8px 24px -14px rgba(25, 25, 24, 0.12);
 }
 
 .hf-setup-card-header {
@@ -916,7 +913,7 @@ body {
 .hf-setup-scout-card {
   background: #ffffff;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: 10px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -1002,12 +999,12 @@ body {
   font-weight: 500;
   appearance: none;
   cursor: pointer;
-  transition: border-color 0.14s, box-shadow 0.14s;
+  transition: border-color 0.14s;
 }
 .hf-settings-select:focus-visible {
   outline: none;
-  border-color: var(--accent-fill);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-fill) 16%, transparent);
+  border-color: var(--ink);
+  background: #F4FAFF;
 }
 
 .hf-settings-select-chevron {
@@ -1037,15 +1034,15 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 13px;
-  transition: border-color 0.14s, box-shadow 0.14s;
+  transition: border-color 0.14s;
 }
 .hf-settings-input::placeholder {
   color: var(--ink3);
 }
 .hf-settings-input:focus-visible {
   outline: none;
-  border-color: var(--accent-fill);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-fill) 16%, transparent);
+  border-color: var(--ink);
+  background: #F4FAFF;
 }
 
 .hf-settings-eye-btn {
@@ -1053,7 +1050,7 @@ body {
   right: 6px;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 0;
   background: transparent;
   color: var(--ink3);
@@ -1135,7 +1132,6 @@ body {
     background: var(--accent-fill);
     border: 2px solid #ffffff;
     margin-top: -6px;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   }
 }
 
@@ -1153,7 +1149,7 @@ body {
   accent-color: var(--accent-fill);
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -1163,7 +1159,7 @@ body {
     width: 20px;
     height: 20px;
     border: 1.5px solid var(--line-strong);
-    border-radius: 5px;
+    border-radius: 6px;
     background: var(--raised);
     display: grid;
     place-content: center;
@@ -1195,7 +1191,7 @@ body {
   padding: 2px;
   border-radius: 10px;
   background: #eceae6;
-  box-shadow: inset 0 0 0 1px var(--line);
+  border: 1.25px solid var(--line);
 }
 
 .hf-segmented-opt {
@@ -1207,12 +1203,11 @@ body {
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s, color 0.15s, box-shadow 0.15s;
+  transition: background-color 0.15s, color 0.15s;
 }
 .hf-segmented-opt.is-on {
   background: var(--ink);
   color: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
 }
 
 /* Open-Source Software links row */
@@ -1357,8 +1352,8 @@ body {
   position: fixed;
   inset: 0;
   z-index: 9998;
-  background: rgba(25, 25, 24, 0.48);
-  backdrop-filter: blur(4px);
+  background: rgba(20, 24, 31, 0.35);
+  backdrop-filter: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1374,8 +1369,7 @@ body {
   overscroll-behavior: contain;
   background: var(--paper);
   border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  box-shadow: 0 24px 60px rgba(25, 25, 24, 0.22);
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   color: var(--ink);
@@ -1436,7 +1430,7 @@ body {
   padding: 14px 16px;
   background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 10px;
 }
 
 .hf-legal-modal-heading {
@@ -1472,8 +1466,7 @@ body {
   padding: 28px 30px;
   background: var(--raised);
   border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  box-shadow: 0 12px 32px rgba(25, 25, 24, 0.06);
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1567,7 +1560,6 @@ body {
   letter-spacing: -0.005em;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: none;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease,
@@ -1579,7 +1571,6 @@ body {
   background: var(--hover);
   border-color: var(--line-strong);
   color: var(--ink);
-  box-shadow: none;
 }
 
 .hf-btn:active:not(:disabled),
@@ -1619,7 +1610,6 @@ body {
   letter-spacing: -0.005em;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: none;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease;
@@ -1629,7 +1619,6 @@ body {
 .hf-btn.primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--line-strong);
-  box-shadow: none;
 }
 
 .hf-btn-primary:active:not(:disabled),
@@ -1689,7 +1678,6 @@ body {
 .hf-setup-card.is-expanded {
   background: #ffffff;
   border-color: rgba(25, 25, 24, 0.28);
-  box-shadow: 0 8px 24px -14px rgba(25, 25, 24, 0.12);
 }
 
 .hf-setup-step-circle.is-active {
@@ -1755,8 +1743,8 @@ body {
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: rgba(25, 25, 24, 0.42);
-  backdrop-filter: blur(5px);
+  background: rgba(20, 24, 31, 0.35);
+  backdrop-filter: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1768,8 +1756,7 @@ body {
   height: min(88vh, 880px);
   background: var(--paper);
   border: 1px solid var(--line-strong);
-  border-radius: 20px;
-  box-shadow: 0 28px 72px -16px rgba(25, 25, 24, 0.24);
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1884,7 +1871,7 @@ body {
 .hf-mkt-probe-drawer {
   margin: 10px 20px 0;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--card);
   border: 1px solid var(--line-strong);
   display: flex;
@@ -1941,7 +1928,7 @@ body {
   font-family: var(--font-sans);
   font-size: 12.5px;
   outline: none;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: border-color 0.14s ease;
 }
 
 .hf-mkt-search-input::placeholder {
@@ -1950,7 +1937,7 @@ body {
 
 .hf-mkt-search-input:focus {
   border-color: var(--ink);
-  box-shadow: 0 0 0 2px rgba(25, 25, 24, 0.06);
+  background: #F4FAFF;
 }
 
 .hf-mkt-search-clear {
@@ -2074,24 +2061,22 @@ body {
 .hf-mkt-card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 10px;
   padding: 11px 12px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+  transition: border-color 0.14s ease, transform 0.14s ease;
   position: relative;
 }
 
 .hf-mkt-card:hover {
   border-color: rgba(25, 25, 24, 0.32);
-  box-shadow: 0 6px 18px -10px rgba(25, 25, 24, 0.12);
 }
 
 .hf-mkt-card.is-selected {
   border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--ink);
 }
 
 .hf-mkt-card-head {
@@ -2253,7 +2238,7 @@ body {
   flex: 1;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid var(--line-strong);
   background: var(--paper);
   color: var(--ink);
@@ -2279,7 +2264,7 @@ body {
 .hf-mkt-probe-btn {
   height: 28px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink2);
@@ -2368,7 +2353,7 @@ body {
   min-width: 28px;
   height: 28px;
   padding: 0 7px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--card);
   color: var(--ink2);
@@ -2573,9 +2558,8 @@ body {
 .hf-mcp-pipeline-strip {
   background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 10px;
   padding: 10px 14px;
-  box-shadow: var(--shadow-card);
 }
 
 .hf-mcp-pipeline-nodes {
@@ -2591,7 +2575,7 @@ body {
   align-items: center;
   gap: 9px;
   padding: 8px 11px;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--card);
   text-align: left;
@@ -2723,7 +2707,6 @@ body {
   border-radius: 18px;
   border: 1px solid var(--line);
   background: var(--raised);
-  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   min-height: 490px;
@@ -3162,7 +3145,7 @@ body {
   font-size: 10px;
   font-weight: 700;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
 .hf-mcp-trace-src.is-ext {
@@ -3196,7 +3179,6 @@ body {
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
   padding: 18px 20px;
 }
 
@@ -3243,7 +3225,7 @@ body {
 .hf-mcp-pre {
   margin: 0 0 8px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: #0d1117;
   color: #e6edf3;
   font-family: var(--font-mono);
@@ -3420,7 +3402,6 @@ body {
   background: var(--raised) !important;
   border: 1.25px solid var(--line) !important;
   border-radius: 10px !important;
-  box-shadow: none !important;
 }
 
 .hf-cta-btn {
@@ -3428,7 +3409,6 @@ body {
   border: 1.25px solid var(--line) !important;
   background: var(--accent-fill) !important;
   color: var(--on-accent) !important;
-  box-shadow: none !important;
 }
 
 .hf-cta-btn:hover:not(:disabled) {
@@ -3459,7 +3439,6 @@ body {
   background: var(--paper) !important;
   border: 1.5px solid var(--line) !important;
   border-radius: 10px !important;
-  box-shadow: none !important;
 }
 
 .hf-mkt-card,
@@ -3467,7 +3446,6 @@ body {
   background: var(--raised) !important;
   border: 1.25px solid var(--line) !important;
   border-radius: 10px !important;
-  box-shadow: none !important;
 }
 
 .hf-mkt-card.is-selected {
@@ -3487,5 +3465,37 @@ body {
   border-radius: 8px !important;
   border: 1.25px solid var(--line) !important;
   background: var(--raised) !important;
+}
+
+.hf-modal,
+.hf-drawer,
+.hf-card,
+.hf-panel,
+.hf-kanban-col,
+.hf-stage-card {
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+.hf-modal-backdrop,
+.hf-overlay {
+  background: rgba(20, 24, 31, 0.35) !important;
+  backdrop-filter: none !important;
+}
+
+.hf-btn,
+.hf-tab,
+.hf-segmented-opt,
+.hf-mcp-tab,
+.hf-mcp-console-tab,
+.hf-mcp-copy-btn {
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+
+.hf-segmented-opt.is-on {
+  background: var(--cyan-wash) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line) !important;
   box-shadow: none !important;
 }
