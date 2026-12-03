@@ -4,8 +4,8 @@ from pathlib import Path
 
 _VERSION_FILE = Path(__file__).resolve().parent.parent / "VERSION"
 try:
-    __version__ = _VERSION_FILE.read_text(encoding="utf-8").strip() or "1.37.0-playground.3"
+    __version__ = _VERSION_FILE.read_text(encoding="utf-8").strip() or "1.37.0-playground.4"
 except OSError:
-    __version__ = "1.37.0-playground.3"
+    __version__ = "1.37.0-playground.4"
 
 __all__ = ["__version__"]

@@ -200,6 +200,7 @@ MANIFEST_FILES=(
   VERSIONS.json
   CHANGELOG.md
   pyproject.toml
+  uv.lock
   agents_swarm/__init__.py
   frontend/package.json
   whatsapp_bridge/package.json
