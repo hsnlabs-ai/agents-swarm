@@ -1,11 +1,20 @@
 # Changelog
 
 All notable changes to **Agents Swarm Alpha** (2.x Production Lineage) are documented in this file.
-For the archived `1.x` experimental lineage (preserved on the `playground` branch as `v1.19.0-playground.1+`), see [docs/CHANGELOG_1.X_ARCHIVE.md](docs/CHANGELOG_1.X_ARCHIVE.md).
+For the archived `1.x` experimental lineage, see the `CHANGELOG.md` on the [`playground` branch](https://github.com/hsnlabs-ai/agents-swarm/blob/playground/CHANGELOG.md).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+
+## [2.17.6] - 2026-12-03
+
+**Macro-Funcionalidades atualizadas**: `platform` (`v1.11.2` -> `v1.11.3`)
+
+### Documentation (`docs`)
+- docs(onboarding): fix uv.lock sync, contributor guide, use cases, and remove legacy bloat
+
+---
 
 ## [2.17.5] - 2026-12-03
 

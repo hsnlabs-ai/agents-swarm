@@ -9,15 +9,13 @@ help: ## Show available developer commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 install: ## Install Python, Frontend, and WhatsApp Bridge dependencies
-	python3 -m venv .venv
-	$(PYTHON) -m pip install --upgrade pip
-	$(PYTHON) -m pip install -e ".[dev]"
+	uv sync --locked --extra dev
 	npm --prefix frontend ci
 	npm --prefix whatsapp_bridge ci
 	git config core.hooksPath .githooks
 
-dev: ## Start full local development stack (Backend :18090, Bridge :13100, Frontend :15173)
-	./scripts/dev.sh start
+dev: ## Start local development stack (:8091 Backend + :5174 Frontend)
+	./scripts/start_dev.sh
 
 test: ## Run offline pytest suite with coverage gate (>= 60%) and syntax checks
 	PYTHONPATH=. AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED $(PYTEST) --cov=agents_swarm --cov-fail-under=60 -q

@@ -322,9 +322,8 @@ A interface do usuário (`frontend/`) é uma aplicação web de estúdio 100% em
 
 ### Additional Resources
 
-*   Estudo empírico de referência e casos reais documentados: [CONTEXT.md](../../CONTEXT.md)
+*   Estudo empírico de referência e casos reais documentados: [PRODUCTION_LEARNINGS_AND_ACTION_PLAN.md](../PRODUCTION_LEARNINGS_AND_ACTION_PLAN.md)
 *   Resumo executivo e repositório principal: [README.md](../../README.md)
-*   Documento de alinhamento conceitual da fase de brainstorm: [concepts_brief.md](../../concepts_brief.md)
 
 ### Future Improvements
 

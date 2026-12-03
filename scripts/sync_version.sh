@@ -106,5 +106,11 @@ if versions_manifest_path.is_file():
         json.dumps(v_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
 
-print(f"✅ SemVer version synchronized to v{version} across all manifests.")
+# 7. Keep uv.lock synchronized with pyproject.toml version
 PYEOF
+
+if command -v uv >/dev/null 2>&1 && [[ -f "$ROOT_DIR/pyproject.toml" ]]; then
+  (cd "$ROOT_DIR" && uv lock --offline >/dev/null 2>&1 || uv lock >/dev/null 2>&1) || true
+fi
+
+echo "✅ SemVer version synchronized to v${NEW_VERSION} across all manifests."

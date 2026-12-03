@@ -17,9 +17,13 @@ fi
 
 OS_NAME="$(uname -s 2>/dev/null || echo "Unknown")"
 
-if [[ "$OS_NAME" == "Darwin" ]]; then
+if [[ "${1:-}" == "--install-macos-daemons" ]]; then
+  if [[ "$OS_NAME" != "Darwin" ]]; then
+    echo "❌ --install-macos-daemons is only supported on macOS." >&2
+    exit 1
+  fi
   echo "============================================================"
-  echo "  Agents Swarm — 24/7 macOS Architecture (Option A)"
+  echo "  Agents Swarm — 24/7 macOS Daemon Installer"
   echo "  1. WhatsApp Multi-Device Bridge (:3001) -> ~/.agents-swarm/whatsapp-sessions"
   echo "  2. FastAPI Swarm Orchestrator Stable (:8090) -> ~/.agents-swarm/data/honeycomb.sqlite3"
   echo "  3. React + Vite Workspace Stable (:5173)"
@@ -30,7 +34,7 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   "$ROOT_DIR/scripts/hive_ctl.sh" status
 else
   echo "============================================================"
-  echo "  Agents Swarm — Cross-Platform Stack Launcher ($OS_NAME)"
+  echo "  Agents Swarm — Local Foreground Stack ($OS_NAME)"
   echo "============================================================"
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && [[ "${USE_DOCKER:-0}" == "1" ]]; then
     echo "🐳 Starting via Docker Compose..."
@@ -44,6 +48,7 @@ else
     PYTHON_BIN="$(command -v python3 || command -v python)"
   fi
   BIND_HOST="${HIVE_BIND_HOST:-127.0.0.1}"
+  mkdir -p "$ROOT_DIR/data"
 
   cleanup() {
     echo ""

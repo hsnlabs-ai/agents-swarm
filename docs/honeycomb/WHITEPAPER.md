@@ -226,7 +226,7 @@ The reference Python implementation of the Honeycomb Protocol is released under 
 - **Pre-Inference Atomic Idempotency:** [`agents_swarm/honeycomb/idempotency.py`](../../agents_swarm/honeycomb/idempotency.py) (`HoneycombIdempotencyGuard`, `IdempotencyStatus`, `IdempotencyClaimResult`, SQLite WAL `honeycomb_idempotency_keys`)
 - **Tactical Reflex Bus & Lifecycle Handshake:** [`agents_swarm/honeycomb/reflex_bus.py`](../../agents_swarm/honeycomb/reflex_bus.py) (`SwarmReflexBus`, `HoneycombHandshake`, `HONEYCOMB_SESSION_INIT`, `HONEYCOMB_HANDSHAKE_ACK`, `HONEYCOMB_DOUBLE_ACK`, `HONEYCOMB_SESSION_TEARDOWN`)
 - **Shared Stigmergic Ledger:** [`agents_swarm/honeycomb/ledger.py`](../../agents_swarm/honeycomb/ledger.py) (`HoneycombLedger`)
-- **Standalone Open-Source Package Distribution:** [`packages/honeycomb-protocol/`](../../packages/honeycomb-protocol/README.md)
+- **Honeycomb Protocol Specification (`HACP-RFC-0001`):** [`docs/honeycomb/SPECIFICATION.md`](SPECIFICATION.md) · **Standalone package lineage:** preserved on the [`playground` branch](https://github.com/hsnlabs-ai/agents-swarm/tree/playground/packages/honeycomb-protocol)
 
 ---
 

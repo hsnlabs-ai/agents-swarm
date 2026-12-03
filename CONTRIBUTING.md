@@ -1,23 +1,26 @@
 # Contributing to Agents Swarm
 
-Thank you for your interest in contributing to **Agents Swarm** and its open-source ecosystem (`honeycomb-protocol`, `swarm-self-healing`, and `stigmergy-mesh`)!
+Thank you for your interest in contributing to **Agents Swarm**.
 
-This document outlines our local development setup, testing standards, and pull request workflow.
+This repository uses two active branches:
+
+- `main` (**Agents Swarm Alpha**): streamlined core runtime focused on `Sandbox`, `MCP Lab`, `Diagnostics`, and `Settings`.
+- `playground`: extended workspace including `Queen's Chamber`, `Incubator Computer Use`, `Gardens Marketplace`, and experimental packages under `packages/`.
 
 ---
 
 ## 1. Prerequisites
 
-- **Python:** `3.11+` (`uv` recommended for fast, reproducible environment management)
-- **Node.js:** `22+` and `npm` (for the `React 19 + TypeScript + Vite` frontend and the `Baileys` WhatsApp Multi-Device Bridge)
-- **SQLite:** `3.35+` (with WAL mode support)
-- **Docker & Docker Compose:** *(Optional)* For containerized multi-service execution on Linux, macOS, or Windows WSL2
+- **Python:** `3.11+` with `uv`
+- **Node.js:** `22+` and `npm` for the React + TypeScript + Vite frontend and the Baileys WhatsApp bridge
+- **SQLite:** `3.35+` with WAL mode support
+- **Docker & Docker Compose:** optional, for containerized runs
 
 ---
 
 ## 2. Local Development Setup
 
-### Option A: Docker Compose (Quickest Cross-Platform Setup)
+### Option A: Docker Compose
 
 ```bash
 cp .env.example .env
@@ -27,57 +30,61 @@ docker compose up --build
 - **FastAPI Backend & UI:** `http://127.0.0.1:8090`
 - **WhatsApp Multi-Device Bridge:** `http://127.0.0.1:3001/qr`
 
-### Option B: Native Development Environment (`uv` + `npm`)
+### Option B: Native Development Environment
 
 ```bash
-# 1. Install Python packages (including standalone sub-packages and dev tools)
-uv sync --all-extras
-# Or via standard pip in a virtual environment:
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e "./packages/honeycomb-protocol" \
-            -e "./packages/swarm-self-healing" \
-            -e "./packages/stigmergy-mesh" \
-            -e ".[dev]"
+# 1. Install locked Python, Frontend, and WhatsApp Bridge dependencies
+uv sync --locked --extra dev
+npm --prefix frontend ci
+npm --prefix whatsapp_bridge ci
 
-# 2. Install Frontend & WhatsApp Bridge dependencies
-npm --prefix frontend install
-npm --prefix whatsapp_bridge install
+# 2. Enable local quality gate hooks
+git config core.hooksPath .githooks
 
-# 3. Start the isolated development stack (:8091 Backend + :5174 Frontend)
-./scripts/start_dev.sh
+# 3. Start the local foreground stack (:8090 Backend + :5173 Frontend + :3001 Bridge)
+./start_all.sh
 ```
 
-> **Note on Optional Neural ML Weights:** By default, `agents_swarm/embeddings.py` and `agents_swarm/security/toxicity.py` run deterministic, zero-network 384D embeddings and heuristic PT-BR toxicity scoring so tests finish in `< 4s` offline. To enable full PyTorch Hugging Face weights (`sentence-transformers` + `bertimbau`), install `pip install -e ".[ml]"` and set `USE_NEURAL_HF_MODELS=true` in `.env`.
+You can also use `make install` and `make dev` for the isolated dev ports (`:8091` backend + `:5174` frontend).
 
 ---
 
 ## 3. Running Linting, Typechecks & Tests
 
-Before submitting a Pull Request, verify that all checks pass locally:
+Run all checks locally before opening a Pull Request:
 
 ```bash
-# 1. Python linter (Ruff)
-ruff check agents_swarm tests packages
+# 1. Anti-cheat gate and Ruff linter
+uv run python scripts/check_quality_gate_integrity.py
+uv run ruff check agents_swarm tests scripts/check_quality_gate_integrity.py
 
-# 2. Full automated test suite (Pytest — runs isolated in SIMULATED mode)
-pytest -v
+# 2. Python static typecheck
+uv run mypy agents_swarm --ignore-missing-imports
 
-# 3. WhatsApp Bridge syntax verification
+# 3. Offline Pytest suite (uses SIMULATED transport and local_simulation AI)
+AI_PROVIDER=local_simulation TRANSPORT_MODE=SIMULATED LANGFUSE_ENABLED=false uv run pytest --cov=agents_swarm --cov-fail-under=60 -q
+
+# 4. WhatsApp Bridge syntax verification
 node --check whatsapp_bridge/server.mjs
 
-# 4. Frontend TypeScript verification & production bundle build
+# 5. Frontend TypeScript verification & production build
 npm --prefix frontend run typecheck
 npm --prefix frontend run build
 ```
 
-All tests in `tests/` automatically use the `isolate_test_env` fixture (`tests/conftest.py`), which enforces `AI_PROVIDER=local_simulation` and `TRANSPORT_MODE=SIMULATED` so tests never leak `.env` credentials or make external network calls.
+Or run everything at once with:
+
+```bash
+make gate
+```
+
+All tests in `tests/` automatically enforce `AI_PROVIDER=local_simulation` and `TRANSPORT_MODE=SIMULATED` via `tests/conftest.py`, so they run offline without leaking `.env` credentials.
 
 ---
 
 ## 4. Conventional Commits & SemVer Policy
 
-This repository uses automated **Semantic Versioning (SemVer)** driven by **Conventional Commits**. Both your commit messages and Pull Request titles must follow the format:
+Both commit messages and Pull Request titles must follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 ```text
 <type>(<optional-scope>): <concise description in English>
@@ -85,33 +92,16 @@ This repository uses automated **Semantic Versioning (SemVer)** driven by **Conv
 
 | Prefix | SemVer Bump | Example |
 | :--- | :--- | :--- |
-| `feat:` / `feat(scope):` | **MINOR** (`1.x.0`) | `feat(inspector): add latency anomaly detector for vector collapse` |
-| `fix:` / `perf:` | **PATCH** (`1.x.y`) | `fix(bridge): handle baileys socket reconnect on 515 stream error` |
-| `docs:` / `refactor:` / `chore:` / `test:` | **PATCH** (`1.x.y`) | `docs(readme): document docker compose quickstart` |
-| `feat!:` or `BREAKING CHANGE` | **MAJOR** (`X.0.0`) | `feat!(honeycomb): migrate envelope schema to v2` |
-
-To synchronize version numbers across `VERSION`, `pyproject.toml` (root and `packages/*`), `agents_swarm/__init__.py`, `frontend/package.json`, and `whatsapp_bridge/package.json`, run:
-
-```bash
-./scripts/sync_version.sh <NEW_VERSION>
-```
+| `feat:` / `feat(scope):` | **MINOR** (`2.x.0`) | `feat(inspector): add latency anomaly detector for vector collapse` |
+| `fix:` / `perf:` | **PATCH** (`2.x.y`) | `fix(bridge): handle baileys socket reconnect on 515 stream error` |
+| `docs:` / `refactor:` / `chore:` / `test:` | **PATCH** (`2.x.y`) | `docs(readme): document docker compose quickstart` |
+| `feat!:` or `BREAKING CHANGE` | **MAJOR** (`X.0.0`) | `feat!(honeycomb): migrate envelope schema to v3` |
 
 ---
 
 ## 5. Pull Request & Governance Workflow
 
-To maintain 24/7 stability across the macOS Stable instance (`:8090` / `:5173`), the external Vault (`~/.agents-swarm/`), and the WhatsApp Multi-Device Bridge (`:3001`), all collaborators and coding agents must follow this governance flow:
-
-1. **Branch Isolation (No Direct Pushes to `main`):**
-   - Always work on a dedicated branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`).
-   - Enable local Git hooks (`git config core.hooksPath .githooks`) so `.githooks/pre-commit`, `.githooks/commit-msg`, and `.githooks/pre-push` validate tests, Conventional Commits, and prevent accidental direct pushes to `main`.
-2. **Never Bump `VERSION` or `VERSIONS.json` Inside a Pull Request:**
-   - Do **not** manually edit `VERSION` or `VERSIONS.json` in feature/fix/docs branches. The CI pipeline (`ci.yml`) explicitly blocks PRs that touch these files.
-   - Version increments, `CHANGELOG.md` entries, and Git tags are generated automatically after merge into `main` by `.github/workflows/semver-release.yml` (or by the repository owner via `./scripts/auto_commit_release.sh`).
-3. **Automated Cloud AI Review (`PR-Agent` + `Gemini 3.8 Flash`):**
-   - Opening a Pull Request automatically triggers `.github/workflows/pr-agent.yml` (`the-pr-agent/pr-agent@main` powered by `gemini/gemini-3.8-flash` in `pt-BR`).
-   - Within ~30 seconds, the bot posts `/describe`, `/review`, and `/improve` inline comments checking SQLite Vault safety, WhatsApp Bridge isolation, and FastAPI/React contract parity.
-   - You can interact with the reviewer in PR comments using `/review`, `/improve`, or `/ask "<question>"`.
-4. **Owner Sign-Off Before Merge & Promotion:**
-   - Even after CI and PR-Agent pass, **do not self-merge into `main`** without explicit review and approval from the project owner (`@hugosnascimento`, per `.github/CODEOWNERS`).
-   - Promotion to the local 24/7 macOS Stable daemon (`./scripts/promote.sh`) is executed exclusively after owner approval.
+1. **Branch Isolation:** Never push directly to `main`. Work on a dedicated branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`).
+2. **Do Not Manually Edit `VERSION`, `VERSIONS.json`, or `CHANGELOG.md` in PRs:** CI (`ci.yml`) blocks PRs that manually alter version manifests. Releases are generated automatically after merge by `semver-release.yml` or `./scripts/auto_commit_release.sh`.
+3. **Automated Cloud Review (`PR-Agent`):** Pull Requests trigger `.github/workflows/pr-agent.yml` for automated review comments on SQLite Vault safety, WhatsApp Bridge isolation, and API contract parity.
+4. **Owner Sign-Off:** Merge into `main` requires owner review per `.github/CODEOWNERS`.

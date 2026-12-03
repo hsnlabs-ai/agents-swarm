@@ -21,21 +21,21 @@ Today, three structural bottlenecks prevent Agents Swarm from mapping arbitrary 
 2. **Hardcoded E-Commerce Stages:**
    * [`PROGRESSIVE_THESIS_STAGES`](../../agents_swarm/server/app.py#L675-L800) and [`SANDBOX_FLOWERS`](../../frontend/src/components/HiveWorkspace.tsx#L116-L187) hardcode five retail funnel steps (`product-discovery`, `bag-review`, `identification`, `delivery-payment`, `order-confirmation`) and assign a fixed Scout to each stage.
 3. **Static 9-Node LangGraph Blueprint:**
-   * While [`InspectorService.reconstruct_state_machine()`](../../agents_swarm/inspector/analyzer.py#L185-L430) builds a directed graph (`GardenNode` and `GardenEdge` records) from empirical turn telemetry, [`InspectorService.infer_langgraph_topology()`](../../agents_swarm/inspector/analyzer.py#L590-L1329) and [`GardenLangGraphBlueprint.tsx`](../../frontend/src/components/GardenLangGraphBlueprint.tsx#L104-L184) bypass that graph and return a static 9-node retail diagram (`__start__`, `router_llm`, `search_web_or`, `query_sql_or`, `dispatcher`, `superstep_search_web`, `superstep_query_sql`, `synthesizer`, `__end__`) populated with retail sample prompts.
+   * While [`InspectorService.reconstruct_state_machine()`](../../agents_swarm/inspector/analyzer.py#L185-L430) builds a directed graph (`GardenNode` and `GardenEdge` records) from empirical turn telemetry, [`InspectorService.infer_langgraph_topology()`](../../agents_swarm/inspector/analyzer.py#L590-L1329) and [`ScoutLangGraphBlueprint.tsx`](../../frontend/src/components/ScoutLangGraphBlueprint.tsx#L104-L184) bypass that graph and return a static 9-node retail diagram (`__start__`, `router_llm`, `search_web_or`, `query_sql_or`, `dispatcher`, `superstep_search_web`, `superstep_query_sql`, `synthesizer`, `__end__`) populated with retail sample prompts.
 
 ### Proposed Solution
 
 1. **5 Universal Exploration Fronts:** Replace the 5 retail stages with 5 domain-agnostic reverse-engineering fronts (`front-1-surface`: `1. Surface & Scope`, `front-2-routing`: `2. Intent Branches`, `front-3-fanout`: `3. Tools & Fan-Out`, `front-4-state-auth`: `4. State & Auth Gates`, `front-5-stress`: `5. Stress & Synthesis`), retaining backward-compatible stage ID aliases for existing API callers and tests.
 2. **Atomic SQLite Work-Stealing Queue & Reflex Handoffs:** Add a `scout_tasks` table in [`schema.sql`](../../agents_swarm/honeycomb/schema.sql) and atomic task-claiming methods in [`HoneycombLedger`](../../agents_swarm/honeycomb/ledger.py) coupled with `TASK_DELEGATED`, `TASK_CLAIMED`, and `TASK_COMPLETED` events on [`SwarmReflexBus`](../../agents_swarm/honeycomb/reflex_bus.py). When one Scout completes a $1/2$ Pioneer probe or encounters an authentication gate, it enqueues a verification or handoff task that another available Scout claims in parallel.
 3. **Two-Tier Live Task Badges:** Replace static role labels (`Catalog`, `Coupons`, `Account`) across the UI with `activeTaskBadge` ($\le 28$ characters, e.g., `1/2 Pioneer · Surface`, `2/2 Verify · Intent OR`, `Handoff ← S-001 · Auth`) and `activeTaskDetail` in [`ScoutProfileModal.tsx`](../../frontend/src/components/ScoutProfileModal.tsx).
-4. **Unified Dynamic LangGraph Blueprint:** Refactor [`InspectorService.infer_langgraph_topology()`](../../agents_swarm/inspector/analyzer.py#L590-L1329) and [`GardenLangGraphBlueprint.tsx`](../../frontend/src/components/GardenLangGraphBlueprint.tsx) to build and render topology nodes, edges, and `[?]` frontier placeholders directly from `reconstruct_state_machine()` and `scout_tasks`.
+4. **Unified Dynamic LangGraph Blueprint:** Refactor [`InspectorService.infer_langgraph_topology()`](../../agents_swarm/inspector/analyzer.py#L590-L1329) and [`ScoutLangGraphBlueprint.tsx`](../../frontend/src/components/ScoutLangGraphBlueprint.tsx) to build and render topology nodes, edges, and `[?]` frontier placeholders directly from `reconstruct_state_machine()` and `scout_tasks`.
 
 ## Goals
 
 *   Eliminate hardcoded retail roles (`Catalog`, `Coupons`, `Account`, `Delivery`, `Reserve`) from Scout records, backend defaults, and UI components.
 *   Replace retail funnel stages with the 5 Universal Exploration Fronts while maintaining backward compatibility for legacy stage IDs in `/api/gardens/{garden_id}/stage-probe`.
 *   Coordinate task claiming and cross-Scout handoffs deterministically via `scout_tasks` in SQLite WAL under `HoneycombLedger._write_lock`, prioritizing independent Scouts (`delegated_by_scout_id != claiming_scout_id`) for $2/2$ verification and parallel handoffs.
-*   Display each Scout's live task and handoff provenance in [`GardenLangGraphBlueprint.tsx`](../../frontend/src/components/GardenLangGraphBlueprint.tsx), [`HiveWorkspace.tsx`](../../frontend/src/components/HiveWorkspace.tsx), [`ScoutProfileModal.tsx`](../../frontend/src/components/ScoutProfileModal.tsx), [`HiveSettingsView.tsx`](../../frontend/src/components/HiveSettingsView.tsx), and [`PixelHiveCanvas.tsx`](../../frontend/src/components/PixelHiveCanvas.tsx).
+*   Display each Scout's live task and handoff provenance in [`ScoutLangGraphBlueprint.tsx`](../../frontend/src/components/ScoutLangGraphBlueprint.tsx), [`HiveWorkspace.tsx`](../../frontend/src/components/HiveWorkspace.tsx), [`ScoutProfileModal.tsx`](../../frontend/src/components/ScoutProfileModal.tsx), [`HiveSettingsView.tsx`](../../frontend/src/components/HiveSettingsView.tsx), and [`PixelHiveCanvas.tsx`](../../frontend/src/components/PixelHiveCanvas.tsx).
 *   Generate `LangGraphTopologyReport` nodes and edges dynamically from `GardenNode` and `GardenEdge` state clusters plus `[?]` frontier hypothesis placeholders.
 
 ## Non-Goals
@@ -89,7 +89,7 @@ flowchart TD
     Scout2 -->|"8. Claims Delegated Task (delegated_by != self)"| Tasks
     GraphDB -->|"9. Dynamic Topology Synthesis"| Blueprint["InspectorService.infer_langgraph_topology()"]
     Tasks -->|"10. Frontier & Active Task Badges"| Blueprint
-    Blueprint -->|"11. /api/gardens/{id}/langgraph & /ws/hive"| UI["GardenLangGraphBlueprint.tsx & HiveWorkspace.tsx"]
+    Blueprint -->|"11. /api/gardens/{id}/langgraph & /ws/hive"| UI["ScoutLangGraphBlueprint.tsx & HiveWorkspace.tsx"]
 ```
 
 ### 2. The 5 Universal Exploration Fronts & Backward-Compatible Stage Aliases
@@ -185,9 +185,9 @@ In [`HoneycombLedger`](../../agents_swarm/honeycomb/ledger.py):
 
 ### 6. Two-Tier Live Task Badges & Dynamic Blueprint Rendering in the Frontend
 
-1. **Scout Pills & Roster Cards ([`GardenLangGraphBlueprint.tsx`](../../frontend/src/components/GardenLangGraphBlueprint.tsx), [`HiveWorkspace.tsx`](../../frontend/src/components/HiveWorkspace.tsx), [`HiveSettingsView.tsx`](../../frontend/src/components/HiveSettingsView.tsx)):**
+1. **Scout Pills & Roster Cards ([`ScoutLangGraphBlueprint.tsx`](../../frontend/src/components/ScoutLangGraphBlueprint.tsx), [`HiveWorkspace.tsx`](../../frontend/src/components/HiveWorkspace.tsx), [`HiveSettingsView.tsx`](../../frontend/src/components/HiveSettingsView.tsx)):**
    * Instead of rendering `Scout-001 · Catalog`, `Scout-002 · Coupons`, `Scout-003 · Account`, pills render `Scout-001 · <activeTaskBadge>` (e.g., `Scout-001 · 1/2 Pioneer · Surface`, `Scout-002 · 2/2 Verify · Intent OR`, `Scout-003 · Handoff ← S-001 · Auth`).
-   * In [`GardenLangGraphBlueprint.tsx`](../../frontend/src/components/GardenLangGraphBlueprint.tsx), node cards and the right-hand inspector drawer render the dynamic `nodes` and `edges` returned by `LangGraphTopologyReport`, displaying each Scout's `activeTaskBadge` in the Pioneer ($1/2$) and Verifier ($2/2$) slots.
+   * In [`ScoutLangGraphBlueprint.tsx`](../../frontend/src/components/ScoutLangGraphBlueprint.tsx), node cards and the right-hand inspector drawer render the dynamic `nodes` and `edges` returned by `LangGraphTopologyReport`, displaying each Scout's `activeTaskBadge` in the Pioneer ($1/2$) and Verifier ($2/2$) slots.
 2. **Scout Profile Modal ([`ScoutProfileModal.tsx`](../../frontend/src/components/ScoutProfileModal.tsx)):**
    * Replaces the static `ROLE_MISSION_FOCUS` lookup table (`Catalog`, `Coupons`, `Account`, `Delivery`) with dynamic task telemetry derived from the Scout's active/recent `scout_tasks` (`activeTaskBadge`, `front_id`, `delegated_by_scout_id`, and hypothesis).
 
@@ -218,7 +218,7 @@ In [`HoneycombLedger`](../../agents_swarm/honeycomb/ledger.py):
 ## Non-Functional Requirements
 
 *   **Concurrency & SQLite WAL Integrity**: All `scout_tasks` writes (`enqueue_scout_task`, `claim_next_scout_task`, `complete_scout_task`) must execute inside `HoneycombLedger._write_lock` on the single writer connection (`PRAGMA synchronous=NORMAL`, `PRAGMA journal_mode=WAL`) so concurrent coroutine Scouts cannot double-claim the same task.
-*   **UI Badge Compactness**: `activeTaskBadge` strings must stay at or below 28 characters so Scout pills in [`GardenLangGraphBlueprint.tsx`](../../frontend/src/components/GardenLangGraphBlueprint.tsx) and roster cards in [`HiveWorkspace.tsx`](../../frontend/src/components/HiveWorkspace.tsx) do not wrap or clip.
+*   **UI Badge Compactness**: `activeTaskBadge` strings must stay at or below 28 characters so Scout pills in [`ScoutLangGraphBlueprint.tsx`](../../frontend/src/components/ScoutLangGraphBlueprint.tsx) and roster cards in [`HiveWorkspace.tsx`](../../frontend/src/components/HiveWorkspace.tsx) do not wrap or clip.
 *   **Backward Compatibility & Zero Test Regressions**: Legacy stage IDs (`product-discovery`, `bag-review`, `identification`, `delivery-payment`, `order-confirmation`) must resolve via `LEGACY_STAGE_ID_ALIASES` in [`agents_swarm/server/app.py`](../../agents_swarm/server/app.py), and all design-system guardrails in [`tests/test_e2e_hive_api.py`](../../tests/test_e2e_hive_api.py) (including `12x10` pixel sprite parity and English UI copy) must continue to pass.
 
 --------------------------------------------------------------------------------
@@ -314,7 +314,7 @@ In [`HoneycombLedger`](../../agents_swarm/honeycomb/ledger.py):
     *   Update `INITIAL_COLONY_BEES` and live snapshot synchronization to populate each bee's badge from `active_task_badge` / `scout_tasks` instead of static retail roles.
     *   Bump localStorage keys (`agents_swarm_colony_bees_v8` $\rightarrow$ `v9`, `agents_swarm_garden_flowers_v8` $\rightarrow$ `v9`).
 
-#### 11. [`frontend/src/components/GardenLangGraphBlueprint.tsx`](../../frontend/src/components/GardenLangGraphBlueprint.tsx) (Modify)
+#### 11. [`frontend/src/components/ScoutLangGraphBlueprint.tsx`](../../frontend/src/components/ScoutLangGraphBlueprint.tsx) (Modify)
 
 *   **Type / Scope**: React LangGraph Studio Blueprint Visualizer
 *   **Rationale**: Replaces static `Catalog`/`Coupons`/`Account` production Scout badges and hardcoded retail node definitions with dynamic topology rendering and live task/handoff pills.

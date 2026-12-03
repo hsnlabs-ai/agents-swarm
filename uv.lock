@@ -21,7 +21,7 @@ resolution-markers = [
 
 [[package]]
 name = "agents-swarm"
-version = "2.17.3"
+version = "2.17.6"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
