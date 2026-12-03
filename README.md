@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png?v=4" alt="Agents Swarm banner" width="100%" style="border-radius: 12px;">
+  <img src="assets/banner.png?v=5" alt="Agents Swarm banner" width="100%">
 </p>
 
 <p align="center">
@@ -7,16 +7,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hsnlabs-ai/agents-swarm/releases"><img src="https://img.shields.io/github/v/release/hsnlabs-ai/agents-swarm?include_prereleases&amp;label=version&amp;color=10b981" alt="version"></a>
-  <a href="https://github.com/hsnlabs-ai/agents-swarm/commits/main"><img src="https://img.shields.io/github/last-commit/hsnlabs-ai/agents-swarm?color=6366f1" alt="last commit"></a>
+  <a href="https://github.com/hsnlabs-ai/agents-swarm/releases"><img src="https://img.shields.io/github/v/release/hsnlabs-ai/agents-swarm?include_prereleases&amp;label=version&amp;color=52B4FD" alt="version"></a>
+  <a href="https://github.com/hsnlabs-ai/agents-swarm/commits/main"><img src="https://img.shields.io/github/last-commit/hsnlabs-ai/agents-swarm?color=14181F" alt="last commit"></a>
   <a href="https://hsnlabs.ai/en/products/agents-swarm/"><img src="https://img.shields.io/badge/website-hsnlabs.ai-52B4FD.svg" alt="website"></a>
-  <a href="https://hsnlabs.ai"><img src="https://img.shields.io/badge/maintained%20by-hsnlabs-07090e.svg" alt="hsnlabs"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-mit-blue.svg" alt="license"></a>
+  <a href="https://hsnlabs.ai"><img src="https://img.shields.io/badge/maintained%20by-hsnlabs-14181F.svg" alt="hsnlabs"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-mit-52B4FD.svg" alt="license"></a>
 </p>
 
 ---
 
-## <img src="assets/logo-square.png" alt="logo" width="24" height="24" align="absmiddle" style="border-radius: 5px; vertical-align: middle;" /> Overview
+## <img src="assets/logo-square.png?v=5" alt="logo" width="24" height="24" align="absmiddle" /> Overview
 
 **Agents Swarm** is an open-source platform that orchestrates Scouts to study conversational agents. Alpha supports a simulated transport and WhatsApp via the Baileys bridge on `:3000` and `:3001`. [hsnlabs](https://hsnlabs.ai/en/products/agents-swarm/).
 
@@ -28,7 +28,7 @@ The platform probes conversational agents from the outside in across simulated e
 4. **Vector collapse (`VECTOR_COLLAPSE`)** — Catches catalog hallucinations where superficial embedding similarity overrides domain rules.
 
 <p align="center">
-  <img src="assets/agents_swarm_tour.gif" alt="Agents Swarm Interactive Platform Tour" width="100%" style="border-radius: 12px;">
+  <img src="assets/agents_swarm_tour.gif?v=5" alt="Agents Swarm Interactive Platform Tour" width="100%">
 </p>
 
 ---
@@ -50,10 +50,10 @@ These captures show the project interface across editions, including features sp
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/queens_chamber.png" alt="Queen's Chamber and Hive Orchestration" width="100%">
+      <img src="assets/queens_chamber.png?v=5" alt="Queen's Chamber and Hive Orchestration" width="100%">
     </td>
     <td width="50%" align="center">
-      <img src="assets/spatial_hive_map_demo.gif" alt="2D Spatial Hive Map" width="100%">
+      <img src="assets/spatial_hive_map_demo.gif?v=5" alt="2D Spatial Hive Map" width="100%">
     </td>
   </tr>
   <tr>
@@ -62,10 +62,10 @@ These captures show the project interface across editions, including features sp
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/sandbox_garden_demo.gif" alt="Sandbox Garden 5-Front Probing" width="100%">
+      <img src="assets/sandbox_garden_demo.gif?v=5" alt="Sandbox Garden 5-Front Probing" width="100%">
     </td>
     <td width="50%" align="center">
-      <img src="assets/langgraph_blueprint_demo.gif" alt="LangGraph Studio Blueprint Live Inspection" width="100%">
+      <img src="assets/langgraph_blueprint_demo.gif?v=5" alt="LangGraph Studio Blueprint Live Inspection" width="100%">
     </td>
   </tr>
   <tr>
@@ -74,10 +74,10 @@ These captures show the project interface across editions, including features sp
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/scout_profile_modal_demo.gif" alt="Universal Scout Profile Modal" width="100%">
+      <img src="assets/scout_profile_modal_demo.gif?v=5" alt="Universal Scout Profile Modal" width="100%">
     </td>
     <td width="50%" align="center">
-      <img src="assets/whatsapp_qr_fleet.png" alt="WhatsApp QR Fleet Setup" width="100%">
+      <img src="assets/whatsapp_qr_fleet.png?v=5" alt="WhatsApp QR Fleet Setup" width="100%">
     </td>
   </tr>
 </table>
