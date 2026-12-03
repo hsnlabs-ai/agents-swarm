@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.parse
 import uuid
@@ -2018,8 +2019,7 @@ def create_app(
         repo_root = Path(__file__).resolve().parents[2]
         candidates = [
             repo_root / ".venv" / "bin" / "langgraph",
-            Path("./.venv/bin/langgraph"),
-            Path("./.venv/bin/langgraph"),
+            Path(sys.executable).resolve().parent / "langgraph",
         ]
         for cand in candidates:
             if cand.exists() and os.access(cand, os.X_OK):

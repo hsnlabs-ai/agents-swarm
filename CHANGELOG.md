@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning (SemVer)](https://semver.org/spec/v2.0.0.html)
 combined with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [2.17.5] - 2026-12-03
+
+**Macro-Funcionalidades atualizadas**: `honeycomb` (`v1.2.0` -> `v1.2.1`), `platform` (`v1.11.1` -> `v1.11.2`)
+
+### Maintenance (`chore` / `refactor`)
+- chore(security): sanitize personal numbers, local paths, and case study docs
+
+---
+
 ## [2.17.4] - 2026-12-03
 
 **Macro-Funcionalidades atualizadas**: `bridge` (`v1.1.0` -> `v1.1.1`)
