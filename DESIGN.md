@@ -141,6 +141,10 @@ Accessible **from the `Settings` button in the bottom-left corner of the left si
 | `--accent-fill` | `#52B4FD` | Primary CTAs (`#07090E` ink with `1.25px solid #14181F` outline) |
 | `--cyan-wash` | `#D6EEFD` | Active navigation links, selected stage cards, and active tabs |
 | `--honey` | `#F5B82E` / `#D97706` | Hive accents, Queen's honeycomb, and golden pollen |
+| `--radius-badge` | `6px` | Status badges, tags, and compact metadata pills |
+| `--radius-control` | `8px` | Buttons, segmented tabs, inputs, and sidebar links |
+| `--radius-panel` | `10px` | Cards, Kanban columns, modals, drawers, and visual frames |
+| Brand Mark / Shadows | `0px` / `none` | Official square brand marks stay `0px`; zero `box-shadow` and zero `backdrop-filter: blur` across all surfaces |
 
 ### 3.2. Stardew Valley Pixel Art Meadow Palette (`PixelHiveCanvas.tsx`)
 

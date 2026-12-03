@@ -195,9 +195,6 @@ export const IncubatorLiveViewport: React.FC<IncubatorLiveViewportProps> = ({
         }
         const started = (await startRes.json()) as LiveSessionState;
         if (cancelled) {
-          void fetch(`/api/incubator/computer-use/session/${encodeURIComponent(started.session_id)}`, {
-            method: "DELETE",
-          });
           return;
         }
 

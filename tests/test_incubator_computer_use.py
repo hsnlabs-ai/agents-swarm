@@ -651,5 +651,39 @@ async def test_remote_cdp_toggle_persists_across_restart_and_prefers_new_tab(
     assert calls[0] == ("PUT", "http://127.0.0.1:9222/json/new?about:blank")
 
 
+def test_cleanup_profile_locks_removes_stale_singleton_symlinks(tmp_path: Path) -> None:
+    from agents_swarm.incubator.computer_use import _cleanup_profile_locks_and_orphaned_chrome
+
+    profile_dir = tmp_path / "flora"
+    profile_dir.mkdir(parents=True)
+    (profile_dir / "SingletonLock").symlink_to("localhost-999999")
+    (profile_dir / "SingletonSocket").symlink_to("/tmp/nonexistent-socket")
+    (profile_dir / "SingletonCookie").write_text("12345", encoding="utf-8")
+
+    _cleanup_profile_locks_and_orphaned_chrome(str(profile_dir))
+
+    assert not (profile_dir / "SingletonLock").is_symlink()
+    assert not (profile_dir / "SingletonSocket").is_symlink()
+    assert not (profile_dir / "SingletonCookie").exists()
+
+
+@pytest.mark.asyncio
+async def test_open_cdp_target_fails_fast_when_chrome_exits_early() -> None:
+    class ExitedProc:
+        returncode = 1
+
+        def poll(self) -> int:
+            return 1
+
+    browser = HeadlessCdpIncubatorBrowser()
+    with pytest.raises(RuntimeError, match="exited early"):
+        await browser._open_cdp_target(
+            "http://127.0.0.1:65530",
+            timeout_s=3.0,
+            proc=ExitedProc(),  # type: ignore[arg-type]
+        )
+
+
+
 
 

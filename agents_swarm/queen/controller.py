@@ -1021,10 +1021,20 @@ class QueenController:
             )
         }
 
-        tick_summary = await self.homeostasis.run_tick(
-            mission_assignments=mission_assignments,
-            target_override=target,
-        )
+        # In LIVE_WHATSAPP mode, cap unpaired INCUBATING backlog so homeostasis does not
+        # endlessly clone duplicate FinePersonas rows when WhatsApp QR pairing is pending.
+        original_provisioner = self.homeostasis.provisioner
+        if str(self.settings.transport_mode).upper() == "LIVE_WHATSAPP":
+            incubating_backlog = await self.ledger.list_scouts_by_state([ScoutState.INCUBATING])
+            if len(incubating_backlog) >= 20:
+                self.homeostasis.provisioner = None
+        try:
+            tick_summary = await self.homeostasis.run_tick(
+                mission_assignments=mission_assignments,
+                target_override=target,
+            )
+        finally:
+            self.homeostasis.provisioner = original_provisioner
 
         current_scouts = await self.ledger.list_scouts_by_state(
             [

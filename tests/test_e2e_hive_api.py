@@ -130,3 +130,21 @@ async def test_e2e_garden_centric_alpha_api_and_websocket(
         assert "open_flow_probe" in node_ids
         assert "slot_or_menu_unblock" in node_ids
         assert "auth_gate_handoff" in node_ids
+
+        # 9. Verify Gardens Marketplace catalog, discovery, and homologation queue status
+        mkt_resp = client.get("/api/marketplace/gardens")
+        assert mkt_resp.status_code == 200
+        mkt_json = mkt_resp.json()
+        assert mkt_json["counts"]["total"] >= 1
+        assert len(mkt_json["items"]) >= 1
+
+        queue_resp = client.get("/api/marketplace/homologation-queue/status")
+        assert queue_resp.status_code == 200
+        assert "running" in queue_resp.json() and "cadence_mode" in queue_resp.json()
+
+        discover_resp = client.post(
+            "/api/marketplace/discover",
+            json={"limit_per_vector": 1},
+        )
+        assert discover_resp.status_code == 200
+        assert discover_resp.json()["discovered_count"] >= 1

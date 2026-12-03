@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png?v=4" alt="Agents Swarm banner" width="100%" style="border-radius: 12px;">
+  <img src="assets/banner.png?v=5" alt="Agents Swarm banner" width="100%">
 </p>
 
 <p align="center">
@@ -7,16 +7,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hsnlabs-ai/agents-swarm/releases"><img src="https://img.shields.io/github/v/release/hsnlabs-ai/agents-swarm?include_prereleases&amp;label=version&amp;color=10b981" alt="version"></a>
-  <a href="https://github.com/hsnlabs-ai/agents-swarm/commits/main"><img src="https://img.shields.io/github/last-commit/hsnlabs-ai/agents-swarm?color=6366f1" alt="last commit"></a>
+  <a href="https://github.com/hsnlabs-ai/agents-swarm/releases"><img src="https://img.shields.io/github/v/release/hsnlabs-ai/agents-swarm?include_prereleases&amp;label=version&amp;color=52B4FD" alt="version"></a>
+  <a href="https://github.com/hsnlabs-ai/agents-swarm/commits/main"><img src="https://img.shields.io/github/last-commit/hsnlabs-ai/agents-swarm?color=14181F" alt="last commit"></a>
   <a href="https://hsnlabs.ai/en/products/agents-swarm/"><img src="https://img.shields.io/badge/website-hsnlabs.ai-52B4FD.svg" alt="website"></a>
-  <a href="https://hsnlabs.ai"><img src="https://img.shields.io/badge/maintained%20by-hsnlabs-07090e.svg" alt="hsnlabs"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-mit-blue.svg" alt="license"></a>
+  <a href="https://hsnlabs.ai"><img src="https://img.shields.io/badge/maintained%20by-hsnlabs-14181F.svg" alt="hsnlabs"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-mit-52B4FD.svg" alt="license"></a>
 </p>
 
 ---
 
-## <img src="assets/logo-square.png" alt="logo" width="24" height="24" align="absmiddle" style="border-radius: 5px; vertical-align: middle;" /> Overview
+## <img src="assets/logo-square.png?v=5" alt="logo" width="24" height="24" align="absmiddle" /> Overview
 
 **Agents Swarm** is an open-source platform maintained by [hsnlabs](https://hsnlabs.ai/en/products/agents-swarm/) that orchestrates autonomous scouts for non-destructive observability of production surface agents on messaging channels (WhatsApp via Baileys/WAHA-compatible Multi-Device QR sessions on `:3000`/`:3001`) and web chats.
  
@@ -28,7 +28,7 @@ The platform probes conversational agents from the outside in across simulated e
 4. **Vector collapse (`VECTOR_COLLAPSE`)** — Catches catalog hallucinations where superficial embedding similarity overrides domain rules.
 
 <p align="center">
-  <img src="assets/agents_swarm_tour.gif" alt="Agents Swarm Interactive Platform Tour" width="100%" style="border-radius: 12px;">
+  <img src="assets/agents_swarm_tour.gif?v=5" alt="Agents Swarm Interactive Platform Tour" width="100%">
 </p>
 
 ---
@@ -70,10 +70,10 @@ Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** 
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/queens_chamber.png" alt="Queen's Chamber and Hive Orchestration" width="100%">
+      <img src="assets/queens_chamber.png?v=5" alt="Queen's Chamber and Hive Orchestration" width="100%">
     </td>
     <td width="50%" align="center">
-      <img src="assets/spatial_hive_map_demo.gif" alt="2D Spatial Hive Map" width="100%">
+      <img src="assets/spatial_hive_map_demo.gif?v=5" alt="2D Spatial Hive Map" width="100%">
     </td>
   </tr>
   <tr>
@@ -82,10 +82,10 @@ Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** 
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/sandbox_garden_demo.gif" alt="Sandbox Garden 5-Front Probing" width="100%">
+      <img src="assets/sandbox_garden_demo.gif?v=5" alt="Sandbox Garden 5-Front Probing" width="100%">
     </td>
     <td width="50%" align="center">
-      <img src="assets/langgraph_blueprint_demo.gif" alt="LangGraph Studio Blueprint Live Inspection" width="100%">
+      <img src="assets/langgraph_blueprint_demo.gif?v=5" alt="LangGraph Studio Blueprint Live Inspection" width="100%">
     </td>
   </tr>
   <tr>
@@ -94,10 +94,10 @@ Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** 
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/scout_profile_modal_demo.gif" alt="Universal Scout Profile Modal" width="100%">
+      <img src="assets/scout_profile_modal_demo.gif?v=5" alt="Universal Scout Profile Modal" width="100%">
     </td>
     <td width="50%" align="center">
-      <img src="assets/whatsapp_qr_fleet.png" alt="WhatsApp QR Fleet Setup" width="100%">
+      <img src="assets/whatsapp_qr_fleet.png?v=5" alt="WhatsApp QR Fleet Setup" width="100%">
     </td>
   </tr>
 </table>
@@ -109,7 +109,7 @@ Agents Swarm integrates an offline-first **Hugging Face & Open Security Suite** 
 The control plane decouples internal SQLite WAL coordination (`HoneycombLedger` + `StigmergyField` + `SwarmReflexBus`) from external `LangGraph` scout execution (`ScoutSessionState`), eliminating LLM token waste on internal orchestration.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryTextColor': '#07090e', 'primaryBorderColor': '#52B4FD', 'lineColor': '#0284c7', 'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryTextColor': '#14181F', 'primaryBorderColor': '#14181F', 'lineColor': '#14181F', 'clusterBkg': '#F3F4F1', 'clusterBorder': '#14181F', 'fontFamily': 'Plus Jakarta Sans, Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
 flowchart LR
     subgraph Frontend["Frontend · React 19 + TypeScript"]
         UI["HiveWorkspace + Marketplace + ScoutProfileModal<br/>HTML5 Canvas 2D (60fps Pixel Art)"]
@@ -147,8 +147,8 @@ flowchart LR
     Scouts --> Bridge
     Bridge --> Target
 
-    classDef box fill:#ffffff,stroke:#52B4FD,stroke-width:1.5px,color:#07090e;
-    classDef store fill:#f0f9ff,stroke:#0284c7,stroke-width:2px,color:#07090e;
+    classDef box fill:#ffffff,stroke:#14181F,stroke-width:1.5px,color:#14181F;
+    classDef store fill:#D6EEFD,stroke:#14181F,stroke-width:2px,color:#14181F;
     class UI,API,Queen,Scouts,Inspector,Reflex,Crypto,LLM,Bridge,Target box;
     class DB store;
 ```

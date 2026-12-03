@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -225,6 +226,66 @@ def discover_local_chrome_binary(configured_path: str = "") -> str | None:
     return None
 
 
+def _cleanup_profile_locks_and_orphaned_chrome(
+    profile_dir: str,
+    *,
+    exclude_pids: set[int] | None = None,
+) -> None:
+    """Terminate orphaned headless Chrome bound to profile_dir and remove stale Singleton locks."""
+    clean_dir = (profile_dir or "").strip()
+    if not clean_dir:
+        return
+    resolved_dir = str(Path(clean_dir).resolve())
+    marker = f"--user-data-dir={clean_dir}"
+    resolved_marker = f"--user-data-dir={resolved_dir}"
+    protected = set(exclude_pids or ())
+
+    with contextlib.suppress(Exception):
+        ps_out = subprocess.check_output(
+            ["ps", "-axo", "pid=,command="],
+            text=True,
+            timeout=3.0,
+        )
+        for line in ps_out.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            parts = stripped.split(None, 1)
+            if len(parts) < 2:
+                continue
+            try:
+                pid = int(parts[0])
+            except ValueError:
+                continue
+            if pid in protected or pid == os.getpid():
+                continue
+            cmd_line = parts[1]
+            if (
+                "--headless" in cmd_line
+                and "--type=" not in cmd_line
+                and (marker in cmd_line or resolved_marker in cmd_line)
+            ):
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGTERM)
+                deadline = time.monotonic() + 1.5
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.1)
+                    except OSError:
+                        break
+                else:
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGKILL)
+
+    profile_path = Path(clean_dir)
+    for lock_name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        lock_file = profile_path / lock_name
+        with contextlib.suppress(OSError):
+            if lock_file.is_symlink() or lock_file.exists():
+                lock_file.unlink()
+
+
 def _is_blocked_private_or_metadata_host(host: str) -> bool:
     clean = (host or "").strip().lower()
     if clean in {"127.0.0.1", "localhost"}:
@@ -418,11 +479,16 @@ class HeadlessCdpIncubatorBrowser:
         timeout_s: float = 8.0,
         *,
         prefer_new_tab: bool = False,
+        proc: subprocess.Popen[bytes] | None = None,
     ) -> tuple[str, str]:
         deadline = time.monotonic() + timeout_s
         clean_base = base_http_url.strip().rstrip("/")
         async with httpx.AsyncClient(timeout=2.0) as client:
             while time.monotonic() < deadline:
+                if proc is not None and proc.poll() is not None:
+                    raise RuntimeError(
+                        f"Headless Chrome exited early with code {proc.returncode} before CDP became ready at {base_http_url}."
+                    )
                 try:
                     if prefer_new_tab:
                         for method_name in ("PUT", "GET"):
@@ -995,6 +1061,7 @@ class LiveCdpSession(BaseLiveSessionDriver):
             port = _pick_free_port()
             if self._profile_dir:
                 Path(self._profile_dir).mkdir(parents=True, exist_ok=True)
+                _cleanup_profile_locks_and_orphaned_chrome(self._profile_dir)
                 user_data_dir = self._profile_dir
             else:
                 self._temp_profile = tempfile.TemporaryDirectory(prefix=f"swarm-live-{self._state.scout_id}-")
@@ -1017,8 +1084,9 @@ class LiveCdpSession(BaseLiveSessionDriver):
         helper = HeadlessCdpIncubatorBrowser(chrome_bin=self._chrome_bin, remote_cdp_url=self._remote_cdp_url)
         ws_url, target_id = await helper._open_cdp_target(
             cdp_http,
-            timeout_s=8.0,
+            timeout_s=12.0,
             prefer_new_tab=bool(self._remote_cdp_url),
+            proc=self._proc,
         )
         if self._remote_cdp_url:
             self._remote_target_id = target_id
